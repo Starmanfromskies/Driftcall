@@ -1,4 +1,27 @@
-# Windows release 1.0.5 validation
+# Windows release 1.0.6 validation
+
+Checked on Windows on 14 December 2026. All 25 standard tests, TypeScript and the x64 installer build passed. The optional 1 GB transfer remained off.
+
+## Internet screen share
+
+Two isolated Electron profiles on one PC joined a temporary chat database and separate room on the Iran host. Windows captured a real 1920 × 1080 test window with fine text and moving shapes. The clients used synthetic microphones and no system audio. The selected receiver ICE path went to the deployed media host over UDP in all 120 samples. The encoder was OpenH264. These runs used the same PC and Internet connection for both clients.
+
+| Final run | Receiver size samples | Average decoded FPS | Video Mbps | Median RTT | Receiver freezes |
+| --- | --- | ---: | ---: | ---: | --- |
+| Smooth, 12 Mbps ceiling | 46 at 1080p, 13 at 720p, 1 starting | 54.3 | 2.99 | 32 ms | 3 totaling 1.12 s |
+| Sharp HD, 16 Mbps ceiling | 60 at 1080p | 41.6 | 1.45 | 34 ms | 0 |
+
+Rates use the change in received bytes and decoded frames between the first and last inbound RTP timestamps (60.72 and 59.69 seconds). Smooth stepped down to 720p at sample 6 and recovered to 1080p at sample 19. Sharp HD preserved resolution while WebRTC reported CPU pressure. The previous Motion policy reached 320 × 180 during a bandwidth drop in an earlier run. The same test with a 120 ms buffer target still had pauses, so that override was omitted.
+
+Conditions varied across runs. An earlier minute of Sharp HD averaged 37.0 FPS and a short cold start delivered single-digit FPS. No sustained 60 FPS guarantee follows from these samples. For repetition, stream the same moving window at both presets and record receiver inbound RTP stats once per second. Repeat on independent PCs and networks for hardware validation. Games, full-monitor capture, system audio and 4K were not measured in these runs.
+
+The initial test room was stopped after the last sample, before the final video removal assertion finished. A separate Internet retest confirmed that stopping each share removed the remote video and enabled the next share. The picker also fit at 1000 × 660.
+
+## Differential update
+
+The 14,391,296-byte signed payload was 89.36% smaller than the 135,273,235-byte full setup. Verification mode reconstructed the full installer from the 1.0.3, 1.0.4 and 1.0.5 releases and the installed PC's cached 1.0.5 setup. Each produced SHA-256 `ad5b600c46c9e5471bd486e1b3c4ae93d4c401f2a1898e3b8f6ca6cf8c61784c`. Tests covered reordered blocks, missing and corrupt caches, local pinned HTTPS fallback and rejection of altered fallback bytes. Verification did not run NSIS or restart the user's installed client.
+
+## Windows release 1.0.5 validation
 
 Checked on Windows on 13 December 2026. All 20 standard tests and TypeScript passed. The optional 1 GB check remained off. Server tests cover owner and admin saves, access control, atomic updates, isolation, inherited and explicit rates, changing boosts and persistence after a restart.
 

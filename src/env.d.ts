@@ -23,7 +23,7 @@ interface Window {
     init(): Promise<{ version: string; token: string; invite: string }>
     session(token: string): Promise<void>
     copy(text: string): Promise<void>
-    check(): Promise<string | null>
+    check(): Promise<{ version: string; size: number } | null>
     icon(png: string): Promise<void>
     upgrade(): Promise<void>
     progress(cb: (percent: number) => void): () => void

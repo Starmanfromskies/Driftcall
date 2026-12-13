@@ -1,6 +1,6 @@
 # Driftcall
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.5 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.6 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 ## Join a group
 
@@ -8,7 +8,13 @@ An English Windows x64 desktop app for hanging out with friends. Version 1.0.5 i
 2. Select **Create account** and enter your friend's invitation. On the provisioned owner PC, the first invite is already filled in. The first registration owns The Hangout.
 3. Choose **Invite friends** to copy a reusable code. An existing user can press **+** and **Join with an invite code**.
 4. Join **Lounge** for voice. **Share screen** lists individual windows and full displays. Windows system audio is optional and can include other apps and the call itself.
-5. The title bar checks for updates on launch. Click the version to check again. Choose **Install & restart** when a newer release is offered.
+5. The title bar checks for updates on launch. Click the version to check again. Choose **Install & restart** when a newer release is offered. Finish calls before updating. A compact update reuses the previous Windows installer when possible. If the cached copy is missing or incompatible, you can approve a full download. New installations use the full setup file from GitHub.
+
+## Stream quality
+
+The share picker offers **Sharp HD** for text and desktop apps (1080p, 60 FPS, 16 Mbps), **Smooth** for movement (1080p, 60 FPS, 12 Mbps), **Data saver** and **High detail**. Sharp HD replaces the old personal default of 720p, 60 FPS, 6 Mbps and Detail. Older profiles with that exact combination also move to Sharp HD. You can select the previous values again. Other personal combinations and saved server defaults stay in place.
+
+The overlay shows the encoded or received dimensions, FPS and video bitrate. The sender also sees CPU or network limits reported by WebRTC. Detail favors resolution even if frames arrive more slowly. Motion can reduce resolution in steps when the sender is under sustained pressure and increase it after recovery. Driftcall stops scaling down at 720p for HD sources. Small windows, hardware and network conditions can still limit delivered quality.
 
 ## Server settings
 
@@ -53,7 +59,7 @@ Use Node 24, npm, Git for Windows and a Windows x64 build host. Run `npm ci`, `n
 
 The server uses Node 24 with SQLite, WebSockets and a private LiveKit signaling endpoint. See [the API](server/API.md) and [deployment notes](ops/README.md). The voice and text data stores are independent of any other application on the host.
 
-On the owner PC, run `npm run publish:windows -- 1.0.6` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
+On the owner PC, run `npm run publish:windows -- 1.0.7` with the next version number to build and publish a desktop update. Keep previous installers and their block maps in `release/` for [differential updates](ops/README.md#desktop-updates). The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer the release files to the configured host. The server exposes the new manifest after the installer checksums match. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
 
 The update signing key is outside the repository. It defaults to `~/.ssh/driftcall_release_ed25519.pem`. Set `DRIFTCALL_RELEASE_KEY` to use another path. Preserve the private key offline. Losing it or changing the pinned TLS identity requires redistributing a client that trusts the new identity.
 

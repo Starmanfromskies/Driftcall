@@ -41,7 +41,16 @@ import Soundboard from './Soundboard'
 import { pictureBackground, setCameraBackground } from './cameraBackground'
 import { Avatar, DisplayName } from './Avatar'
 import type { User, StreamQuality } from './model'
-import { StreamQualityFields, streamValues, sameStream } from './StreamQualityFields'
+import { StreamQualityFields } from './StreamQualityFields'
+import {
+  motionController,
+  personalQuality,
+  sameStream,
+  screenEncoding,
+  sharpHD,
+  streamPresets,
+  streamValues,
+} from './streamQuality'
 import './voice.css'
 
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
@@ -73,17 +82,16 @@ const defaults = {
   background: '',
   denoise: true,
   pushToTalk: false,
-  height: 720,
-  fps: 60,
-  mbps: 6,
-  priority: 'detail' as StreamQuality['priority'],
+  ...streamValues(sharpHD),
+  streamVersion: 1,
   systemAudio: false,
 }
 type Preferences = typeof defaults
 const settingsKey = 'driftcall.av'
 function getPreferences(): Preferences {
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem(settingsKey) || '{}') }
+    const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}')
+    return { ...defaults, ...saved, ...personalQuality(saved), streamVersion: defaults.streamVersion }
   } catch {
     return defaults
   }
@@ -157,25 +165,33 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
     track.attach(el)
     let active = true
     let previous: { bytes: number; time: number } | undefined
+    const adapt = motionController()
     async function read() {
       if (!active || !screen) return
       const report = await track.getRTCStatsReport().catch(() => undefined)
       if (!active || !report) return
       report.forEach((r) => {
         if (r.type !== (local ? 'outbound-rtp' : 'inbound-rtp') || r.kind !== 'video') return
+        if (local && 'sender' in track && track.sender) {
+          // A renegotiation can invalidate these parameters. Retry with fresh stats.
+          void adapt(track.sender, r, report.get(r.mediaSourceId)?.framesPerSecond).catch(() => {})
+        }
         const bytes = local ? r.bytesSent : r.bytesReceived
         const rate =
           previous && r.timestamp > previous.time
             ? ((bytes - previous.bytes) * 8) / (r.timestamp - previous.time) / 1000
             : undefined
         previous = { bytes, time: r.timestamp }
-        const height = r.frameHeight || el.videoHeight
+        const width = r.frameWidth
+        const height = r.frameHeight
         showStats(
           [
             local ? 'Sending' : 'Receiving',
-            height && height + 'p',
+            width && height && width + ' × ' + height,
             r.framesPerSecond != null && Math.round(r.framesPerSecond) + ' FPS',
             rate != null && rate >= 0 && rate.toFixed(1) + ' Mbps',
+            r.qualityLimitationReason === 'bandwidth' && 'Network limited',
+            r.qualityLimitationReason === 'cpu' && 'CPU limited',
           ]
             .filter(Boolean)
             .join(' · '),
@@ -461,6 +477,21 @@ function Picker({
             </button>
           </div>
         )}
+        <div className="vc-segment vc-presets" role="group" aria-label="Stream presets">
+          {Object.entries(streamPresets).map(([name, value]) => (
+            <button
+              key={name}
+              type="button"
+              disabled={pending}
+              aria-pressed={sameStream(value, prefs)}
+              className={sameStream(value, prefs) ? 'active' : ''}
+              onClick={() => setPrefs({ ...prefs, ...value })}
+            >
+              {name}
+              <small>{value.height}p · {value.fps} FPS</small>
+            </button>
+          ))}
+        </div>
         <StreamQualityFields
           disabled={pending}
           value={prefs}
@@ -479,7 +510,7 @@ function Picker({
           {prefs.systemAudio
             ? 'System audio can include this call. Turn it off if listeners hear an echo.'
             : prefs.priority === 'motion'
-              ? 'Motion keeps video smooth by lowering resolution when bandwidth drops.'
+              ? 'Motion can reduce HD streams to 720p to keep movement smooth.'
               : 'Detail keeps text sharp by lowering the frame rate when bandwidth drops.'}
         </p>
         {error && sources && <p className="vc-error">{error}</p>}
@@ -986,7 +1017,7 @@ export default function Voice({
   }
   async function share(source: Source, options: Preferences, temporary: boolean) {
     if (!room || !local || !connected) throw new Error('Connect to voice before streaming.')
-    const { height, fps, mbps, systemAudio } = options
+    const { height, fps, systemAudio } = options
     const width = Math.round((height * 16) / 9)
     setShareBusy(true)
     try {
@@ -1003,12 +1034,7 @@ export default function Voice({
           systemAudio: systemAudio ? 'include' : 'exclude',
           contentHint: options.priority === 'motion' ? 'motion' : 'detail',
         },
-        {
-          simulcast: false,
-          videoCodec: h264 ? 'h264' : 'vp8',
-          screenShareEncoding: { maxBitrate: mbps * 1_000_000, maxFramerate: fps },
-          degradationPreference: options.priority === 'motion' ? 'maintain-framerate' : 'maintain-resolution',
-        },
+        screenEncoding(options, !!h264),
       )
       if (!pub?.videoTrack) throw new Error('No video received. Refresh the picker and try again.')
       const screen = pub.videoTrack.mediaStreamTrack

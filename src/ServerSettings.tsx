@@ -12,7 +12,8 @@ import {
   X,
 } from 'lucide-react'
 import type { Server, StreamQuality } from './model'
-import { StreamQualityFields, sameStream } from './StreamQualityFields'
+import { StreamQualityFields } from './StreamQualityFields'
+import { sameStream, streamPresets } from './streamQuality'
 import { localStreamQuality } from './Voice'
 import './server-settings.css'
 
@@ -22,19 +23,19 @@ const presets = [
     title: 'Data saver',
     detail: '720p · 30 FPS',
     icon: Leaf,
-    value: { height: 720, fps: 30, mbps: 4, priority: 'motion' },
+    value: streamPresets['Data saver'],
   },
   {
     title: 'Smooth',
     detail: '1080p · 60 FPS',
     icon: Gamepad2,
-    value: { height: 1080, fps: 60, mbps: 12, priority: 'motion' },
+    value: streamPresets.Smooth,
   },
   {
     title: 'High detail',
     detail: '1440p · 60 FPS',
     icon: ScanLine,
-    value: { height: 1440, fps: 60, mbps: 24, priority: 'detail' },
+    value: streamPresets['High detail'],
   },
 ] as const
 

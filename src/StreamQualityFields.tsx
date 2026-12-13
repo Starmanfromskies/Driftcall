@@ -1,16 +1,5 @@
 import type { StreamQuality } from './model'
-
-// Only these four values belong to the server. Devices and loopback stay on the PC.
-export function streamValues({ height, fps, mbps, priority }: StreamQuality): StreamQuality {
-  return { height, fps, mbps, priority }
-}
-
-export function sameStream(a: StreamQuality | null, b: StreamQuality | null) {
-  return (
-    a === b ||
-    (!!a && !!b && a.height === b.height && a.fps === b.fps && a.mbps === b.mbps && a.priority === b.priority)
-  )
-}
+import { streamValues } from './streamQuality'
 
 const fields = [
   ['height', 'Resolution', [720, 1080, 1440, 2160], 'p'],

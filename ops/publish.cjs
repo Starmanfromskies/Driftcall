@@ -15,23 +15,37 @@ if (version !== '--upload-only') {
   if (version !== require('../package.json').version) npm(['version', version, '--no-git-tag-version'])
   npm(['run', 'release:windows'])
 }
-const manifest = JSON.parse(fs.readFileSync('release/latest.json'))
+const dir = 'release/updates'
+const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'latest.json')))
 require('../desktop/update.cjs').verify(manifest, '0.0.0')
+if (manifest.version !== require('../package.json').version) throw Error('Rebuild before publishing')
 const filename = 'Driftcall-Setup-' + manifest.version + '.exe'
+const fallback = 'Driftcall-Full-' + manifest.version + '.exe'
+const files = [filename]
+const hash = (file) => require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+if (hash(path.join(dir, filename)) !== manifest.sha256) throw Error('Signed installer mismatch')
+const fullHash = hash(path.join('release', filename))
+if (fullHash !== manifest.sha256) {
+  if (hash(path.join(dir, fallback)) !== fullHash) throw Error('Full installer mismatch')
+  files.push(fallback)
+}
 const command = [
   'set -eu',
   'cd /opt/driftcall/updates',
   'dir=$(mktemp -d .stage-XXXXXXXX)',
   'tar -xf - -C "$dir"',
   'cd "$dir"',
-  'echo "' + manifest.sha256 + '  ' + filename + '" | sha256sum -c -',
-  'chmod 644 ' + filename + ' latest.json',
-  'mv ' + filename + ' ../',
+  ...files.map(
+    (file) =>
+      'echo "' + (file === filename ? manifest.sha256 : fullHash) + '  ' + file + '" | sha256sum -c -',
+  ),
+  'chmod 644 ' + files.join(' ') + ' latest.json',
+  'mv ' + files.join(' ') + ' ../',
   'mv latest.json ../',
   'cd ..',
   'rmdir "$dir"',
 ].join('; ')
-const pack = spawn('tar', ['-cf', '-', '-C', 'release', filename, 'latest.json'], {
+const pack = spawn('tar', ['-cf', '-', '-C', dir, ...files, 'latest.json'], {
   stdio: ['ignore', 'pipe', 'inherit'],
 })
 const ssh = spawn('ssh', ['root@' + host, command], { stdio: ['pipe', 'inherit', 'inherit'] })

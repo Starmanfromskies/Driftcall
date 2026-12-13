@@ -211,7 +211,7 @@ async function start() {
   })
   handle('check', async () => {
     latest = await updates.check(app.getVersion())
-    return latest?.version ?? null
+    return latest ? { version: latest.version, size: latest.size } : null
   })
   handle('upgrade', async () => {
     if (updating || !latest) return

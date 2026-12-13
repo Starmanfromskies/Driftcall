@@ -511,6 +511,20 @@
   background: #33353e;
   color: white;
 }
+.vc-segment.vc-presets button {
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 4px;
+}
+.vc-presets small {
+  color: var(--vc-muted);
+  font-size: 11px;
+}
+.vc-presets button.active {
+  background: #2a3926;
+  color: var(--vc-lime);
+}
 .vc-panel .vc-sources {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

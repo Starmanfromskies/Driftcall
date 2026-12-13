@@ -140,7 +140,7 @@ export function App() {
   const [token, session] = useState(''),
     [version, setVersion] = useState(''),
     [invite, setInvite] = useState('')
-  const [available, setAvailable] = useState<string | null>(null),
+  const [available, setAvailable] = useState<Awaited<ReturnType<typeof bridge.check>>>(null),
     [checking, setChecking] = useState(''),
     [progress, advance] = useState(-1)
   function clear() {
@@ -194,7 +194,9 @@ export function App() {
             }}
           >
             <Download size={14} />
-            {progress < 0 ? 'Install ' + available + ' & restart' : progress + '%'}
+            {progress < 0
+              ? 'Install ' + available.version + ' & restart · ' + (available.size / 1_000_000).toFixed(1) + ' MB'
+              : progress + '%'}
           </button>
         ) : (
           <button className="version" title="Check for updates" onClick={() => check()}>
