@@ -40,7 +40,13 @@ export function customization({ db, get, all, run, transaction, id, member, rand
         (r) => r.userId,
       )
       const max = server.boosts.length >= 2 ? 256 : server.boosts.length ? 192 : 128
-      for (const channel of server.channels) channel.audioBitrate = Math.min(channel.audioBitrate, max)
+      server.quality.audioBitrate = Math.min(server.quality.audioBitrate, max)
+      for (const channel of server.channels) {
+        if (channel.type === 'voice') {
+          channel.usesServerBitrate = !channel.audioBitrate
+          channel.audioBitrate = Math.min(channel.audioBitrate || server.quality.audioBitrate, max)
+        } else channel.audioBitrate ??= 64
+      }
       for (const m of server.members) scopes.set(server.id + '/' + m.userId, m)
     }
     for (const u of state.users) {

@@ -1,4 +1,13 @@
-# Windows release 1.0.4 validation
+# Windows release 1.0.5 validation
+
+Checked on Windows on 13 December 2026. All 20 standard tests and TypeScript passed. The optional 1 GB check remained off. Server tests cover owner and admin saves, access control, atomic updates, isolation, inherited and explicit rates, changing boosts and persistence after a restart.
+
+- Two separate Electron profiles connected to temporary accounts and a private test room on the Iran host. With generated audio, both microphone senders changed from a 48 kbps channel override to the server's 128 kbps limit and then 96 kbps without rejoining. The regular member could view the saved values. The owner could change them.
+- **Smooth** opened the member's picker at 1080p, 60 FPS, 12 Mbps and Motion. Switching between personal and shared values worked. The synthetic moving test pattern requested 1920 × 1080 at 60 FPS. The actual sender had 12,000,000 bps and 60 FPS ceilings. Receiver samples ranged from 640 × 360 at startup to 1920 × 1080 across runs. Sustained frame rate and physical capture on two PCs were not measured.
+- Changing the server preset during sharing left the active stream running. The next picker used the new preset. A later change with that picker open preserved the pending selection. The PC retained its original preferences. The member also received custom 2160p, 60 FPS and 48 Mbps defaults. This verified synchronization only for 4K.
+- The gear and dialog fit at 1000 × 660. To repeat, open the server gear in an owner profile during a call, change the bitrate and preset, save, then open the gear and share picker as a second member. Compare both microphone senders and the next picker with the selected values.
+
+## Windows release 1.0.4 validation
 
 Checked on Windows on 13 December 2026. All 18 standard `npm test` checks and the TypeScript check passed. This release changes the desktop client only. The optional 1 GB transfer test was left off.
 

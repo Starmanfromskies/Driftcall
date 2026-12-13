@@ -6,8 +6,10 @@ Send JSON POST `/api/<action>` with `Authorization: Bearer <token>` after login.
 type Look = Partial<Record<'displayName'|'status'|'bio'|'pronouns'|'avatar'|'banner'|'background'|'accent'|'color'|'nameStyle'|'decoration'|'effect',string>>
 type User = Look & {id:number, username:string, displayName:string, status:string, vip:boolean, joined?:number, online:boolean, voiceId:number|null, streaming:boolean, muted:boolean, deafened:boolean}
 type Role = 'owner'|'admin'|'member'
-type Channel = {id:number, name:string, type:'text'|'voice'|'dm', topic?:string, audioBitrate?:number}
-type Server = {id:number,name:string,invite:string,channels:Channel[],members:{userId:number,role:Role,look?:Look}[],boosts:number[]}
+type StreamQuality = {height:720|1080|1440|2160, fps:30|60, mbps:2|4|6|8|12|16|24|32|48|64, priority:'motion'|'detail'}
+type Quality = {audioBitrate:number, stream:StreamQuality|null}
+type Channel = {id:number, name:string, type:'text'|'voice'|'dm', topic?:string, audioBitrate?:number, usesServerBitrate?:boolean}
+type Server = {id:number,name:string,invite:string,quality:Quality,channels:Channel[],members:{userId:number,role:Role,look?:Look}[],boosts:number[]}
 type Message = {id:number,channelId:number,userId:number,text:string,createdAt:number,editedAt:number|null,pinned:boolean,replyTo:number|null,reactions:{emoji:string,userIds:number[]}[],file:{name:string,size:number}|null}
 type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,expires:number}[],passUntil?:number,users:User[],servers:Server[],dms:{userId:number,channelId:number}[],friends:number[],incoming:number[],outgoing:number[]}
 ```
@@ -25,9 +27,10 @@ type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,ex
 | pass | {userId,revoke?} | Permanent VIPs can lend up to three friends a 14-day VIP pass each. |
 | boost | {serverId,remove?} | Apply or remove one of two boosts. Server.boosts lists one user ID per boost. |
 | createServer | {name} | {serverId} |
+| editServer | {serverId,name?,audioBitrate?,stream?,applyToAll?} | Server owner or admin. Saves changes together and broadcasts a state refresh. Omitted fields keep their saved values. |
 | join | {invite} | {serverId} |
 | createChannel | {serverId,name,type} | {channelId} |
-| editChannel | {channelId,name,topic,audioBitrate?} | Existing server owner or admin. Topic up to 240 characters. Voice bitrate in kbps (32, 48, 64, 96 or 128, plus 192 and 256 with one and two boosts). Broadcasts a state refresh. |
+| editChannel | {channelId,name,topic,audioBitrate?} | Server owner or admin. Topic up to 240 characters. Send a voice rate in kbps, 0 to follow the server, or omit to preserve the existing choice. Broadcasts a state refresh. |
 | role | {serverId,userId,role} | owner changes admin or member |
 | kick | {serverId,userId} | admin can kick members, owner can kick admins. Rotates the invite |
 | friend | {username} | sends or accepts request |
@@ -43,6 +46,16 @@ type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,ex
 | pin | {messageId} | toggle by any participant |
 | react | {messageId,emoji} | Toggle up to 32 UTF-16 code units. An exclamation mark prefix selects a super reaction. |
 | voice | {channelId} | {token:string} LiveKit, use same wss host root, identity = String(user.id) |
+
+## Server quality
+
+The initial server quality is `{"audioBitrate":64,"stream":null}`. All voice channels without an explicit rate follow the server, including new channels. The state returns the effective rate for each voice channel and `usesServerBitrate` to distinguish inheritance from a channel override. Existing overrides stay in place unless `editServer` receives `applyToAll: true`, which clears voice overrides on that server and preserves channel names and topics.
+
+Server defaults and channel overrides support 32, 48, 64, 96 and 128 kbps. One boost adds 192 kbps. Two boosts add 256 kbps. State reports rates capped at the current boost level. When saving an unrelated change, omit the rate so any higher saved setting returns when boosts are restored.
+
+For screen sharing, send the complete `StreamQuality` object to set a starting selection for future shares. Send `null` to use each PC's own preferences. The person sharing can change the selection before capture. The resolution, frame rate and bitrate are requested targets. The connection and hardware determine the actual result.
+
+## Accounts and events
 
 Username 2–32 ASCII letters/digits or dot, dash, underscore. Password 8–256 characters. Text and search max 4000 characters. File-only messages may use an empty text string. Names max 48, status 100. Invite codes are reusable and allow registration into the named server. First registration with INVITE owns The Hangout. Subsequent startups load its current invite from SQLite. New servers have #general and Lounge. The state includes all users known to you (friends, requests, DMs and shared server members).
 

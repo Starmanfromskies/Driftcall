@@ -29,6 +29,18 @@ function text(value, max = 48, min = 1) {
   requireValue(value.length >= min && value.length <= max, `Enter ${min}–${max} characters.`)
   return value
 }
+function streamSettings(value) {
+  if (value === null) return null
+  const { height, fps, mbps, priority } = value
+  requireValue(
+    [720, 1080, 1440, 2160].includes(height) &&
+      [30, 60].includes(fps) &&
+      [2, 4, 6, 8, 12, 16, 24, 32, 48, 64].includes(mbps) &&
+      ['motion', 'detail'].includes(priority),
+    'Choose the available screen share settings.',
+  )
+  return JSON.stringify({ height, fps, mbps, priority })
+}
 
 const schema = `
 PRAGMA foreign_keys=ON;
@@ -43,6 +55,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE TABLE IF NOT EXISTS servers (
   id INTEGER PRIMARY KEY, name TEXT, invite TEXT UNIQUE
+);
+CREATE TABLE IF NOT EXISTS server_quality (
+  serverId INTEGER PRIMARY KEY REFERENCES servers ON DELETE CASCADE,
+  audioBitrate INTEGER NOT NULL DEFAULT 64, stream TEXT
 );
 CREATE TABLE IF NOT EXISTS members (
   serverId INTEGER REFERENCES servers, userId INTEGER REFERENCES users,
@@ -173,6 +189,14 @@ export function createStore(config, events) {
     requireValue(role === 'admin' || role === 'owner', 'Administrator access required.', 403)
     return role
   }
+  function voiceBitrate(sid, rate) {
+    const boosts = get('SELECT count(*) AS n FROM boosts WHERE serverId=?', sid).n
+    requireValue(
+      [32, 48, 64, 96, 128, 192, 256].slice(0, 5 + boosts).includes(rate),
+      'Choose a listed voice bitrate.',
+    )
+    return rate
+  }
   function access(uid, cid) {
     const c = get('SELECT * FROM channels WHERE id=?', cid)
     if (c && (c.type === 'dm' ? c.a === uid || c.b === uid : member(uid, c.serverId))) return c
@@ -191,8 +215,13 @@ export function createStore(config, events) {
     )
     const known = new Set([me])
     for (const server of servers) {
+      const quality = get('SELECT audioBitrate,stream FROM server_quality WHERE serverId=?', server.id)
+      server.quality = {
+        audioBitrate: quality?.audioBitrate ?? 64,
+        stream: JSON.parse(quality?.stream ?? 'null'),
+      }
       server.channels = all(
-        `SELECT c.id,c.name,c.type,coalesce(s.topic,'') AS topic,coalesce(s.audioBitrate,64) AS audioBitrate
+        `SELECT c.id,c.name,c.type,coalesce(s.topic,'') AS topic,s.audioBitrate
          FROM channels c LEFT JOIN channel_settings s ON c.id=s.channelId WHERE c.serverId=? ORDER BY c.id`,
         server.id,
       )
@@ -342,7 +371,9 @@ export function createStore(config, events) {
         const file = get('SELECT storageKey FROM large_files WHERE messageId=?', mid)
         run('DELETE FROM messages WHERE id=?', mid)
         if (file)
-          await unlink(join(storage, file.storageKey)).catch((e) => console.warn('Attachment cleanup', e.code))
+          await unlink(join(storage, file.storageKey)).catch((e) =>
+            console.warn('Attachment cleanup', e.code),
+          )
         break
       }
     }
@@ -378,6 +409,30 @@ export function createStore(config, events) {
       case 'createServer':
         result.serverId = transaction(() => createServer(me, text(body.name)))
         break
+      case 'editServer': {
+        const sid = id(body.serverId)
+        admin(me, sid)
+        transaction(() => {
+          if (body.name !== undefined) run('UPDATE servers SET name=? WHERE id=?', text(body.name), sid)
+          if (body.audioBitrate !== undefined || body.stream !== undefined)
+            run('INSERT OR IGNORE INTO server_quality(serverId) VALUES(?)', sid)
+          if (body.audioBitrate !== undefined)
+            run(
+              'UPDATE server_quality SET audioBitrate=? WHERE serverId=?',
+              voiceBitrate(sid, body.audioBitrate),
+              sid,
+            )
+          if (body.stream !== undefined)
+            run('UPDATE server_quality SET stream=? WHERE serverId=?', streamSettings(body.stream), sid)
+          if (body.applyToAll === true)
+            run(
+              `UPDATE channel_settings SET audioBitrate=0 WHERE channelId IN
+               (SELECT id FROM channels WHERE serverId=? AND type='voice')`,
+              sid,
+            )
+        })
+        break
+      }
       case 'join': {
         const server = get('SELECT id FROM servers WHERE invite=?', text(body.invite, 256))
         requireValue(server, 'Invalid invite code.')
@@ -402,12 +457,13 @@ export function createStore(config, events) {
         admin(me, c.serverId)
         const name = text(body.name)
         const topic = text(body.topic ?? '', 240, 0)
-        const rate = c.type === 'voice' ? (body.audioBitrate ?? 64) : 64
-        const boosts = get('SELECT count(*) AS n FROM boosts WHERE serverId=?', c.serverId).n
-        requireValue(
-          [32, 48, 64, 96, 128, 192, 256].slice(0, 5 + boosts).includes(rate),
-          'Choose a listed voice bitrate.',
-        )
+        // Zero follows the server default while keeping this channel's topic.
+        let rate = 64
+        if (c.type === 'voice') {
+          if (body.audioBitrate === undefined)
+            rate = get('SELECT audioBitrate FROM channel_settings WHERE channelId=?', c.id)?.audioBitrate ?? 0
+          else rate = body.audioBitrate === 0 ? 0 : voiceBitrate(c.serverId, body.audioBitrate)
+        }
         transaction(() => {
           run('UPDATE channels SET name=? WHERE id=?', name, c.id)
           run(

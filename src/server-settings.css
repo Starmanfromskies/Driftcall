@@ -1,0 +1,234 @@
+.sidebar .sidehead b {
+  min-width: 0;
+  padding-right: 4px;
+}
+.sidebar .sidehead .tool[aria-label='Server settings']:hover {
+  color: var(--green);
+}
+@media (max-width: 1120px) {
+  .sidebar .sidehead {
+    padding: 0 6px 0 12px;
+  }
+  .sidebar .sidehead .tool {
+    width: 28px;
+  }
+}
+.sq-dialog {
+  --sq-base: var(--tone, #16171c);
+  margin: auto;
+  width: min(600px, 95vw);
+  max-width: none;
+  max-height: calc(100vh - 68px);
+  padding: 0;
+  overflow: hidden;
+  color: inherit;
+  background: color-mix(in srgb, var(--sq-base), white 3%);
+  border: 1px solid #ffffff20;
+  border-radius: 20px;
+  box-shadow: 0 24px 70px #0007;
+  top: 36px;
+}
+.sq-dialog::backdrop {
+  background: #08090bc7;
+  backdrop-filter: blur(4px);
+}
+.sq-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 70px);
+}
+.sq-dialog header,
+.sq-dialog footer,
+.sq-heading,
+.sq-ping,
+.sq-dialog .sq-rate,
+.sq-identity,
+.sq-dialog .sq-all {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sq-dialog header,
+.sq-dialog footer {
+  padding: 15px 22px;
+  flex-shrink: 0;
+}
+.sq-dialog header {
+  border-bottom: 1px solid #ffffff10;
+}
+.sq-dialog h2,
+.sq-dialog h3 {
+  margin: 0;
+  letter-spacing: -0.03em;
+  flex: 1;
+}
+.sq-dialog h2 {
+  font-size: 19px;
+  font-weight: 680;
+}
+.sq-dialog h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+.sq-heading > svg,
+.sq-dialog header > svg,
+.sq-ping {
+  color: var(--green);
+}
+.sq-ping {
+  font-weight: 600;
+  gap: 6px;
+  font-size: 12px;
+}
+.sq-heading > svg {
+  width: 18px;
+  height: 18px;
+}
+.sq-scroll {
+  overflow: auto;
+  min-height: 0;
+}
+.sq-dialog fieldset {
+  margin: 0;
+  padding: 18px 22px 20px;
+  min-width: 0;
+  border: 0;
+}
+.sq-dialog section {
+  border-top: 1px solid #ffffff12;
+  margin-top: 18px;
+  padding-top: 18px;
+}
+.sq-dialog label {
+  display: block;
+  color: #ced0d8;
+  font-size: 12px;
+  font-weight: 550;
+}
+.sq-dialog :is(input:not([type='checkbox']), select) {
+  display: block;
+  margin-top: 7px;
+  background: color-mix(in srgb, var(--sq-base), black 11%);
+  color: #f2f3f5;
+  border: 1px solid #ffffff20;
+  border-radius: 9px;
+  width: 100%;
+  padding: 9px;
+  font-size: 13px;
+  font-weight: 475;
+}
+.sq-dialog :is(input, select):focus-visible {
+  outline: 1px solid var(--green);
+}
+.sq-identity label {
+  flex: 1;
+  min-width: 0;
+}
+.sq-identity span {
+  margin-top: 20px;
+  padding: 0 6px;
+}
+.sq-dialog p,
+.sq-heading > span,
+.sq-identity span,
+.sq-dialog footer span {
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.sq-dialog p {
+  margin: 9px 0 0;
+}
+.sq-dialog .sq-rate select {
+  width: 123px;
+  margin: 0;
+}
+.sq-all {
+  margin-top: 10px;
+}
+.sq-all input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--green);
+}
+.sq-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+.sq-presets button {
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 12px;
+  gap: 4px;
+  border-radius: 12px;
+  background: #ffffff06;
+  border: 1px solid #ffffff12;
+  position: relative;
+}
+.sq-presets button:disabled {
+  opacity: 1;
+}
+.sq-presets button:enabled:hover {
+  background: #ffffff10;
+}
+.sq-presets button > svg {
+  color: #bdc1cd;
+  margin-bottom: 5px;
+}
+.sq-presets strong {
+  font-size: 13px;
+  font-weight: 620;
+}
+.sq-presets small {
+  color: #b4b6c0;
+  font-size: 11px;
+}
+.sq-presets .sq-tick {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+}
+.sq-presets button[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--green) 65%, transparent);
+  background: color-mix(in srgb, var(--green) 7%, transparent);
+}
+.sq-presets button[aria-pressed='true'] :is(svg, strong) {
+  color: var(--green);
+}
+.sq-dialog footer {
+  border-top: 1px solid #ffffff10;
+  background: #0002;
+}
+.sq-dialog footer span {
+  flex: 1;
+}
+.sq-dialog footer button {
+  width: auto;
+  margin: 0;
+  padding: 11px 16px;
+  font-size: 13px;
+}
+.sq-dialog [role='alert'] {
+  padding: 10px 22px;
+  color: #ffa6aa;
+  font-size: 13px;
+}
+.vc-stream-default {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  gap: 8px;
+  color: var(--vc-muted);
+}
+.vc-panel .vc-stream-default button {
+  color: var(--vc-lime);
+  font-size: 12px;
+  min-height: 0;
+  flex-shrink: 0;
+  padding: 5px 8px;
+}

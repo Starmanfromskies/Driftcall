@@ -32,6 +32,13 @@ export type Channel = {
   type: 'text' | 'voice' | 'dm'
   topic?: string
   audioBitrate?: number
+  usesServerBitrate?: boolean
+}
+export type StreamQuality = {
+  height: number
+  fps: number
+  mbps: number
+  priority: 'motion' | 'detail'
 }
 export type Server = {
   id: number
@@ -40,6 +47,7 @@ export type Server = {
   channels: Channel[]
   members: { userId: number; role: Role; look?: Look }[]
   boosts: number[]
+  quality?: { audioBitrate: number; stream: StreamQuality | null }
 }
 export type State = {
   me: number
@@ -61,6 +69,7 @@ export type Panel =
   | 'invite'
   | 'createChannel'
   | 'editChannel'
+  | 'editServer'
   | 'profile'
   | 'settings'
   | 'boost'

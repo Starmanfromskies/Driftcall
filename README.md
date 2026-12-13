@@ -1,6 +1,6 @@
 # Driftcall
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.4 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.5 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 ## Join a group
 
@@ -9,6 +9,14 @@ An English Windows x64 desktop app for hanging out with friends. Version 1.0.4 i
 3. Choose **Invite friends** to copy a reusable code. An existing user can press **+** and **Join with an invite code**.
 4. Join **Lounge** for voice. **Share screen** lists individual windows and full displays. Windows system audio is optional and can include other apps and the call itself.
 5. The title bar checks for updates on launch. Click the version to check again. Choose **Install & restart** when a newer release is offered.
+
+## Server settings
+
+Select the gear beside the server name, next to the boost and invite icons. Everyone can view the settings. Owners and admins can rename the server and save changes for members. The ping in the header appears during a voice call on this server.
+
+- **Voice quality** sets the microphone bitrate ceiling for new channels and channels following the server default. Changes reach connected microphones without rejoining. Custom channel bitrates stay in place unless you select **Apply to all voice channels**. To return one channel to the shared rate, open its gear and choose **Server default**. The baseline is 64 kbps. Boosts enable higher rates up to 256 kbps.
+- **Screen sharing** starts on **Personal** to preserve each member's preferences. Choose **Data saver** for 720p at 30 FPS, **Smooth** for 1080p at 60 FPS or **High detail** for 1440p at 60 FPS. Change individual values for a custom default up to 2160p at 60 FPS and 64 Mbps. Motion prioritizes frame rate. Detail prioritizes resolution.
+- Click **Save changes**. The next share dialog in this server starts with these values. The person sharing can change them for that share or choose **Use my settings**. Active shares, open pickers, direct calls and other servers keep their settings. The network and hardware determine the delivered quality.
 
 ## Calls and settings
 
@@ -45,7 +53,7 @@ Use Node 24, npm, Git for Windows and a Windows x64 build host. Run `npm ci`, `n
 
 The server uses Node 24 with SQLite, WebSockets and a private LiveKit signaling endpoint. See [the API](server/API.md) and [deployment notes](ops/README.md). The voice and text data stores are independent of any other application on the host.
 
-On the owner PC, run `npm run publish:windows -- 1.0.5` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
+On the owner PC, run `npm run publish:windows -- 1.0.6` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
 
 The update signing key is outside the repository. It defaults to `~/.ssh/driftcall_release_ed25519.pem`. Set `DRIFTCALL_RELEASE_KEY` to use another path. Preserve the private key offline. Losing it or changing the pinned TLS identity requires redistributing a client that trusts the new identity.
 

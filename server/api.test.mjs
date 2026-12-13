@@ -406,11 +406,71 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
       name: 'Studio',
       topic: 'Music',
       audioBitrate: 96,
+      usesServerBitrate: false,
     })
     await ada('editChannel', { ...change, name: 'Bad rate', audioBitrate: -42 }, 400)
     await ada('role', { serverId: home.id, userId: k, role: 'admin' })
     await kai('editChannel', { channelId: chat.id, name: 'social', topic: 'Plan a session' })
     assert.equal((await ada('state')).servers[0].channels[0].topic, 'Plan a session')
+  })
+
+  const stream = { height: 1080, fps: 60, mbps: 12, priority: 'motion' }
+  await t.test(
+    'server quality edits are scoped, atomic, shared and limited by available boosts',
+    async () => {
+      assert.deepEqual(home.quality, { audioBitrate: 64, stream: null })
+      assert.equal(voice.usesServerBitrate, true)
+      const body = { serverId: home.id, name: 'Headquarters', audioBitrate: 192, stream }
+      const read = async () => (await ada('state')).servers[0]
+      const other = (await kai('state')).servers[1]
+      await sam('editServer', body, 403)
+      await ada('editServer', { ...body, serverId: other.id }, 403)
+      await ada('editServer', { ...body, audioBitrate: 256 }, 400)
+      for (const bad of [{ height: 900 }, { fps: 45 }, { mbps: 10 }, { priority: 'other' }])
+        await kai('editServer', { ...body, stream: { ...stream, ...bad }, applyToAll: true }, 400)
+      const original = await read()
+      assert.equal(original.name, home.name)
+      assert.deepEqual(original.quality, home.quality)
+      const changed = waitEvent(adaWs, 'state')
+      await kai('editServer', body)
+      await changed
+      const updated = await read()
+      assert.equal(updated.name, body.name)
+      assert.deepEqual(updated.quality, { audioBitrate: 192, stream })
+      assert.equal(updated.channels[1].audioBitrate, 96)
+      assert.deepEqual((await kai('state')).servers[1], other)
+      await ada('createChannel', { serverId: home.id, type: 'voice', name: 'Games' })
+      const games = (await read()).channels.at(-1)
+      assert.equal(games.usesServerBitrate, true)
+      assert.equal(games.audioBitrate, 192)
+      await kai('boost', { serverId: home.id, remove: true })
+      const capped = await read()
+      assert.equal(capped.quality.audioBitrate, 128)
+      assert.equal(capped.channels.at(-1).audioBitrate, 128)
+      await ada('editServer', { serverId: home.id, stream: null })
+      await kai('boost', { serverId: home.id })
+      assert.deepEqual((await read()).quality, { audioBitrate: 192, stream: null })
+    },
+  )
+
+  await t.test('a voice channel can inherit the default individually or with the whole server', async () => {
+    const read = async () => (await sam('state')).servers[0]
+    const body = { channelId: voice.id, name: 'Studio', topic: 'Music' }
+    await ada('editChannel', { ...body, audioBitrate: 0 })
+    assert.equal((await read()).channels[1].audioBitrate, 192)
+    await ada('editChannel', { ...body, audioBitrate: 48 })
+    await ada('editServer', { serverId: home.id, audioBitrate: 96, stream })
+    const before = await read()
+    assert.equal(before.channels[1].audioBitrate, 48)
+    assert.equal(before.channels.at(-1).audioBitrate, 96)
+    await ada('editServer', { serverId: home.id, applyToAll: true })
+    const after = await read()
+    assert.equal(after.channels[1].topic, 'Music')
+    assert.deepEqual(after.channels[0], before.channels[0])
+    for (const channel of after.channels.filter((c) => c.type === 'voice')) {
+      assert.equal(channel.usesServerBitrate, true)
+      assert.equal(channel.audioBitrate, 96)
+    }
   })
 
   await t.test('logout closes socket and restart retains sessions and messages', async () => {
@@ -426,7 +486,11 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     app = start(config)
     await once(app, 'listening')
     assert.equal((await ada('messages', { channelId: chat.id })).messages[0].text, 'Persist')
-    const saved = (await ada('state')).servers[0].channels[1]
+    const group = (await ada('state')).servers[0]
+    assert.equal(group.name, 'Headquarters')
+    assert.deepEqual(group.quality, { audioBitrate: 96, stream })
+    const saved = group.channels[1]
+    assert.equal(saved.usesServerBitrate, true)
     assert.equal(saved.name, 'Studio')
     assert.equal(saved.audioBitrate, 96)
     assert.equal((await ada('state')).users.find((u) => u.id === k).bio, 'hello')

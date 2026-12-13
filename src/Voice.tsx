@@ -40,7 +40,8 @@ import { DeviceTests } from './DeviceTests'
 import Soundboard from './Soundboard'
 import { pictureBackground, setCameraBackground } from './cameraBackground'
 import { Avatar, DisplayName } from './Avatar'
-import type { User } from './model'
+import type { User, StreamQuality } from './model'
+import { StreamQualityFields, streamValues, sameStream } from './StreamQualityFields'
 import './voice.css'
 
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
@@ -53,6 +54,7 @@ type Props = {
   channelName: string
   topic?: string
   audioBitrate?: number
+  serverStream?: StreamQuality | null
   onSpeakers: (ids: string[]) => void
   onLeave: () => void
   onStatus: (status: VoiceStatus) => void
@@ -74,7 +76,7 @@ const defaults = {
   height: 720,
   fps: 60,
   mbps: 6,
-  priority: 'detail',
+  priority: 'detail' as StreamQuality['priority'],
   systemAudio: false,
 }
 type Preferences = typeof defaults
@@ -85,6 +87,9 @@ function getPreferences(): Preferences {
   } catch {
     return defaults
   }
+}
+export function localStreamQuality() {
+  return streamValues(getPreferences())
 }
 function message(e: unknown) {
   return e instanceof Error ? e.message : String(e)
@@ -328,14 +333,19 @@ function Tile({
 
 function Picker({
   values,
+  serverStream: initialStream,
   close,
   share,
 }: {
   values: Preferences
+  serverStream?: StreamQuality | null
   close: () => void
-  share: (source: Source, prefs: Preferences) => Promise<void>
+  share: (source: Source, prefs: Preferences, temporary: boolean) => Promise<void>
 }) {
-  const [prefs, setPrefs] = useState(values)
+  // Snapshot the initial defaults so a server edit never replaces an open selection.
+  const [serverStream] = useState(initialStream)
+  const [prefs, setPrefs] = useState(() => ({ ...values, ...serverStream }))
+  const matchesServer = !!serverStream && sameStream(serverStream, prefs)
   const [sources, setSources] = useState<Source[] | null>(null)
   const [selection, select] = useState<Source>()
   const [windows, showWindows] = useState(true)
@@ -367,7 +377,7 @@ function Picker({
     setPending(true)
     setError('')
     try {
-      await share(selection, prefs)
+      await share(selection, prefs, !!serverStream)
     } catch (e) {
       setError(message(e))
       setPending(false)
@@ -437,61 +447,25 @@ function Picker({
             </button>
           ))}
         </div>
-        <div className="vc-quality">
-          <label>
-            Resolution
-            <select
+        {serverStream && (
+          <div className="vc-stream-default">
+            <span>
+              {matchesServer ? 'Server defaults' : 'Custom quality'} · Changes apply to this share only.
+            </span>
+            <button
+              type="button"
               disabled={pending}
-              value={prefs.height}
-              onChange={(e) => setPrefs({ ...prefs, height: Number(e.target.value) })}
+              onClick={() => setPrefs({ ...prefs, ...streamValues(matchesServer ? values : serverStream) })}
             >
-              {[720, 1080, 1440, 2160].map((h) => (
-                <option key={h} value={h}>
-                  {h === 2160 ? '4K · 2160p' : h + 'p'}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Frame rate
-            <select
-              disabled={pending}
-              value={prefs.fps}
-              onChange={(e) => setPrefs({ ...prefs, fps: Number(e.target.value) })}
-            >
-              {[30, 60].map((f) => (
-                <option key={f} value={f}>
-                  {f} FPS
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Max bitrate
-            <select
-              disabled={pending}
-              value={prefs.mbps}
-              onChange={(e) => setPrefs({ ...prefs, mbps: Number(e.target.value) })}
-            >
-              {[2, 4, 6, 8, 12, 16, 24, 32, 48, 64].map((b) => (
-                <option key={b} value={b}>
-                  {b} Mbps
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Priority
-            <select
-              disabled={pending}
-              value={prefs.priority}
-              onChange={(e) => setPrefs({ ...prefs, priority: e.target.value })}
-            >
-              <option value="motion">Motion</option>
-              <option value="detail">Detail</option>
-            </select>
-          </label>
-        </div>
+              {matchesServer ? 'Use my settings' : 'Use server defaults'}
+            </button>
+          </div>
+        )}
+        <StreamQualityFields
+          disabled={pending}
+          value={prefs}
+          change={(next) => setPrefs({ ...prefs, ...next })}
+        />
         <label className="vc-check">
           <input
             type="checkbox"
@@ -744,6 +718,7 @@ export default function Voice({
   channelName,
   topic,
   audioBitrate = 64,
+  serverStream,
   onSpeakers,
   onLeave,
   onStatus,
@@ -1009,7 +984,7 @@ export default function Voice({
       setCameraBusy(false)
     }
   }
-  async function share(source: Source, options: Preferences) {
+  async function share(source: Source, options: Preferences, temporary: boolean) {
     if (!room || !local || !connected) throw new Error('Connect to voice before streaming.')
     const { height, fps, mbps, systemAudio } = options
     const width = Math.round((height * 16) / 9)
@@ -1050,7 +1025,7 @@ export default function Voice({
       } else if (systemAudio) {
         setProblem('Sharing video only. Windows did not supply system audio.')
       }
-      save(options)
+      save(temporary ? { ...prefs, systemAudio } : options)
       setPanel(null)
     } finally {
       setShareBusy(false)
@@ -1247,7 +1222,9 @@ export default function Voice({
               : 'Hold right Ctrl to talk'}
         </div>
       )}
-      {panel === 'picker' && <Picker values={prefs} close={() => setPanel(null)} share={share} />}
+      {panel === 'picker' && (
+        <Picker values={prefs} serverStream={serverStream} close={() => setPanel(null)} share={share} />
+      )}
       {panel === 'settings' && !hidden && (
         <Settings values={prefs} close={() => setPanel(null)} apply={configure} />
       )}

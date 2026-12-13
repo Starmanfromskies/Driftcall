@@ -32,6 +32,7 @@ import Voice, { StandaloneSettings } from './Voice'
 import { Avatar, DisplayName } from './Avatar'
 import Profile from './Profile'
 import MemberMenu, { type MemberAnchor } from './MemberMenu'
+import ServerSettings, { voiceRates } from './ServerSettings'
 import { Appearance, Boosts, useAppearance } from './Appearance'
 import { api, ws } from './api'
 import type { Channel, Panel, Server, State, Status, User } from './model'
@@ -298,7 +299,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   }, [state])
   useEffect(() => {
     function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy && !document.querySelector('.pc-dialog[open]')) modal(null)
+      if (e.key === 'Escape' && !busy && !document.querySelector('dialog[open]')) modal(null)
     }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
@@ -435,6 +436,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       user: 'Profile',
       createChannel: 'Create a channel',
       editChannel: 'Channel settings',
+      editServer: 'Server settings',
       kick: 'Remove member?',
       logout: 'Sign out?',
     }[panel]
@@ -475,7 +477,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           channelId: edited.id,
           name: form.name,
           topic: form.topic,
-          audioBitrate: edited.type === 'voice' ? Number(form.audioBitrate) : undefined,
+          audioBitrate:
+            edited.type === 'voice' &&
+            Number(form.audioBitrate) !== (edited.usesServerBitrate ? 0 : edited.audioBitrate)
+              ? Number(form.audioBitrate)
+              : undefined,
         })
       } else modal(null)
       return
@@ -558,7 +564,23 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       </nav>
       <aside className="sidebar">
         <div className="sidehead">
-          <b style={{ flex: 1 }}>{server?.name || 'Messages'}</b>
+          <b title={server?.name} style={{ flex: 1 }}>
+            {server?.name || 'Messages'}
+          </b>
+          {server && (
+            <button
+              type="button"
+              className="tool"
+              title="Server settings"
+              aria-label="Server settings"
+              onClick={() => {
+                setEditingId(server.id)
+                open('editServer')
+              }}
+            >
+              <Settings />
+            </button>
+          )}
           {server && (
             <button
               type="button"
@@ -756,6 +778,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             channelName={liveChannel?.name ?? call.channel.name}
             topic={liveChannel?.topic}
             audioBitrate={liveChannel?.audioBitrate}
+            serverStream={callServer?.quality?.stream}
             onSpeakers={setSpeakers}
             onLeave={leave}
             onStatus={setStatus}
@@ -971,7 +994,19 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           )}
         </Profile>
       )}
-      {panel && panel !== 'profile' && panel !== 'user' && (
+      {panel === 'editServer' && server && server.id === editingId && (
+        <ServerSettings
+          key={server.id}
+          server={server}
+          manager={manager}
+          ping={status.connected && callServer?.id === server.id ? ping : null}
+          busy={busy}
+          error={formError}
+          save={(fields) => void action('editServer', fields)}
+          close={() => modal(null)}
+        />
+      )}
+      {panel && panel !== 'profile' && panel !== 'user' && panel !== 'editServer' && (
         <div
           className="backdrop"
           onMouseDown={(e) => {
@@ -1082,11 +1117,13 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                         <select
                           name="audioBitrate"
                           disabled={!manager}
-                          defaultValue={edited.audioBitrate || 64}
+                          defaultValue={edited.usesServerBitrate ? 0 : edited.audioBitrate || 64}
                         >
-                          {[32, 48, 64, 96, 128, 192, 256]
-                            .slice(0, 5 + (server?.boosts?.length || 0))
-                            .map((rate) => (
+                          <option value={0}>
+                            Server default · {server?.quality?.audioBitrate ?? 64} kbps
+                          </option>
+                          {server &&
+                            voiceRates(server).map((rate) => (
                               <option key={rate} value={rate}>
                                 {rate} kbps
                               </option>

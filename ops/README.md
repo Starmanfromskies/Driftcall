@@ -13,6 +13,19 @@ The reference server is Ubuntu 24.04 x64 with systemd. The client talks to the I
 
 ## Maintenance and recovery
 
+Version 1.0.5 adds shared server quality. Install `server/store.mjs` and `server/customization.mjs` together over the 1.0.3 backend before distributing updated clients. Keep the prior files and a consistent private SQLite snapshot. Restart `driftcall.service` and check HTTPS health. The media service needs no restart. Verify the new `server_quality` table and the [two-profile checks](VALIDATION.md). Existing voices keep their explicit channel rates. Stream defaults remain personal until an owner or admin saves a preset.
+
+For a server rollback to 1.0.3, stop the chat service, take a fresh snapshot and restore both prior modules. Convert any zero inheritance markers to positive channel rates before restarting the older code. The following statement materializes the saved server rate for those rows. The previous server applies its usual boost cap. Channels without a settings row return to the older 64 kbps default. Leave `server_quality` intact for a future upgrade.
+
+```sql
+UPDATE channel_settings
+SET audioBitrate=coalesce((
+  SELECT q.audioBitrate FROM channels c JOIN server_quality q ON q.serverId=c.serverId
+  WHERE c.id=channel_settings.channelId
+),64)
+WHERE audioBitrate=0;
+```
+
 Version 1.0.3 adds `server/customization.mjs` alongside `index.mjs` and `store.mjs`. Install all three together. The server creates the additional SQLite tables on startup. Profile images and files up to 8 MiB stay in SQLite. Larger attachments use the `attachments` directory beside the configured database. The service creates that directory on demand. Include it with the database in a consistent snapshot. Track free disk space, especially on hosts with multiple large uploads. To roll back the server, restore the previous code files together and restart the chat service. Keep the new tables and attachments intact. Older servers cannot serve large files or profile artwork.
 
 - Inspect `systemctl status drift-media driftcall` and service logs. Track free disk space because attachments share the SQLite file. Use the SQLite backup API for a consistent copy or stop the service before copying the database and WAL files. Store database copies, TLS material and service.env outside Git.
