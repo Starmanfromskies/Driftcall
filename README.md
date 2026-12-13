@@ -1,6 +1,6 @@
 # Driftcall
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.0 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.1 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 ## Join a group
 
@@ -15,6 +15,7 @@ An English Windows x64 desktop app for hanging out with friends. Version 1.0.0 i
 - Persistent channels and DMs, typing, live unread badges, message search, pins, replies, edits, deletion, emoji reactions, attachments up to 8 MiB and desktop notifications.
 - Member profiles, custom status, friend requests, server membership, owner and admin roles, channel creation and member removal with invite rotation.
 - Group and direct calls, mute, deafen, per-person volume, camera, device selection, noise suppression, focused-window push-to-talk via right Ctrl, stream focus and full screen.
+- Live voice-server ping appears beside the call name. It refreshes every two seconds, even while muted or in text chat. A dash means no current reading.
 - Select 720p, 1080p or 1440p, 30 or 60 FPS and a 2–24 Mbps ceiling. Motion favors frame rate. Detail favors resolution. The overlay measures encoded or received video. Hardware and network conditions determine delivered quality.
 - Designed for small groups. No third-party bot platform, mobile apps, paid features, public discovery, federated accounts or full Discord compatibility. There is no email recovery service.
 - TLS protects API traffic and WebRTC encrypts media in transit. This is a server-mediated service. Messages, attachments and profile data are readable by the host administrator. No end-to-end encryption claim.
@@ -25,7 +26,7 @@ Use Node 24, npm, Git for Windows and a Windows x64 build host. Run `npm ci`, `n
 
 The server uses Node 24 with SQLite, WebSockets and a private LiveKit signaling endpoint. See [the API](server/API.md) and [deployment notes](ops/README.md). The voice and text data stores are independent of any other application on the host.
 
-On the owner PC, run `npm run publish:windows -- 1.0.1` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
+On the owner PC, run `npm run publish:windows -- 1.0.2` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
 
 The update signing key is outside the repository. It defaults to `~/.ssh/driftcall_release_ed25519.pem`. Set `DRIFTCALL_RELEASE_KEY` to use another path. Preserve the private key offline. Losing it or changing the pinned TLS identity requires redistributing a client that trusts the new identity.
 

@@ -33,6 +33,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react'
+import { voicePing } from './voicePing'
 import './voice.css'
 
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
@@ -42,6 +43,7 @@ type Props = {
   channelName: string
   onLeave: () => void
   onStatus: (status: VoiceStatus) => void
+  onPing: (ms: number | null) => void
   hidden: boolean
 }
 type Source = Awaited<ReturnType<typeof window.drift.sources>>[number]
@@ -558,7 +560,7 @@ function Settings({
   )
 }
 
-export default function Voice({ url, token, channelName, onLeave, onStatus, hidden }: Props) {
+export default function Voice({ url, token, channelName, onLeave, onStatus, onPing, hidden }: Props) {
   const [room, setRoom] = useState<Room>()
   const [connection, setConnection] = useState(ConnectionState.Connecting)
   const [attempt, retry] = useState(0)
@@ -640,6 +642,24 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, hidd
   useEffect(() => {
     status.current({ muted: !micActive || !enabled, deafened, sharing, connected })
   }, [micActive, enabled, deafened, sharing, connected])
+
+  useEffect(() => {
+    onPing(null)
+    if (!room || !connected) return
+    let active = true
+    let timer: number
+    async function sample(client: Room) {
+      const ms = await voicePing(client).catch(() => null)
+      if (!active) return
+      onPing(ms)
+      timer = window.setTimeout(() => sample(client), 2000)
+    }
+    void sample(room)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [room, connected, onPing])
 
   useEffect(() => {
     if (!prefs.pushToTalk) return

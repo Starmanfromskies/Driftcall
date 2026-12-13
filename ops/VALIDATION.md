@@ -1,4 +1,10 @@
-# Windows release 1.0.0 validation
+# Windows release 1.0.1 validation
+
+Checked on 13 December 2026 with a disposable Electron profile, synthetic microphone, temporary chat database and isolated voice room on the deployed Iran media server. The sidebar showed 98 ms in the call and 56 ms while muted in text chat. Both readings matched the selected WebRTC connection's [currentRoundTripTime](https://developer.mozilla.org/en-US/docs/Web/API/RTCIceCandidatePairStats/currentRoundTripTime) converted to milliseconds. The room name truncated at minimum width without moving the ping or leave control offscreen. Leaving removed the indicator.
+
+Run `npm test` with Node 24 to repeat the eleven automated checks. The new tests cover candidate selection, millisecond conversion, missing measurements, subscriber fallback and disconnection. To verify the UI, join Lounge, mute, view a text channel, return to voice, then leave. The reading should remain visible while connected and disappear on leaving.
+
+## Windows release 1.0.0 validation
 
 Checked on 13 December 2026 using two isolated Electron profiles on one Windows PC, the deployed LiveKit instance and a separate temporary SQLite chat service on the Iran host. Test accounts, messages and the temporary service were removed. The main account database was kept separate throughout.
 

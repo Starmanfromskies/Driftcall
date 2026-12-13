@@ -17,6 +17,7 @@ import {
   Plus,
   Settings,
   Shield,
+  Signal,
   UserPlus,
   Users,
   Volume2,
@@ -76,6 +77,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     [watch, focusCall] = useState(false)
   const [status, setStatus] = useState<Status>(emptyStatus),
     [pending, connecting] = useState(false)
+  const [ping, setPing] = useState<number | null>(null)
   const [counts, unread] = useState<Record<number, number>>({}),
     [ignored, ignore] = useState<number[]>([])
   const socket = useRef<WebSocket | null>(null),
@@ -461,10 +463,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         {call && (
           <section className="dock">
             <div>
-              <button onClick={() => focusCall(true)}>
+              <button className="dock-room" title={call.channel.name} onClick={() => focusCall(true)}>
                 <AudioLines />
-                {call.channel.name}
+                <span>{call.channel.name}</span>
               </button>
+              <span className="dock-ping" title="Voice server ping · Round-trip time">
+                <Signal aria-hidden="true" />
+                {status.connected && ping !== null ? ping : '—'} ms
+              </span>
               <button className="tool danger" title="Leave call" onClick={leave}>
                 <PhoneOff />
               </button>
@@ -527,6 +533,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             channelName={call.channel.name}
             onLeave={leave}
             onStatus={setStatus}
+            onPing={setPing}
             hidden={!watch}
           />
         )}

@@ -560,6 +560,7 @@ button svg {
 }
 .dock > div {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 5px;
@@ -570,6 +571,32 @@ button svg {
   color: var(--green);
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+.dock .dock-room {
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 0 4px;
+}
+.dock-room span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-ping {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  color: #d7e8c6;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.dock .dock-ping svg {
+  width: 14px;
+  height: 14px;
+  color: var(--green);
 }
 .dock > div:last-child button {
   background: #ffffff10;
