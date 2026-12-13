@@ -5,7 +5,7 @@ Send JSON POST `/api/<action>` with `Authorization: Bearer <token>` after login.
 ```ts
 type User = {id:number, username:string, displayName:string, status:string, online:boolean, voiceId:number|null, streaming:boolean, muted:boolean, deafened:boolean}
 type Role = 'owner'|'admin'|'member'
-type Channel = {id:number, name:string, type:'text'|'voice'|'dm'}
+type Channel = {id:number, name:string, type:'text'|'voice'|'dm', topic?:string, audioBitrate?:number}
 type Server = {id:number,name:string,invite:string,channels:Channel[],members:{userId:number,role:Role}[]}
 type Message = {id:number,channelId:number,userId:number,text:string,createdAt:number,editedAt:number|null,pinned:boolean,replyTo:number|null,reactions:{emoji:string,userIds:number[]}[],file:{name:string,size:number}|null}
 type State = {me:number,users:User[],servers:Server[],dms:{userId:number,channelId:number}[],friends:number[],incoming:number[],outgoing:number[]}
@@ -21,6 +21,7 @@ type State = {me:number,users:User[],servers:Server[],dms:{userId:number,channel
 | createServer | {name} | {serverId} |
 | join | {invite} | {serverId} |
 | createChannel | {serverId,name,type} | {channelId} |
+| editChannel | {channelId,name,topic,audioBitrate?} | Existing server owner or admin. Topic up to 240 characters. Voice bitrate in kbps (32, 48, 64, 96 or 128). Broadcasts a state refresh. |
 | role | {serverId,userId,role} | owner changes admin or member |
 | kick | {serverId,userId} | admin can kick members, owner can kick admins. Rotates the invite |
 | friend | {username} | sends or accepts request |

@@ -127,6 +127,15 @@
   font-weight: 670;
   letter-spacing: -0.025em;
 }
+.dc-topic {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--dc-line);
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--dc-dim);
+  letter-spacing: normal;
+}
 .dc-filter,
 .dc-context,
 .dc-error,

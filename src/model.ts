@@ -10,7 +10,13 @@ export type User = {
   deafened: boolean
 }
 export type Role = 'owner' | 'admin' | 'member'
-export type Channel = { id: number; name: string; type: 'text' | 'voice' | 'dm' }
+export type Channel = {
+  id: number
+  name: string
+  type: 'text' | 'voice' | 'dm'
+  topic?: string
+  audioBitrate?: number
+}
 export type Server = {
   id: number
   name: string
@@ -29,4 +35,13 @@ export type State = {
 }
 export type Status = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
 export type Panel =
-  'new' | 'join' | 'invite' | 'createChannel' | 'profile' | 'friend' | 'user' | 'kick' | 'logout'
+  | 'new'
+  | 'join'
+  | 'invite'
+  | 'createChannel'
+  | 'editChannel'
+  | 'profile'
+  | 'friend'
+  | 'user'
+  | 'kick'
+  | 'logout'

@@ -272,6 +272,28 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     await ada('join', { invite }, 400)
   })
 
+  await t.test('settings use the channel’s actual server and reach other members', async () => {
+    assert.equal(voice.audioBitrate, 64)
+    const change = { channelId: voice.id, name: 'Studio', topic: 'Music', audioBitrate: 96 }
+    const other = await kai('createServer', { name: 'Other group' })
+    await kai('editChannel', { ...change, serverId: other.serverId }, 403)
+    const changed = waitEvent(kaiWs, 'state')
+    await ada('editChannel', change)
+    await changed
+    const edited = (await kai('state')).servers[0].channels.find((c) => c.id === voice.id)
+    assert.deepEqual(edited, {
+      id: voice.id,
+      type: 'voice',
+      name: 'Studio',
+      topic: 'Music',
+      audioBitrate: 96,
+    })
+    await ada('editChannel', { ...change, name: 'Bad rate', audioBitrate: -42 }, 400)
+    await ada('role', { serverId: home.id, userId: k, role: 'admin' })
+    await kai('editChannel', { channelId: chat.id, name: 'social', topic: 'Plan a session' })
+    assert.equal((await ada('state')).servers[0].channels[0].topic, 'Plan a session')
+  })
+
   await t.test('logout closes socket and restart retains sessions and messages', async () => {
     const closed = once(kaiWs, 'close')
     await kai('logout')
@@ -285,5 +307,8 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     app = start(config)
     await once(app, 'listening')
     assert.equal((await ada('messages', { channelId: chat.id })).messages[0].text, 'Persist')
+    const saved = (await ada('state')).servers[0].channels[1]
+    assert.equal(saved.name, 'Studio')
+    assert.equal(saved.audioBitrate, 96)
   })
 })

@@ -11,6 +11,17 @@ interface Window {
     upgrade(): Promise<void>
     progress(cb: (percent: number) => void): () => void
     chrome(action: string): void
+    trayState(state: {
+      signedIn: boolean
+      inCall: boolean
+      muted: boolean
+      deafened: boolean
+      sharing: boolean
+      channelName: string
+    }): void
+    onTrayAction(
+      cb: (action: 'mute' | 'deafen' | 'leave' | 'stop-share' | 'show-call' | 'settings') => void,
+    ): () => void
     notify(title: string, body: string): void
   }
 }

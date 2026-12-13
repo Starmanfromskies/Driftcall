@@ -9,6 +9,8 @@ const {
   clipboard,
   safeStorage,
   Notification,
+  Tray,
+  Menu,
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -21,18 +23,56 @@ app.on('window-all-closed', () => app.quit())
 app.setAppUserModelId('app.driftcall.desktop')
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 let win,
+  tray,
+  quitting = false,
   selection,
   available = [],
   latest,
   updating = false
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', () => {
-    win?.restore()
-    win?.focus()
+  app.on('second-instance', showWindow)
+  app.on('before-quit', () => {
+    quitting = true
   })
+  app.on('will-quit', () => tray?.destroy())
   app.whenReady().then(start)
 }
+
+function showWindow() {
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+function updateTray({ signedIn, inCall, channelName, muted, deafened, sharing } = {}) {
+  const items = [{ label: 'Open Driftcall', click: showWindow }]
+  const send = (action) => () => {
+    if (action === 'settings' || action === 'show-call') showWindow()
+    win.webContents.send('tray-action', action)
+  }
+  const status = ['Driftcall']
+  if (signedIn && inCall) {
+    const channel = channelName.replace(/[\r\n]/g, ' ')
+    status.push(channel, deafened ? 'Deafened' : muted ? 'Mic muted' : 'Mic on')
+    if (sharing) status.push('Sharing screen')
+    items.push(
+      { type: 'separator' },
+      { label: 'Show call · ' + channel.replaceAll('&', '&&'), click: send('show-call') },
+      { label: muted ? 'Unmute microphone' : 'Mute microphone', click: send('mute') },
+      { label: deafened ? 'Undeafen' : 'Deafen', click: send('deafen') },
+    )
+    if (sharing) items.push({ label: 'Stop sharing', click: send('stop-share') })
+    items.push({ label: 'Leave call', click: send('leave') })
+  }
+  if (signedIn)
+    items.push({ type: 'separator' }, { label: 'Voice and video settings', click: send('settings') })
+  items.push({ type: 'separator' }, { label: 'Quit Driftcall', click: () => app.quit() })
+  tray.setToolTip(status.join(' · '))
+  tray.setContextMenu(Menu.buildFromTemplate(items))
+}
+
 async function start() {
   const folder = app.getPath('userData'),
     sessionFile = path.join(folder, 'account.bin'),
@@ -79,6 +119,21 @@ async function start() {
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
+  tray = new Tray(path.join(__dirname, 'icon.png'))
+  tray.on('click', showWindow)
+  updateTray()
+  ipcMain.on('tray-state', (event, state) => {
+    if (event.senderFrame === win.webContents.mainFrame) updateTray(state)
+  })
+  // Windows can end the session without sending Electron's before-quit event.
+  win.on('session-end', () => {
+    quitting = true
+  })
+  win.on('close', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    win.hide()
+  })
   win.once('ready-to-show', () => win.show())
   const handle = (name, fn) =>
     ipcMain.handle(name, (event, ...args) => {
@@ -163,10 +218,7 @@ async function start() {
   ipcMain.on('notify', (_, title, body) => {
     if (win.isFocused()) return
     const note = new Notification({ title, body, icon: path.join(__dirname, 'icon.png') })
-    note.on('click', () => {
-      win.restore()
-      win.focus()
-    })
+    note.on('click', showWindow)
     note.show()
   })
   win.loadFile(path.join(__dirname, '../dist/index.html'))

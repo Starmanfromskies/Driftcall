@@ -16,6 +16,7 @@ import {
   PhoneOff,
   Plus,
   Settings,
+  Settings2,
   Shield,
   Signal,
   UserPlus,
@@ -24,7 +25,7 @@ import {
   X,
 } from 'lucide-react'
 import Chat from './Chat'
-import Voice from './Voice'
+import Voice, { StandaloneSettings } from './Voice'
 import { Avatar } from './Avatar'
 import { api, ws } from './api'
 import type { Channel, Panel, State, Status, User } from './model'
@@ -34,18 +35,20 @@ function Person({
   children,
   click,
   active,
+  speaking,
   sub,
 }: {
   user: User
   children?: ReactNode
   click: () => void
   active?: boolean
+  speaking?: boolean
   sub?: string
 }) {
   return (
     <button className={'person' + (active ? ' current' : '')} onClick={click}>
       <span className="portrait">
-        <Avatar user={user} />
+        <Avatar user={user} speaking={speaking} />
         <i className={user.online ? 'online' : ''} />
       </span>
       <span className="details">
@@ -78,6 +81,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const [status, setStatus] = useState<Status>(emptyStatus),
     [pending, connecting] = useState(false)
   const [ping, setPing] = useState<number | null>(null)
+  const [speakers, setSpeakers] = useState<string[]>([])
+  const [audioOpen, showAudio] = useState(false)
+  const [editingId, setEditingId] = useState<number>()
   const [counts, unread] = useState<Record<number, number>>({}),
     [ignored, ignore] = useState<number[]>([])
   const socket = useRef<WebSocket | null>(null),
@@ -85,6 +91,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     joinSeq = useRef(0)
   const me = state?.users.find((u) => u.id === state.me)
   const server = serverId === undefined ? state?.servers[0] : state?.servers.find((s) => s.id === serverId)
+  const edited = server?.channels.find((c) => c.id === editingId)
   const dms: Channel[] =
     state?.dms.map((d) => ({
       id: d.channelId,
@@ -94,6 +101,64 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const active = server
     ? server.channels.find((c) => c.id === channelId && c.type === 'text') || server.channels[0]
     : dms.find((d) => d.id === channelId)
+  const liveChannel =
+    call &&
+    (state?.servers.flatMap((s) => s.channels).find((c) => c.id === call.channel.id) ??
+      dms.find((d) => d.id === call.channel.id) ??
+      call.channel)
+  function isSpeaking(u: User) {
+    return !!call && status.connected && speakers.includes(String(u.id)) && (u.id !== me?.id || !status.muted)
+  }
+  function audioSettings() {
+    modal(null)
+    if (!call) showAudio(true)
+    else {
+      focusCall(true)
+      window.dispatchEvent(new Event('voice-settings'))
+    }
+  }
+  useEffect(() => {
+    window.drift.trayState({
+      signedIn: !!me,
+      inCall: !!liveChannel,
+      channelName: liveChannel?.name ?? '',
+      muted: status.muted,
+      deafened: status.deafened,
+      sharing: status.sharing,
+    })
+  }, [me?.id, liveChannel?.id, liveChannel?.name, status])
+  useEffect(
+    () => () => {
+      window.drift.trayState({
+        signedIn: false,
+        inCall: false,
+        channelName: '',
+        muted: true,
+        deafened: false,
+        sharing: false,
+      })
+    },
+    [],
+  )
+  useEffect(
+    () =>
+      window.drift.onTrayAction((event) => {
+        if (event === 'settings') return audioSettings()
+        if (!call) return
+        if (event === 'leave') return leave()
+        if (event === 'show-call') {
+          modal(null)
+          focusCall(true)
+          return
+        }
+        if (event === 'stop-share') {
+          if (status.sharing) window.dispatchEvent(new Event('voice-share'))
+          return
+        }
+        window.dispatchEvent(new Event('voice-' + event))
+      }),
+    [call, status.sharing],
+  )
   const latest = useRef({ state, active, watch, call, status })
   latest.current = { state, active, watch, call, status }
   function send(data: unknown) {
@@ -141,7 +206,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         if (event.type === 'messages' && event.action === 'send' && event.userId !== state?.me) {
           if (watch || event.channelId !== active?.id)
             unread((n) => ({ ...n, [event.channelId]: (n[event.channelId] || 0) + 1 }))
-          if (localStorage.silent !== 'true')
+          if (
+            localStorage.silent !== 'true' &&
+            localStorage.getItem('silent:' + state?.me + ':' + event.channelId) !== 'true'
+          )
             window.drift.notify(
               'Driftcall',
               (state?.users.find((u) => u.id === event.userId)?.displayName || 'Someone') +
@@ -205,6 +273,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     if (call?.channel.type === 'dm') ignore((ids) => [...ids, call.channel.id])
     joinSeq.current++
     changeCall(undefined)
+    setSpeakers([])
     setStatus(emptyStatus)
     focusCall(false)
     connecting(false)
@@ -221,6 +290,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       const { token } = await api('voice', { channelId: channel.id })
       if (n !== joinSeq.current) return
       setStatus(emptyStatus)
+      setSpeakers([])
       changeCall({ channel, token })
       focusCall(true)
       fail('')
@@ -276,6 +346,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       friend: 'Add a friend',
       user: 'Profile',
       createChannel: 'Create a channel',
+      editChannel: 'Channel settings',
       kick: 'Remove member?',
       logout: 'Sign out?',
     }[panel]
@@ -307,6 +378,19 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = Object.fromEntries(new FormData(e.currentTarget))
+    if (panel === 'editChannel' && edited) {
+      if (edited.type === 'text')
+        localStorage.setItem('silent:' + self.id + ':' + edited.id, String(!!form.silentChannel))
+      if (manager) {
+        void action('editChannel', {
+          channelId: edited.id,
+          name: form.name,
+          topic: form.topic,
+          audioBitrate: edited.type === 'voice' ? Number(form.audioBitrate) : undefined,
+        })
+      } else modal(null)
+      return
+    }
     if (panel === 'profile') localStorage.silent = String(!!form.silent)
     if (panel === 'invite') {
       void window.drift.copy(server!.invite).then(() => mark(true))
@@ -409,22 +493,44 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     .filter((c) => c.type === type)
                     .map((c) => (
                       <div key={c.id}>
-                        <button
-                          className={
-                            'channel' + ((watch ? call?.channel.id : active?.id) === c.id ? ' current' : '')
-                          }
-                          onClick={() => (type === 'voice' ? join(c) : navigate(server.id, c.id))}
-                        >
-                          {type === 'voice' ? <Volume2 /> : <Hash />}
-                          <span>{c.name}</span>
-                          <Badge n={counts[c.id]} />
-                        </button>
+                        <div className="channel-row">
+                          <button
+                            className={
+                              'channel' + ((watch ? call?.channel.id : active?.id) === c.id ? ' current' : '')
+                            }
+                            onClick={() => (type === 'voice' ? join(c) : navigate(server.id, c.id))}
+                            title={c.topic || c.name}
+                          >
+                            {type === 'voice' ? <Volume2 /> : <Hash />}
+                            <span>{c.name}</span>
+                            <Badge n={counts[c.id]} />
+                          </button>
+                          <button
+                            className="tool channel-settings"
+                            title={'Channel settings · ' + c.name}
+                            onClick={() => {
+                              setEditingId(c.id)
+                              open('editChannel')
+                            }}
+                          >
+                            <Settings />
+                          </button>
+                        </div>
                         {type === 'voice' &&
                           st.users
                             .filter((u) => u.voiceId === c.id)
                             .map((u) => (
-                              <button key={u.id} className="speaker" onClick={() => join(c)}>
-                                <Avatar user={u} size={22} />
+                              <button
+                                key={u.id}
+                                className="speaker"
+                                onClick={() => join(c)}
+                                aria-label={isSpeaking(u) ? u.displayName + ' speaking' : u.displayName}
+                              >
+                                <Avatar
+                                  user={u}
+                                  size={22}
+                                  speaking={call?.channel.id === c.id && isSpeaking(u)}
+                                />
                                 <span>{u.displayName}</span>
                                 {u.streaming && <em>LIVE</em>}
                                 {u.deafened ? <HeadphoneOff /> : u.muted ? <MicOff /> : null}
@@ -449,6 +555,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
               {st.dms.map((d) => (
                 <Person
                   user={user(d.userId)}
+                  speaking={isSpeaking(user(d.userId))}
                   key={d.channelId}
                   click={() => navigate(0, d.channelId)}
                   active={active?.id === d.channelId && !watch}
@@ -463,9 +570,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         {call && (
           <section className="dock">
             <div>
-              <button className="dock-room" title={call.channel.name} onClick={() => focusCall(true)}>
+              <button className="dock-room" title={liveChannel?.name} onClick={() => focusCall(true)}>
                 <AudioLines />
-                <span>{call.channel.name}</span>
+                <span>{liveChannel?.name}</span>
               </button>
               <span className="dock-ping" title="Voice server ping · Round-trip time">
                 <Signal aria-hidden="true" />
@@ -496,7 +603,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           </section>
         )}
         <div className="self">
-          <Person user={self} click={() => open('profile')} />
+          <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
+          <button className="tool" title="Microphone and speakers" onClick={audioSettings}>
+            <Settings2 />
+          </button>
           <button className="tool" title="Settings" onClick={() => open('profile')}>
             <Settings />
           </button>
@@ -530,7 +640,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             key={call.token}
             url={ws}
             token={call.token}
-            channelName={call.channel.name}
+            channelName={liveChannel?.name ?? call.channel.name}
+            topic={liveChannel?.topic}
+            audioBitrate={liveChannel?.audioBitrate}
+            onSpeakers={setSpeakers}
             onLeave={leave}
             onStatus={setStatus}
             onPing={setPing}
@@ -584,7 +697,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     {flag ? 'Online' : 'Offline'} · {users.length}
                   </h4>
                   {users.map((u) => (
-                    <Person key={u.id} user={u} click={() => personButton(u.id)}>
+                    <Person key={u.id} user={u} speaking={isSpeaking(u)} click={() => personButton(u.id)}>
                       {role(u.id) === 'owner' ? (
                         <Crown color="#f9ce81" size={16} />
                       ) : role(u.id) === 'admin' ? (
@@ -598,6 +711,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           })}
         </aside>
       )}
+      {audioOpen && <StandaloneSettings onClose={() => showAudio(false)} />}
       {panel && (
         <div
           className="backdrop"
@@ -679,6 +793,70 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                   <button className="primary">Create channel</button>
                 </>
               )}
+              {panel === 'editChannel' && edited && (
+                <>
+                  <label>
+                    Channel name
+                    <input
+                      autoFocus={manager}
+                      name="name"
+                      required
+                      maxLength={48}
+                      defaultValue={edited.name}
+                      readOnly={!manager}
+                    />
+                  </label>
+                  <label>
+                    Topic
+                    <input
+                      name="topic"
+                      maxLength={240}
+                      placeholder={manager ? 'What is this channel for?' : 'No topic'}
+                      defaultValue={edited.topic}
+                      readOnly={!manager}
+                    />
+                  </label>
+                  {edited.type === 'voice' ? (
+                    <>
+                      <label>
+                        Voice bitrate
+                        <select
+                          name="audioBitrate"
+                          disabled={!manager}
+                          defaultValue={edited.audioBitrate || 64}
+                        >
+                          {[32, 48, 64, 96, 128].map((rate) => (
+                            <option key={rate} value={rate}>
+                              {rate} kbps
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p>Higher bitrates use more data for clearer voice.</p>
+                    </>
+                  ) : (
+                    <label>
+                      <input
+                        name="silentChannel"
+                        type="checkbox"
+                        defaultChecked={
+                          localStorage.getItem('silent:' + self.id + ':' + edited.id) === 'true'
+                        }
+                      />{' '}
+                      Mute desktop alerts for this channel
+                    </label>
+                  )}
+                  <button className="primary">
+                    {manager || edited.type === 'text' ? 'Save changes' : 'Done'}
+                  </button>
+                  {edited.type === 'voice' && (
+                    <button className="secondary" type="button" onClick={audioSettings}>
+                      <Settings2 size={16} />
+                      Microphone and speakers
+                    </button>
+                  )}
+                </>
+              )}
               {panel === 'profile' && (
                 <>
                   <div className="about">
@@ -702,6 +880,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     Mute desktop notifications
                   </label>
                   <button className="primary">Save changes</button>
+                  <button type="button" className="secondary" onClick={audioSettings}>
+                    <Settings2 size={16} /> Voice &amp; video settings
+                  </button>
                   <button type="button" className="secondary" onClick={() => open('logout')}>
                     <LogOut size={16} />
                     Sign out

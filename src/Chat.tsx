@@ -50,7 +50,7 @@ type Message = {
   reactions: { emoji: string; userIds: number[] }[]
 }
 type Props = {
-  channel: { id: number; name: string; type: string }
+  channel: { id: number; name: string; type: string; topic?: string }
   users: User[]
   me: number
   canManage?: boolean
@@ -870,7 +870,14 @@ function Conversation(props: Props) {
     >
       <header className="dc-header">
         {isDM ? <AtSign /> : <Hash />}
-        <h1 title={channel.name}>{channel.name}</h1>
+        <h1 title={channel.name}>
+          {channel.name}
+          {channel.topic && (
+            <span className="dc-topic" title={channel.topic}>
+              {channel.topic}
+            </span>
+          )}
+        </h1>
         {isDM && props.onCall && (
           <Icon label="Start a voice call" onClick={props.onCall}>
             <Phone />

@@ -1,4 +1,13 @@
-# Windows release 1.0.1 validation
+# Windows release 1.0.2 validation
+
+Checked on 13 December 2026 on Windows. Run `npm test` with Node 24 to repeat the twelve automated checks. The integration suite now checks channel permissions, persistence and updates to another member's view.
+
+- Two disposable Electron profiles used an isolated chat database and a dedicated room on the deployed media host. The second profile received the new topic and channel name. Both microphone senders used the selected 96 kbps ceiling. The first sender was checked again after a live switch to 48 kbps and reflected the new limit.
+- A generated tone triggered the speaking rings. Muting or silencing the source cleared the corresponding ring. Resuming the signal brought it back. The microphone meter responded, the speaker test completed with system playback suppressed and the saved levels persisted. The remote audio element followed live output volume changes.
+- Exercised close-to-tray, mute, unmute, deafen, return to call and leave through the actual Electron menu handlers. A separate window fixture checked quit, second launch and simulated update and session end paths.
+- For a hardware check, use a second Windows PC. Choose each device, confirm the two speaker tones play on the selected output and verify the input level and speech with your friend. Hide the window with **X**, try the tray controls with the mouse, then use **Quit Driftcall**. Physical playback, hardware switching and this two-PC check remain unverified.
+
+## Windows release 1.0.1 validation
 
 Checked on 13 December 2026 with a disposable Electron profile, synthetic microphone, temporary chat database and isolated voice room on the deployed Iran media server. The sidebar showed 98 ms in the call and 56 ms while muted in text chat. Both readings matched the selected WebRTC connection's [currentRoundTripTime](https://developer.mozilla.org/en-US/docs/Web/API/RTCIceCandidatePairStats/currentRoundTripTime) converted to milliseconds. The room name truncated at minimum width without moving the ping or leave control offscreen. Leaving removed the indicator.
 

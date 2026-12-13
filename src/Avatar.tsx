@@ -1,8 +1,17 @@
 const palette = ['#b5f369', '#9dd6fd', '#ffcf81', '#c9afff', '#ffada8', '#a2ede0']
-export function Avatar({ user, size = 34 }: { user: { id: number; displayName: string }; size?: number }) {
+export function Avatar({
+  user,
+  size = 34,
+  speaking = false,
+}: {
+  user: { id: number; displayName: string }
+  size?: number
+  speaking?: boolean
+}) {
   return (
     <span
       aria-hidden
+      className={speaking ? 'avatar speaking' : 'avatar'}
       style={{
         display: 'inline-grid',
         placeItems: 'center',

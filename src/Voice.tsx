@@ -34,6 +34,8 @@ import {
   X,
 } from 'lucide-react'
 import { voicePing } from './voicePing'
+import { setInputVolume, setMicBitrate } from './microphone'
+import { DeviceTests } from './DeviceTests'
 import './voice.css'
 
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
@@ -41,6 +43,9 @@ type Props = {
   url: string
   token: string
   channelName: string
+  topic?: string
+  audioBitrate?: number
+  onSpeakers: (ids: string[]) => void
   onLeave: () => void
   onStatus: (status: VoiceStatus) => void
   onPing: (ms: number | null) => void
@@ -52,6 +57,8 @@ type VideoTrack = LocalVideoTrack | RemoteVideoTrack
 const defaults = {
   input: '',
   output: '',
+  inputVolume: 100,
+  outputVolume: 100,
   camera: '',
   denoise: true,
   pushToTalk: false,
@@ -114,11 +121,16 @@ function Sound({
     }
   }, [track, volume, muted, blocked])
   useEffect(() => {
+    let active = true
     const audio = ref.current!
     if (audio.setSinkId)
-      audio
-        .setSinkId(output)
-        .catch(() => blocked('Selected speakers unavailable. Check your audio settings.'))
+      audio.setSinkId(output).catch(() => {
+        if (!active) return
+        blocked('Selected speakers unavailable. Check your audio settings.')
+      })
+    return () => {
+      active = false
+    }
   }, [track, output, blocked])
   return <audio ref={ref} autoPlay muted={muted} />
 }
@@ -475,21 +487,38 @@ function Settings({
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const revision = useRef(0)
+  const load = useCallback(async () => {
+    const request = ++revision.current
+    try {
+      const available = await navigator.mediaDevices.enumerateDevices()
+      if (request === revision.current) setDevices(available)
+    } catch (e) {
+      if (request === revision.current) setError(message(e))
+    }
+  }, [])
   useEffect(() => {
-    const load = () =>
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then(setDevices)
-        .catch((e) => setError(message(e)))
     void load()
     navigator.mediaDevices.addEventListener('devicechange', load)
-    return () => navigator.mediaDevices.removeEventListener('devicechange', load)
-  }, [])
+    return () => {
+      revision.current++
+      navigator.mediaDevices.removeEventListener('devicechange', load)
+    }
+  }, [load])
   const menu = (key: 'input' | 'output' | 'camera', kind: MediaDeviceKind, name: string) => (
     <label>
       {name}
-      <select value={prefs[key]} onChange={(e) => setPrefs({ ...prefs, [key]: e.target.value })}>
+      <select
+        aria-label={name}
+        value={prefs[key]}
+        onChange={(e) => setPrefs({ ...prefs, [key]: e.target.value })}
+      >
         <option value="">System default</option>
+        {prefs[key] && !devices.some((d) => d.deviceId === prefs[key] && d.kind === kind) && (
+          <option value={prefs[key]} disabled>
+            Saved device unavailable
+          </option>
+        )}
         {devices
           .filter((d) => d.deviceId && d.kind === kind && d.deviceId !== 'default')
           .map((d, i) => (
@@ -498,6 +527,20 @@ function Settings({
             </option>
           ))}
       </select>
+    </label>
+  )
+  const level = (key: 'inputVolume' | 'outputVolume', label: string) => (
+    <label className="vc-level">
+      {label}
+      <span>{prefs[key]}%</span>
+      <input
+        type="range"
+        min="0"
+        max={key === 'inputVolume' ? 150 : 100}
+        value={prefs[key]}
+        aria-label={label}
+        onChange={(e) => setPrefs({ ...prefs, [key]: Number(e.currentTarget.value) })}
+      />
     </label>
   )
   return (
@@ -519,8 +562,20 @@ function Settings({
             <X />
           </button>
         </div>
-        {menu('input', 'audioinput', 'Microphone')}
-        {menu('output', 'audiooutput', 'Speakers')}
+        <div className="vc-device-grid">
+          {menu('input', 'audioinput', 'Microphone')}
+          {menu('output', 'audiooutput', 'Speakers')}
+          {level('inputVolume', 'Input volume')}
+          {level('outputVolume', 'Output volume')}
+        </div>
+        <DeviceTests
+          input={prefs.input}
+          output={prefs.output}
+          denoise={prefs.denoise}
+          inputVolume={prefs.inputVolume}
+          outputVolume={prefs.outputVolume}
+          refresh={load}
+        />
         {menu('camera', 'videoinput', 'Camera')}
         <label className="vc-check">
           <input
@@ -546,6 +601,7 @@ function Settings({
           onClick={async () => {
             setPending(true)
             try {
+              if (prefs.output && prefs.output !== values.output) await new Audio().setSinkId(prefs.output)
               await apply(prefs)
             } catch (e) {
               setError(message(e))
@@ -560,7 +616,41 @@ function Settings({
   )
 }
 
-export default function Voice({ url, token, channelName, onLeave, onStatus, onPing, hidden }: Props) {
+export function StandaloneSettings({ onClose }: { onClose: () => void }) {
+  const [values] = useState(getPreferences)
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [onClose])
+  return (
+    <section className="vc-call vc-standalone">
+      <Settings
+        values={values}
+        close={onClose}
+        apply={async (prefs) => {
+          localStorage.setItem(settingsKey, JSON.stringify(prefs))
+          onClose()
+        }}
+      />
+    </section>
+  )
+}
+
+export default function Voice({
+  url,
+  token,
+  channelName,
+  topic,
+  audioBitrate = 64,
+  onSpeakers,
+  onLeave,
+  onStatus,
+  onPing,
+  hidden,
+}: Props) {
   const [room, setRoom] = useState<Room>()
   const [connection, setConnection] = useState(ConnectionState.Connecting)
   const [attempt, retry] = useState(0)
@@ -578,12 +668,40 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
   const [playBlocked, setPlayBlocked] = useState(false)
   const status = useRef(onStatus)
   status.current = onStatus
+  const speakerUpdate = useRef(onSpeakers)
+  speakerUpdate.current = onSpeakers
+  const bitRate = useRef(audioBitrate)
+  bitRate.current = audioBitrate
   const local = room?.localParticipant
   const connected = connection === ConnectionState.Connected
   const sharing = !!local?.isScreenShareEnabled
   const camera = !!local?.isCameraEnabled
   const enabled = !muted && !deafened && (!prefs.pushToTalk || pressed)
   const micActive = !!local?.isMicrophoneEnabled
+  const micSender = local?.getTrackPublication(Track.Source.Microphone)?.audioTrack?.sender
+  const speakers =
+    connected && room
+      ? room.activeSpeakers
+          .filter((p) => p.isMicrophoneEnabled && (p !== local || enabled))
+          .map((p) => p.identity)
+          .sort()
+          .join(',')
+      : ''
+  useEffect(() => {
+    speakerUpdate.current(speakers ? speakers.split(',') : [])
+  }, [speakers])
+  useEffect(() => () => speakerUpdate.current([]), [])
+
+  useEffect(() => {
+    if (!connected || !micSender) return
+    let active = true
+    void setMicBitrate(micSender, audioBitrate).catch((e) => {
+      if (active) setProblem('Could not update microphone bitrate. ' + message(e))
+    })
+    return () => {
+      active = false
+    }
+  }, [micSender, connected, audioBitrate])
 
   useEffect(() => {
     let disposed = false
@@ -698,6 +816,8 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
         }
         if (!connected) return
         if (existing) {
+          await setInputVolume(existing, prefs.inputVolume)
+          if (cancelled) return
           await existing.unmute()
           return
         }
@@ -709,7 +829,12 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
         }
         pendingMic.current = track as LocalAudioTrack
         try {
-          await local.publishTrack(track)
+          await setInputVolume(track as LocalAudioTrack, prefs.inputVolume)
+          if (cancelled || room.state !== ConnectionState.Connected) {
+            track.stop()
+            return
+          }
+          await local.publishTrack(track, { audioPreset: { maxBitrate: bitRate.current * 1000 } })
         } catch (e) {
           track.stop()
           throw e
@@ -726,7 +851,7 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
     return () => {
       cancelled = true
     }
-  }, [local, room, enabled, connected, prefs.input, prefs.denoise])
+  }, [local, room, enabled, connected, prefs.input, prefs.denoise, prefs.inputVolume])
 
   function save(next: Preferences) {
     setPrefs(next)
@@ -739,7 +864,10 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
   async function configure(next: Preferences) {
     const mic = local?.getTrackPublication(Track.Source.Microphone)?.audioTrack
     const webcam = local?.getTrackPublication(Track.Source.Camera)?.videoTrack
-    if (mic && next.input !== prefs.input) await mic.setDeviceId(next.input || 'default')
+    if (next.output !== prefs.output) await room?.switchActiveDevice('audiooutput', next.output)
+    if (mic && next.input !== prefs.input)
+      await room?.switchActiveDevice('audioinput', next.input || 'default', !!next.input)
+    if (mic && next.inputVolume !== prefs.inputVolume) await setInputVolume(mic, next.inputVolume)
     if (mic && next.denoise !== prefs.denoise)
       await mic.applyConstraints({
         noiseSuppression: next.denoise,
@@ -841,11 +969,16 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
     window.addEventListener('voice-mute', toggleMute)
     window.addEventListener('voice-deafen', toggleDeafen)
     window.addEventListener('voice-share', toggleShare)
+    const settings = () => {
+      if (!shareBusy) setPanel('settings')
+    }
+    window.addEventListener('voice-settings', settings)
     window.addEventListener('keydown', escape)
     return () => {
       window.removeEventListener('voice-mute', toggleMute)
       window.removeEventListener('voice-deafen', toggleDeafen)
       window.removeEventListener('voice-share', toggleShare)
+      window.removeEventListener('voice-settings', settings)
       window.removeEventListener('keydown', escape)
     }
   }, [toggleMute, toggleDeafen, toggleShare, hidden, shareBusy, panel])
@@ -875,8 +1008,13 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
     <section hidden={hidden} className="vc-call" aria-label="Voice room">
       <div className="vc-head">
         <Volume2 size={19} />
-        <strong>{channelName}</strong>
+        <strong title={topic || channelName}>{channelName}</strong>
         {connected && <span className="vc-help">{people.length} in voice</span>}
+        {topic && (
+          <span className="vc-topic" title={topic}>
+            {topic}
+          </span>
+        )}
         <span className={'vc-status' + (connected ? '' : ' off')}>
           <Signal size={15} />
           {label}
@@ -908,7 +1046,7 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
                 key={pub.trackSid}
                 track={pub.audioTrack as RemoteAudioTrack}
                 muted={deafened}
-                volume={volumes[p.identity] ?? 100}
+                volume={((volumes[p.identity] ?? 100) * prefs.outputVolume) / 100}
                 output={prefs.output}
                 blocked={setProblem}
               />
@@ -985,7 +1123,9 @@ export default function Voice({ url, token, channelName, onLeave, onStatus, onPi
         </div>
       )}
       {panel === 'picker' && <Picker values={prefs} close={() => setPanel(null)} share={share} />}
-      {panel === 'settings' && <Settings values={prefs} close={() => setPanel(null)} apply={configure} />}
+      {panel === 'settings' && !hidden && (
+        <Settings values={prefs} close={() => setPanel(null)} apply={configure} />
+      )}
     </section>
   )
 }

@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('drift', {
     ]),
   ),
   chrome: (action) => ipc.send('chrome', action),
+  trayState: (state) => ipc.send('tray-state', state),
+  onTrayAction: (cb) => {
+    const listener = (_, action) => cb(action)
+    ipc.on('tray-action', listener)
+    return () => ipc.off('tray-action', listener)
+  },
   notify: (title, body) => ipc.send('notify', title, body),
   progress: (cb) => {
     const f = (_, n) => cb(n)

@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS channels (
   id INTEGER PRIMARY KEY, serverId INTEGER REFERENCES servers, name TEXT, type TEXT,
   a INTEGER REFERENCES users, b INTEGER REFERENCES users, UNIQUE(a,b)
 );
+CREATE TABLE IF NOT EXISTS channel_settings (
+  channelId INTEGER PRIMARY KEY REFERENCES channels ON DELETE CASCADE,
+  topic TEXT NOT NULL DEFAULT '', audioBitrate INTEGER NOT NULL DEFAULT 64
+);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT, channelId INTEGER REFERENCES channels,
   userId INTEGER REFERENCES users, text TEXT, createdAt INTEGER, editedAt INTEGER,
@@ -177,7 +181,11 @@ export function createStore(config, events) {
     )
     const known = new Set([me])
     for (const server of servers) {
-      server.channels = all('SELECT id,name,type FROM channels WHERE serverId=? ORDER BY id', server.id)
+      server.channels = all(
+        `SELECT c.id,c.name,c.type,coalesce(s.topic,'') AS topic,coalesce(s.audioBitrate,64) AS audioBitrate
+         FROM channels c LEFT JOIN channel_settings s ON c.id=s.channelId WHERE c.serverId=? ORDER BY c.id`,
+        server.id,
+      )
       server.members = all('SELECT userId,role FROM members WHERE serverId=?', server.id)
       for (const m of server.members) known.add(m.userId)
     }
@@ -360,6 +368,25 @@ export function createStore(config, events) {
           text(body.name),
           body.type,
         ).lastInsertRowid
+        break
+      }
+      case 'editChannel': {
+        const c = channel(me, body.channelId)
+        admin(me, c.serverId)
+        const name = text(body.name)
+        const topic = text(body.topic ?? '', 240, 0)
+        const rate = c.type === 'voice' ? (body.audioBitrate ?? 64) : 64
+        requireValue([32, 48, 64, 96, 128].includes(rate), 'Choose a listed voice bitrate.')
+        transaction(() => {
+          run('UPDATE channels SET name=? WHERE id=?', name, c.id)
+          run(
+            `INSERT INTO channel_settings(channelId,topic,audioBitrate) VALUES(?,?,?)
+             ON CONFLICT(channelId) DO UPDATE SET topic=excluded.topic,audioBitrate=excluded.audioBitrate`,
+            c.id,
+            topic,
+            rate,
+          )
+        })
         break
       }
       case 'role':

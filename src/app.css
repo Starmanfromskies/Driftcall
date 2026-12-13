@@ -473,6 +473,38 @@ button svg {
 .channel.current svg {
   color: inherit;
 }
+.channel-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.channel-row .channel {
+  flex: 1;
+}
+.channel-settings {
+  color: #858994;
+  width: 28px;
+  height: 28px;
+}
+.channel-settings svg {
+  width: 15px;
+  height: 15px;
+}
+.channel-row:hover .channel-settings {
+  color: #d3d5df;
+}
+.avatar {
+  transition: box-shadow 0.15s ease;
+}
+.avatar.speaking {
+  box-shadow:
+    0 0 0 2px #191a1f,
+    0 0 0 4px var(--green),
+    0 0 12px 3px #b5f36933;
+}
+.speaker:has(.avatar.speaking) {
+  color: #f1ffe2;
+}
 .speaker {
   padding: 5px 8px 5px 27px;
   font-size: 12px;

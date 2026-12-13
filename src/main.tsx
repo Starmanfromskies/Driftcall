@@ -204,7 +204,11 @@ export function App() {
         )}
         {available && checking && <small>{checking}</small>}
         {['min', 'max', 'close'].map((a, i) => (
-          <button key={a} title={['Minimize', 'Maximize', 'Close'][i]} onClick={() => bridge.chrome(a)}>
+          <button
+            key={a}
+            title={['Minimize', 'Maximize', 'Hide in system tray'][i]}
+            onClick={() => bridge.chrome(a)}
+          >
             {[<Minus />, <Square />, <X />][i]}
           </button>
         ))}
