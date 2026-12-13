@@ -371,7 +371,12 @@ function Row({
         {compact ? (
           stamp
         ) : (
-          <button disabled={!user} aria-label={'View ' + author(msg.userId) + ' profile'} onClick={profile}>
+          <button
+            data-member-id={user?.id}
+            disabled={!user}
+            aria-label={'View ' + author(msg.userId) + ' profile'}
+            onClick={profile}
+          >
             <Avatar user={user ?? { id: msg.userId, displayName: 'Former member' }} size={36} />
           </button>
         )}
@@ -393,7 +398,12 @@ function Row({
         {!compact && (
           <div className="dc-by">
             {user ? (
-              <button className="dc-author" onClick={profile} title={'@' + user.username}>
+              <button
+                className="dc-author"
+                data-member-id={user.id}
+                onClick={profile}
+                title={'@' + user.username}
+              >
                 <DisplayName user={user} />
               </button>
             ) : (
@@ -824,7 +834,7 @@ function Conversation(props: Props) {
   const [file, setFile] = useState<File | null>(null)
   const [reply, setReply] = useState<Message | null>(null)
   const [emoji, setEmoji] = useState(false)
-  const [library, openLibrary] = useState<ExpressionKind>()
+  const [library, openLibrary] = useState<ExpressionKind | 'Tenor'>()
   const [percent, progress] = useState(0)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState<'pinned' | 'search' | null>(null)
@@ -918,7 +928,8 @@ function Conversation(props: Props) {
   }
   function toggleLibrary(kind: ExpressionKind) {
     setEmoji(false)
-    openLibrary(library === kind ? undefined : kind)
+    if (kind === 'GIFs') openLibrary(library === 'GIFs' || library === 'Tenor' ? undefined : 'Tenor')
+    else openLibrary(library === kind ? undefined : kind)
   }
   const keyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
@@ -1127,7 +1138,7 @@ function Conversation(props: Props) {
           {text.length > 3800 && <small>{4000 - text.length}</small>}
           <Icon
             label="GIFs"
-            active={library === 'GIFs'}
+            active={library === 'GIFs' || library === 'Tenor'}
             disabled={sending}
             onClick={() => toggleLibrary('GIFs')}
           >
@@ -1172,7 +1183,7 @@ function Conversation(props: Props) {
             <Expressions
               key={library}
               me={me}
-              kind={library}
+              tab={library}
               onKind={openLibrary}
               onSend={(value) => void send(value)}
               onClose={() => openLibrary(undefined)}

@@ -1,5 +1,19 @@
+type TenorBounds = { x: number; y: number; width: number; height: number }
+type TenorEvent = { id: string } & (
+  | { status: 'ready' | 'loading' | 'close' }
+  | { status: 'preview'; bytes: Uint8Array<ArrayBuffer>; name: string; link: string }
+  | { status: 'failed' | 'error'; message: string }
+)
 interface Window {
   drift: {
+    tenor(
+      command: { id: string } & (
+        | { action: 'open'; query: string; bounds: TenorBounds }
+        | { action: 'resize'; bounds: TenorBounds }
+        | { action: 'hide' | 'retry' | 'back' }
+      ),
+    ): void
+    onTenor(cb: (event: TenorEvent) => void): () => void
     sources(): Promise<{ id: string; name: string; thumbnail: string }[]>
     select(id: string, audio: boolean): Promise<void>
     save(name: string, base64: string): Promise<boolean>

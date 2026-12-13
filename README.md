@@ -1,6 +1,6 @@
 # Driftcall
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.3 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.4 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 ## Join a group
 
@@ -19,9 +19,12 @@ An English Windows x64 desktop app for hanging out with friends. Version 1.0.3 i
 
 ## Profiles and expressions
 
-- Click your avatar at the lower left and choose **Edit profile**. Choose **Global profile** or the current server at the top. Set your display name, status, bio and pronouns in **Details**. **Artwork** accepts a separate avatar, banner and background, including animated GIFs up to 8 MiB each. **Effects** previews avatar decorations, banner animation and name styles. A server profile can be reset to the global profile.
+- Click your avatar at the lower left and choose **Edit profile**. Choose **Global profile** or the current server at the top. Set your display name, status, bio and pronouns in **Details**. **Artwork** accepts a separate avatar, banner and background, including animated GIFs up to 8 MiB each. A server profile can be reset to the global profile.
+- In **Frames**, preview 20 animated designs on your profile and at voice-list size. Pick a design or **Remove frame**, then **Save changes**. Frames respect reduced motion. **Effects** controls banner animation and name styles.
+- Right-click a member in the voice list, call, roster or chat to see their avatar, banner, background, status and actions. Use **Shift+F10** on a focused member for keyboard access. Open their profile, message them, manage a friendship or copy their ID. In the same call, **Mute for me** and **User volume** change only your playback. Authorized moderators can also open a removal confirmation.
 - Click a member in the roster or a name in chat to open their profile. The original host owner can use **Grant VIP** and **Remove VIP** there. Royal, Eclipse and Prism are special looks for VIPs. Permanent VIPs can lend three friends 14-day passes from their profiles. No payment is required.
-- Open **GIFs** beside the message box to search 40 original reaction GIFs, 320 stickers and 16 animated emoji. Star favorites, revisit recent items or choose **Add** to import your own artwork on this PC. Select a tile to send it immediately. Chat drafts stay in the composer. Use **Add reaction** on a message for animated super reactions.
+- Open **GIFs → Tenor**, enter a search, pick a GIF to preview and select **Send GIF**. **Save** puts a copy in **My GIFs → Favorites** on this PC. Your draft stays in the composer. Searches go directly to the Tenor website in a separate browser session. Only a GIF you send goes to the chat server as an attachment. The picker uses the site's GIF rendition within the 8 MiB inline preview limit. Availability depends on access to Tenor and its page layout. [Google retired the Tenor API](https://support.google.com/tenor/answer/10455265?hl=en) on June 30, 2026.
+- **My GIFs** also has 40 original reactions available without Tenor. The other tabs include 320 stickers and 16 animated emoji. Star favorites, revisit recent items or choose **Add** to import artwork. Selecting a local tile sends it immediately. Use **Add reaction** on a message for animated super reactions.
 - The gear beside your account opens 24 themes, accent and background tint controls and six window and tray icons. The desktop shortcut retains the installer icon.
 - Use the gem beside the server name to assign or take back either of your two boosts. One boost adds 192 kbps to the voice channel settings. Two add 256 kbps. Reducing the boost count lowers the active ceiling until the boosts return.
 - Open **Soundboard** in a call to play an included sound, import up to five seconds of a clip, or choose an entrance sound. Camera blur and image backgrounds run on this device using the bundled segmentation model.
@@ -42,7 +45,7 @@ Use Node 24, npm, Git for Windows and a Windows x64 build host. Run `npm ci`, `n
 
 The server uses Node 24 with SQLite, WebSockets and a private LiveKit signaling endpoint. See [the API](server/API.md) and [deployment notes](ops/README.md). The voice and text data stores are independent of any other application on the host.
 
-On the owner PC, run `npm run publish:windows -- 1.0.4` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
+On the owner PC, run `npm run publish:windows -- 1.0.5` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
 
 The update signing key is outside the repository. It defaults to `~/.ssh/driftcall_release_ed25519.pem`. Set `DRIFTCALL_RELEASE_KEY` to use another path. Preserve the private key offline. Losing it or changing the pinned TLS identity requires redistributing a client that trusts the new identity.
 

@@ -46,6 +46,8 @@ import './voice.css'
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
 type Props = {
   users: User[]
+  volumes: Record<string, number>
+  onVolume: (identity: string, volume: number) => void
   url: string
   token: string
   channelName: string
@@ -237,6 +239,7 @@ function Tile({
     <div
       ref={ref}
       className={'vc-tile' + (person.isSpeaking && !screen ? ' speaking' : '')}
+      data-member-id={user?.id}
       onDoubleClick={full}
       onMouseLeave={() => setMix(false)}
     >
@@ -734,6 +737,8 @@ export function StandaloneSettings({ onClose }: { onClose: () => void }) {
 
 export default function Voice({
   users,
+  volumes,
+  onVolume,
   url,
   token,
   channelName,
@@ -755,7 +760,6 @@ export default function Voice({
   const [pressed, setPressed] = useState(false)
   const [cameraBusy, setCameraBusy] = useState(false)
   const [shareBusy, setShareBusy] = useState(false)
-  const [volumes, setVolumes] = useState<Record<string, number>>({})
   const [panel, setPanel] = useState<'picker' | 'settings' | 'soundboard' | null>(null)
   const [selectedTile, setFocus] = useState<string>()
   const [problem, setProblem] = useState('')
@@ -1191,7 +1195,7 @@ export default function Voice({
               focused={focused && t.id === focus}
               onPin={tiles.length > 1 ? () => setFocus(t.id === focus ? '' : t.id) : undefined}
               volume={volumes[t.person.identity] ?? 100}
-              onVolume={(value) => setVolumes((old) => ({ ...old, [t.person.identity]: value }))}
+              onVolume={(value) => onVolume(t.person.identity, value)}
             />
           ))}
         </div>

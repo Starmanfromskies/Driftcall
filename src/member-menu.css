@@ -1,0 +1,226 @@
+.member-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(286px, calc(100vw - 16px));
+  max-height: calc(100vh - 52px);
+  border: 1px solid #ffffff24;
+  border-radius: 17px;
+  background: #191a20;
+  box-shadow:
+    0 12px 48px #0008,
+    0 3px 9px #0005;
+  color: #f1f2f6;
+  font-size: 13px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.member-menu:focus {
+  outline: none;
+}
+.member-menu:popover-open {
+  animation: member-in 130ms ease-out;
+}
+@keyframes member-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.989);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .member-menu:popover-open {
+    animation: none;
+  }
+}
+.member-card {
+  border-bottom: 1px solid #ffffff0f;
+}
+.member-cover {
+  height: 83px;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, var(--pc-base), var(--pc-accent));
+}
+.member-info {
+  isolation: isolate;
+  position: relative;
+  padding: 0 16px 13px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pc-base) 58%, #141518), #191a20);
+}
+.member-info .member-wall {
+  opacity: 0.45;
+  z-index: -2;
+}
+.member-info:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(80deg, #12131acc 15%, #13141916 92%);
+}
+.member-summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  height: 36px;
+}
+.member-avatar {
+  position: relative;
+  top: -30px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px #1d1c26;
+  display: flex;
+}
+.member-avatar i {
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #858794;
+  border: 3px solid #1b1b22;
+}
+.member-avatar i[data-online='true'] {
+  background: #aff260;
+}
+.member-badges {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  gap: 7px;
+  color: #ffdd93;
+}
+.member-badges span {
+  font-size: 10px;
+  font-weight: 720;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #fec46852;
+  border-radius: 16px;
+  background: #351f19bc;
+  padding: 3px 7px;
+}
+.member-name {
+  font-size: 19px;
+  font-weight: 730;
+  letter-spacing: -0.04em;
+  line-height: 24px;
+}
+.member-name,
+.member-handle span,
+.member-info p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.member-handle {
+  max-width: 100%;
+  margin-top: 3px;
+  display: flex;
+  padding: 1px 0;
+  gap: 6px;
+  color: #d4d4de;
+  font-size: 12px;
+}
+.member-handle:hover,
+.member-handle:focus-visible {
+  color: var(--pc-accent);
+}
+.member-info p {
+  margin: 8px 0 0;
+  line-height: 17px;
+  text-align: start;
+  font-size: 12px;
+  color: #efeff4;
+}
+.member-actions {
+  padding: 7px;
+}
+.member-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 11px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  color: #e3e3ed;
+  border-radius: 8px;
+  font-weight: 520;
+}
+.member-actions button svg {
+  width: 16px;
+  height: 16px;
+  color: #b9bbc6;
+}
+.member-actions .member-more {
+  margin-left: auto;
+  color: #8f919d;
+}
+.member-actions button:hover,
+.member-actions button:focus-visible {
+  background: #ffffff0e;
+  color: #fff;
+}
+.member-actions button:hover svg {
+  color: var(--green);
+}
+.member-actions .member-remove {
+  color: #ff919a;
+}
+.member-actions .member-remove svg,
+.member-actions .member-remove:hover svg {
+  color: inherit;
+}
+.member-actions .member-remove:hover,
+.member-actions .member-remove:focus-visible {
+  background: #e03b501e;
+  color: #ffa1a7;
+}
+.member-audio {
+  border-block: 1px solid #ffffff14;
+  margin: 5px 3px;
+  padding: 3px 0 7px;
+}
+.member-audio div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.member-audio button {
+  width: auto;
+  padding-inline: 7px;
+}
+.member-audio button[aria-pressed='true'] {
+  color: var(--green);
+}
+.member-audio output {
+  margin-left: auto;
+  padding-right: 8px;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 630;
+  font-variant-numeric: tabular-nums;
+}
+.member-audio input {
+  display: block;
+  width: calc(100% - 14px);
+  margin: 2px 7px;
+  cursor: pointer;
+  accent-color: var(--green);
+}
+.member-actions [role='alert'] {
+  display: block;
+  padding: 6px;
+  color: #ff9398;
+}

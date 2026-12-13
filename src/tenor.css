@@ -1,0 +1,74 @@
+.dc-expressions.dc-online {
+  width: min(556px, calc(100% + 2px));
+  height: 584px;
+}
+.dc-tenor-surface {
+  min-height: 0;
+  flex: 1;
+  background: #15161b;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dc-dim);
+}
+.dc-tenor-surface img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.dc-tenor-surface > div,
+.dc-tenor-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.dc-tenor-foot {
+  flex-shrink: 0;
+  min-height: 32px;
+  color: var(--dc-dim);
+}
+.dc-tenor-foot span {
+  font-size: 12px;
+}
+.dc-chat .dc-tenor-foot button,
+.dc-chat .dc-tenor-error button {
+  padding: 8px 12px;
+  font-weight: 600;
+  background: #ffffff0b;
+  color: var(--dc-fg);
+  font-size: 13px;
+}
+.dc-chat .dc-tenor-foot button:hover,
+.dc-chat .dc-tenor-error button:hover {
+  background: #ffffff19;
+}
+.dc-chat .dc-tenor-foot .dc-tenor-save,
+.dc-chat .dc-tenor-foot .dc-open-tenor {
+  margin-left: auto;
+  color: var(--dc-accent);
+}
+.dc-chat .dc-tenor-foot .dc-tenor-send {
+  background: var(--dc-accent);
+  color: #141519;
+}
+.dc-chat .dc-tenor-foot .dc-tenor-send:hover {
+  background: color-mix(in srgb, var(--dc-accent), white 16%);
+}
+.dc-tenor-error {
+  max-width: 320px;
+  flex-direction: column;
+  text-align: center;
+  padding: 14px;
+}
+.dc-chat .dc-expression-tabs button {
+  white-space: nowrap;
+  padding-inline: 8px;
+}
+.dc-expression-tabs {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}

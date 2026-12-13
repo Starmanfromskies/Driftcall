@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Clock3, Plus, Search, Star, Trash2, X } from 'lucide-react'
 import pack from './expressions/catalog.json'
 import sheet from './expressions/stickers.webp'
+import { Tenor } from './Tenor'
 
 export type ExpressionKind = 'GIFs' | 'Stickers' | 'Animated emoji'
 type Item = {
@@ -122,19 +123,21 @@ function saved(key: string): string[] {
 }
 
 export function Expressions({
-  kind,
+  tab,
   me,
   onClose,
   onSend,
   onKind,
 }: {
-  kind: ExpressionKind
+  tab: ExpressionKind | 'Tenor'
   me: number
   onClose: () => void
   onSend: (file: File) => void
-  onKind: (kind: ExpressionKind) => void
+  onKind: (kind: ExpressionKind | 'Tenor') => void
 }) {
   const key = 'expressions:' + me + ':'
+  const online = tab === 'Tenor'
+  const kind = tab === 'Tenor' ? 'GIFs' : tab
   const [query, search] = useState('')
   const [filter, select] = useState('All')
   const [favorites, favorite] = useState(() => saved(key + 'favorites'))
@@ -181,7 +184,9 @@ export function Expressions({
     }
     window.addEventListener('pointerdown', outside)
     window.addEventListener('keydown', escape)
+    window.addEventListener('drift-close-expressions', onClose)
     return () => {
+      window.removeEventListener('drift-close-expressions', onClose)
       window.removeEventListener('pointerdown', outside)
       window.removeEventListener('keydown', escape)
     }
@@ -249,6 +254,19 @@ export function Expressions({
       setError('Could not remove this item.')
     }
   }
+  async function saveTenor(file: File, link: string) {
+    const id = 'tenor-' + new URL(link).pathname
+    const item: Item = {
+      id,
+      kind: 'GIFs',
+      file,
+      name: file.name.replace(/^Tenor-|\.gif$/gi, '').replace(/[-_]/g, ' '),
+      tags: 'tenor',
+    }
+    await library(me, (s) => s.put(item))
+    setCustom((old) => [item, ...old.filter((i) => i.id !== id)])
+    if (!favorites.includes(id)) star(id)
+  }
   async function choose(item: Item) {
     wait(true)
     setError('')
@@ -271,13 +289,21 @@ export function Expressions({
     ...(kind === 'GIFs' ? ['Love', 'Gaming', 'Happy', 'Sad'] : []),
   ]
   return (
-    <div ref={root} className="dc-expressions" role="dialog" aria-label="Expression library">
+    <div
+      ref={root}
+      className={'dc-expressions' + (online ? ' dc-online' : '')}
+      role="dialog"
+      aria-label="Expression library"
+    >
       <div className="dc-expression-tabs">
+        <button type="button" disabled={busy} aria-pressed={online} onClick={() => onKind('Tenor')}>
+          Tenor
+        </button>
         {(['GIFs', 'Stickers', 'Animated emoji'] as const).map((tab) => (
           <button
             key={tab}
             disabled={busy}
-            aria-pressed={kind === tab}
+            aria-pressed={!online && kind === tab}
             onClick={() => {
               onKind(tab)
               select('All')
@@ -285,108 +311,118 @@ export function Expressions({
               setError('')
             }}
           >
-            {tab}
+            {tab === 'GIFs' ? 'My GIFs' : tab}
           </button>
         ))}
         <button title="Close library" aria-label="Close library" onClick={onClose}>
           <X size={16} />
         </button>
       </div>
-      <div className="dc-expression-search">
-        <Search size={16} />
-        <input
-          autoFocus
-          aria-label="Search library"
-          placeholder={'Search ' + (kind === 'GIFs' ? kind : kind.toLowerCase())}
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-        <input
-          hidden
-          ref={input}
-          type="file"
-          accept={kind === 'GIFs' ? 'image/gif' : 'image/gif,image/png,image/jpeg,image/webp'}
-          onChange={(e) => {
-            void upload(e.target.files?.[0])
-            e.target.value = ''
-          }}
-        />
-        <button disabled={busy} title="Add to your library on this PC" onClick={() => input.current?.click()}>
-          <Plus size={15} />
-          Add
-        </button>
-      </div>
-      <div className="dc-expression-filters">
-        {filters.map((f) => (
-          <button key={f} title={f} aria-label={f} aria-pressed={filter === f} onClick={() => select(f)}>
-            {f === 'Favorites' ? <Star size={15} /> : f === 'Recent' ? <Clock3 size={15} /> : f}
-          </button>
-        ))}
-      </div>
-      {error && (
-        <div role="alert" className="dc-error">
-          {error}
-        </div>
-      )}
-      <div className="dc-gallery" ref={items} data-kind={kind}>
-        {shown.map(({ id, name, sprite, file }, index) => (
-          <div className="dc-card" key={id}>
+      {online ? (
+        <Tenor onSave={saveTenor} onSend={onSend} onClose={onClose} onLocal={() => onKind('GIFs')} />
+      ) : (
+        <>
+          <div className="dc-expression-search">
+            <Search size={16} />
+            <input
+              autoFocus
+              aria-label="Search library"
+              placeholder={'Search ' + (kind === 'GIFs' ? kind : kind.toLowerCase())}
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <input
+              hidden
+              ref={input}
+              type="file"
+              accept={kind === 'GIFs' ? 'image/gif' : 'image/gif,image/png,image/jpeg,image/webp'}
+              onChange={(e) => {
+                void upload(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
             <button
-              title={'Send ' + name}
-              aria-label={'Send ' + name}
-              className="dc-art"
               disabled={busy}
-              onClick={() => void choose(shown[index])}
+              title="Add to your library on this PC"
+              onClick={() => input.current?.click()}
             >
-              {sprite ? (
-                <span
-                  style={{
-                    backgroundImage: 'url("' + sheet + '")',
-                    backgroundSize: pack.moods.length * 100 + '% ' + pack.characters.length * 100 + '%',
-                    backgroundPosition:
-                      (sprite[1] / (pack.moods.length - 1)) * 100 +
-                      '% ' +
-                      (sprite[0] / (pack.characters.length - 1)) * 100 +
-                      '%',
-                  }}
-                />
-              ) : (
-                <Loop id={id} file={file} name={name} />
-              )}
+              <Plus size={15} />
+              Add
             </button>
-            <button
-              className="dc-star"
-              aria-label={'Favorite ' + name}
-              title={favorites.includes(id) ? 'Remove from favorites' : 'Add to favorites'}
-              aria-pressed={favorites.includes(id)}
-              onClick={() => star(id)}
-            >
-              <Star size={13} fill={favorites.includes(id) ? 'currentColor' : 'none'} />
-            </button>
-            {file && (
-              <button
-                className="dc-remove"
-                aria-label={'Remove ' + name}
-                title="Remove from library"
-                onClick={() => void remove(id)}
-              >
-                <Trash2 size={13} />
+          </div>
+          <div className="dc-expression-filters">
+            {filters.map((f) => (
+              <button key={f} title={f} aria-label={f} aria-pressed={filter === f} onClick={() => select(f)}>
+                {f === 'Favorites' ? <Star size={15} /> : f === 'Recent' ? <Clock3 size={15} /> : f}
               </button>
+            ))}
+          </div>
+          {error && (
+            <div role="alert" className="dc-error">
+              {error}
+            </div>
+          )}
+          <div className="dc-gallery" ref={items} data-kind={kind}>
+            {shown.map(({ id, name, sprite, file }, index) => (
+              <div className="dc-card" key={id}>
+                <button
+                  title={'Send ' + name}
+                  aria-label={'Send ' + name}
+                  className="dc-art"
+                  disabled={busy}
+                  onClick={() => void choose(shown[index])}
+                >
+                  {sprite ? (
+                    <span
+                      style={{
+                        backgroundImage: 'url("' + sheet + '")',
+                        backgroundSize: pack.moods.length * 100 + '% ' + pack.characters.length * 100 + '%',
+                        backgroundPosition:
+                          (sprite[1] / (pack.moods.length - 1)) * 100 +
+                          '% ' +
+                          (sprite[0] / (pack.characters.length - 1)) * 100 +
+                          '%',
+                      }}
+                    />
+                  ) : (
+                    <Loop id={id} file={file} name={name} />
+                  )}
+                </button>
+                <button
+                  className="dc-star"
+                  aria-label={'Favorite ' + name}
+                  title={favorites.includes(id) ? 'Remove from favorites' : 'Add to favorites'}
+                  aria-pressed={favorites.includes(id)}
+                  onClick={() => star(id)}
+                >
+                  <Star size={13} fill={favorites.includes(id) ? 'currentColor' : 'none'} />
+                </button>
+                {file && (
+                  <button
+                    className="dc-remove"
+                    aria-label={'Remove ' + name}
+                    title="Remove from library"
+                    onClick={() => void remove(id)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            {!shown.length && (
+              <p>
+                {query
+                  ? 'No matches. Try a different search.'
+                  : filter === 'Favorites'
+                    ? 'Star an item to keep it here.'
+                    : filter === 'Mine'
+                      ? 'Choose Add to save an image on this PC.'
+                      : 'Your recent picks will appear here.'}
+              </p>
             )}
           </div>
-        ))}
-        {!shown.length && (
-          <p>
-            {query
-              ? 'No matches. Try a different search.'
-              : filter === 'Favorites'
-                ? 'Star an item to keep it here.'
-                : filter === 'Mine'
-                  ? 'Choose Add to save an image on this PC.'
-                  : 'Your recent picks will appear here.'}
-          </p>
-        )}
-      </div>
+        </>
+      )}
     </div>
   )
 }

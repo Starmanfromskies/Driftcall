@@ -1,5 +1,6 @@
 import { useRef, useSyncExternalStore, useState, type CSSProperties } from 'react'
 import { usePicture } from './pictures'
+import { AvatarFrame } from './AvatarFrame'
 import type { Look } from './model'
 import './avatar.css'
 
@@ -111,7 +112,7 @@ export function Avatar({
         .join('')
         .toUpperCase()}
       {user.avatar && <Picture picture={user.avatar} className="dc-face" />}
-      {decoration && <span className="dc-halo" data-frame={decoration} />}
+      {decoration && <AvatarFrame frame={decoration} compact={size <= 36} />}
     </span>
   )
 }

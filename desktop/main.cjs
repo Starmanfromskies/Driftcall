@@ -120,6 +120,7 @@ async function start() {
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
+  require('./tenor.cjs')(win)
   tray = new Tray(path.join(__dirname, 'icon.png'))
   tray.on('click', showWindow)
   updateTray()

@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('drift', {
     ]),
   ),
   chrome: (action) => ipc.send('chrome', action),
+  tenor: (command) => ipc.send('tenor:control', command),
+  onTenor: (cb) => {
+    const listener = (_, event) => cb(event)
+    ipc.on('tenor:event', listener)
+    return () => ipc.off('tenor:event', listener)
+  },
   download: invoke('download'),
   icon: invoke('icon'),
   transferProgress: (cb) => {

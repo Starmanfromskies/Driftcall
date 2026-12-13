@@ -1,4 +1,13 @@
-# Windows release 1.0.3 validation
+# Windows release 1.0.4 validation
+
+Checked on Windows on 13 December 2026. All 18 standard `npm test` checks and the TypeScript check passed. This release changes the desktop client only. The optional 1 GB transfer test was left off.
+
+- Two isolated Electron profiles used temporary accounts on the Iran host with a separate database and voice rooms. The client opened live Tenor web results for `dancing cat` and `خنده`. Selecting a GIF opened a preview. Saving added it to **My GIFs → Favorites**, sending displayed it on the other client and the chat draft stayed intact. Switching tabs and pressing Escape removed the embedded view. The picker also switched from **Stickers** to **My GIFs** correctly.
+- The second user saved an animated avatar, banner, background and Phoenix frame. The first client saw the frame in the voice sidebar and the artwork in the right-click card. With generated audio, a local playback change to 62%, mute and unmute produced volume values of 0.62, 0 and 0.62. **View profile** and **Message** opened their destinations.
+- Separate UI fixtures exercised frame selection and removal, VIP access, reduced motion, narrow windows, keyboard navigation, friendship actions and moderation confirmation. The gallery has 20 designs. Check the speaking ring at both voice-list and full-call sizes when changing frame artwork.
+- Live search depends on the Tenor website and network reachability. To repeat the check, search in **GIFs → Tenor**, select an animated result, save it and send it to a second account. Verify animation in chat, the original draft and the saved favorite. Use **My GIFs** when Tenor is unavailable. These checks used one PC and synthetic audio. Physical audio quality and access from other networks remain unverified.
+
+## Windows release 1.0.3 validation
 
 Checked on 13 December 2026 on Windows. The standard `npm test` suite has 15 checks. An additional local HTTPS streaming test ran with `DRIFTCALL_LARGE_TEST=1` and compared SHA-256 after a 1,000,000,000-byte round trip. All 16 checks passed after the delete handler was changed to await attachment removal. TypeScript and the x64 installer build passed.
 

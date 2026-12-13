@@ -4,6 +4,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  CircleDashed,
   Crown,
   Gem,
   Globe2,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react'
 import type { User, Look } from './model'
 import { Avatar, DisplayName, lightColor, Picture } from './Avatar'
+import { frames } from './AvatarFrame'
 import { uploadPicture } from './pictures'
 import { Horizon, ProfileEffect, themes } from './ProfileArt'
 import './profile.css'
@@ -45,14 +47,8 @@ const shots = [
 const tabs = [
   ['Details', UserRound],
   ['Artwork', Palette],
+  ['Frames', CircleDashed],
   ['Effects', Sparkles],
-] as const
-const frames = [
-  ['', 'None'],
-  ['orbit', 'Orbit'],
-  ['flora', 'Bloom'],
-  ['flare', 'Flare'],
-  ['royal', 'Royal'],
 ] as const
 const effects = [
   ['', 'None'],
@@ -284,25 +280,50 @@ function Artwork({
   )
 }
 
-function EffectOptions({ user, change }: { user: User; change: (look: Look) => void }) {
+function FrameOptions({ user, change }: { user: User; change: (look: Look) => void }) {
+  const grid = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    grid.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [])
   return (
     <>
-      <h3>Avatar decoration</h3>
-      <div className="pc-picks">
-        {frames.map(([value, label]) => (
+      <div className="pc-frame-bar">
+        <h3>
+          Avatar frames <span>{frames.length}</span>
+        </h3>
+        <button type="button" disabled={!user.decoration} onClick={() => change({ decoration: '' })}>
+          Remove frame
+        </button>
+      </div>
+      <div ref={grid} className="pc-frame-grid">
+        {frames.map(([value, label, , midtone]) => (
           <button
             key={value}
             type="button"
-            aria-pressed={(user.decoration || '') === value}
+            style={{ '--pc-swatch': midtone } as CSSProperties}
+            aria-label={label}
+            title={value === 'royal' && !user.vip ? 'VIP frame' : label}
+            aria-pressed={user.decoration === value}
             disabled={value === 'royal' && !user.vip}
             onClick={() => change({ decoration: value })}
           >
-            <Avatar size={32} user={{ ...user, decoration: value, vip: true }} />
-            {value === 'royal' && <Crown size={12} />}
+            <Avatar size={46} user={{ ...user, decoration: value, vip: true }} />
+            {user.decoration === value ? <Check size={13} /> : value === 'royal' && <Crown size={12} />}
             {label}
           </button>
         ))}
       </div>
+      <p className="pc-help pc-special">
+        <Crown size={14} />
+        {user.vip ? 'Royal is unlocked with your VIP badge.' : 'The crowned frame is for VIP members.'}
+      </p>
+    </>
+  )
+}
+
+function EffectOptions({ user, change }: { user: User; change: (look: Look) => void }) {
+  return (
+    <>
       <h3>Banner effect</h3>
       <div className="pc-picks">
         {effects.map(([value, label]) => (
@@ -482,7 +503,15 @@ export default function Profile({
             {close}
           </header>
           <aside>
-            <h3>Live preview</h3>
+            <div className="pc-preview-header">
+              <h3>Live preview</h3>
+              {tab === 'Frames' && (
+                <div className="pc-frame-mini">
+                  Voice list
+                  <Avatar size={22} user={preview} />
+                </div>
+              )}
+            </div>
             <ProfileCard preview user={preview} />
           </aside>
           <div className="pc-settings">
@@ -552,6 +581,7 @@ export default function Profile({
                 </>
               )}
               {tab === 'Artwork' && <Artwork look={look} change={change} pick={pick} />}
+              {tab === 'Frames' && <FrameOptions user={preview} change={change} />}
               {tab === 'Effects' && <EffectOptions user={preview} change={change} />}
             </fieldset>
             <input

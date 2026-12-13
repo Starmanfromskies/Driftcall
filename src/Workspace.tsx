@@ -24,12 +24,14 @@ import {
   UserPlus,
   Users,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react'
 import Chat from './Chat'
 import Voice, { StandaloneSettings } from './Voice'
 import { Avatar, DisplayName } from './Avatar'
 import Profile from './Profile'
+import MemberMenu, { type MemberAnchor } from './MemberMenu'
 import { Appearance, Boosts, useAppearance } from './Appearance'
 import { api, ws } from './api'
 import type { Channel, Panel, Server, State, Status, User } from './model'
@@ -59,7 +61,12 @@ function Person({
   sub?: string
 }) {
   return (
-    <button className={'person' + (active ? ' current' : '')} onClick={click}>
+    <button
+      className={'person' + (active ? ' current' : '')}
+      onClick={click}
+      data-member-id={user.id}
+      aria-haspopup="dialog"
+    >
       <span className="portrait">
         <Avatar user={user} speaking={speaking} />
         <i className={user.online ? 'online' : ''} />
@@ -80,6 +87,14 @@ function Badge({ n }: { n: number }) {
 const emptyStatus = { muted: true, deafened: false, sharing: false, connected: false }
 export default function Workspace({ token, logout }: { token: string; logout: () => void }) {
   const [scope, setScope] = useState<'global' | 'server'>('global')
+  const [profileServerId, setProfileServerId] = useState<number>()
+  const [menu, setMenu] = useState<MemberAnchor>()
+  const [volumes, setVolumes] = useState<Record<string, number>>({})
+  const previousVolume = useRef<Record<string, number>>({})
+  function volumeFor(identity: string, value: number) {
+    if (value > 0) previousVolume.current[identity] = value
+    setVolumes((old) => ({ ...old, [identity]: value }))
+  }
   const appearance = useAppearance()
   const [started, setStarted] = useState(false)
   const [state, setState] = useState<State>(),
@@ -128,6 +143,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     return !!call && status.connected && speakers.includes(String(u.id)) && (u.id !== me?.id || !status.muted)
   }
   function audioSettings() {
+    setMenu(undefined)
     modal(null)
     if (!call) showAudio(true)
     else {
@@ -297,6 +313,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     return () => window.removeEventListener('drift-profile', show)
   }, [state, server?.id, watch, callServer?.id])
   function leave() {
+    setMenu(undefined)
     if (call?.channel.type === 'dm') ignore((ids) => [...ids, call.channel.id])
     joinSeq.current++
     changeCall(undefined)
@@ -318,6 +335,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       if (n !== joinSeq.current) return
       setStatus(emptyStatus)
       setSpeakers([])
+      setVolumes({})
+      previousVolume.current = {}
       changeCall({ channel, token })
       focusCall(true)
       fail('')
@@ -328,15 +347,17 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     }
   }
   function navigate(sid: number, cid?: number) {
+    setMenu(undefined)
     switchServer(sid)
     switchChannel(cid)
     joinSeq.current++
     connecting(false)
     focusCall(false)
   }
-  function open(p: Panel, uid?: number) {
+  function open(p: Panel, uid?: number, room: Server | null | undefined = watch ? callServer : server) {
+    setMenu(undefined)
     if (p === 'profile' || p === 'user') {
-      const room = watch ? callServer : server
+      setProfileServerId(room?.id)
       setScope(room?.members.some((m) => m.userId === (uid ?? me?.id) && m.look) ? 'server' : 'global')
     }
     inspect(uid)
@@ -360,7 +381,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     )
   const st = { ...state, users: usersForServer(state, server) },
     self = st.users.find((u) => u.id === me.id)!
-  const profileRoom = watch ? callServer : server
+  const profileRoom = state.servers.find((s) => s.id === profileServerId)
   const subjectId = panel === 'profile' ? self.id : person
   const subject = state.users.find((u) => u.id === subjectId)
   const member = profileRoom?.members.find((m) => m.userId === subjectId)
@@ -371,6 +392,34 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const owner = role(self.id) === 'owner',
     manager = owner || role(self.id) === 'admin'
   const target = person ? user(person) : undefined
+  const menuRoom = state.servers.find((s) => s.id === menu?.serverId)
+  const selected = menu && state.users.find((u) => u.id === menu.uid)
+  const menuMember = menuRoom?.members.find((m) => m.userId === selected?.id)
+  const inCall = !!(
+    selected &&
+    status.connected &&
+    call &&
+    (selected.voiceId === call.channel.id || menu?.row.closest('.vc-tile'))
+  )
+  function showMenu(e: React.MouseEvent | React.KeyboardEvent) {
+    const row = (e.target as Element).closest<HTMLElement>('[data-member-id]')
+    if (!row) return
+    const uid = Number(row.dataset.memberId)
+    if (!st.users.some((u) => u.id === uid)) return
+    e.preventDefault()
+    window.dispatchEvent(new Event('drift-close-expressions'))
+    const rect = row.getBoundingClientRect()
+    const keyboard = !('clientX' in e) || (e.clientX === 0 && e.clientY === 0)
+    const source = row.closest('.vc-tile') ? callServer : server
+    setMenu({
+      uid,
+      serverId: source?.id,
+      row,
+      x: keyboard ? rect.left + rect.width / 2 : e.clientX,
+      y: keyboard ? rect.top + rect.height / 2 : e.clientY,
+      keyboard,
+    })
+  }
   const sum = (list: Channel[]) => list.reduce((a, c) => a + (counts[c.id] || 0), 0)
   const ringing = incoming
   const panelTitle =
@@ -409,7 +458,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       if (name === 'createChannel' && fields.type === 'text') navigate(server!.id, data.channelId)
       modal(null)
     } catch (e) {
-      invalid((e as Error).message)
+      if (panel) invalid((e as Error).message)
+      else fail((e as Error).message)
     } finally {
       work(false)
     }
@@ -469,7 +519,13 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     )
   }
   return (
-    <div className="workspace">
+    <div
+      className="workspace"
+      onContextMenu={showMenu}
+      onKeyDown={(e) => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(e)
+      }}
+    >
       <nav className="rail">
         <button
           className={!server ? 'chosen' : ''}
@@ -572,6 +628,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                               <button
                                 key={u.id}
                                 className="speaker"
+                                data-member-id={u.id}
+                                aria-haspopup="dialog"
                                 onClick={() => join(c)}
                                 aria-label={isSpeaking(u) ? u.displayName + ' speaking' : u.displayName}
                               >
@@ -582,6 +640,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                                 />
                                 <DisplayName user={u} />
                                 {u.streaming && <em>LIVE</em>}
+                                {call?.channel.id === c.id && volumes[u.id] === 0 && (
+                                  <VolumeX aria-label="Muted for you" />
+                                )}
                                 {u.deafened ? <HeadphoneOff /> : u.muted ? <MicOff /> : null}
                               </button>
                             ))}
@@ -687,6 +748,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         {call && (
           <Voice
             key={call.token}
+            volumes={volumes}
+            onVolume={volumeFor}
             users={usersForServer(state, callServer)}
             url={ws}
             token={call.token}
@@ -764,6 +827,36 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           })}
         </aside>
       )}
+      {menu && selected && (!menu.serverId || menuMember) && (
+        <MemberMenu
+          key={selected.id}
+          anchor={menu}
+          user={{ ...selected, ...menuMember?.look }}
+          speaking={isSpeaking(selected)}
+          state={st}
+          role={menuMember?.role}
+          canRemove={
+            !!(
+              server &&
+              menuRoom === server &&
+              manager &&
+              menuMember &&
+              menuMember.role !== 'owner' &&
+              (owner || menuMember.role === 'member')
+            )
+          }
+          volume={inCall && selected.id !== self.id ? (volumes[selected.id] ?? 100) : undefined}
+          restore={previousVolume.current[selected.id] ?? 100}
+          onVolume={(v) => volumeFor(String(selected.id), v)}
+          close={() => setMenu(undefined)}
+          onOpen={(p) => open(p, selected.id, menuRoom ?? null)}
+          onAction={(name, fields) => {
+            setMenu(undefined)
+            void action(name, fields)
+          }}
+          audioSettings={audioSettings}
+        />
+      )}
       {audioOpen && <StandaloneSettings onClose={() => showAudio(false)} />}
       {(panel === 'profile' || panel === 'user') && view && (
         <Profile
@@ -832,7 +925,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                         : 'Remove friend'}
                   </button>
                 )}
-                {owner && role(target.id) && (
+                {profileRoom === server && owner && role(target.id) && (
                   <button
                     type="button"
                     className="secondary"
@@ -847,11 +940,18 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     {role(target.id) === 'admin' ? 'Remove admin role' : 'Make admin'}
                   </button>
                 )}
-                {manager && role(target.id) && (owner || role(target.id) === 'member') && (
-                  <button type="button" className="secondary danger" onClick={() => open('kick', target.id)}>
-                    Remove from server
-                  </button>
-                )}
+                {profileRoom === server &&
+                  manager &&
+                  role(target.id) &&
+                  (owner || role(target.id) === 'member') && (
+                    <button
+                      type="button"
+                      className="secondary danger"
+                      onClick={() => open('kick', target.id)}
+                    >
+                      Remove from server
+                    </button>
+                  )}
 
                 {st.canShare &&
                   (st.passes?.some((p) => p.userId === target.id) ||
