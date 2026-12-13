@@ -1,0 +1,534 @@
+/* Voice room styles are isolated from the chat and server navigation. */
+.vc-call {
+  --vc-lime: #b5f369;
+  --vc-ink: #161a10;
+  --vc-muted: #a4a6b0;
+  --vc-stroke: #33353e;
+  --vc-red: #ff7d89;
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  background: #141519;
+  color: #f2f3f6;
+  font-size: 13px;
+  overflow: hidden;
+  text-align: left;
+}
+.vc-call[hidden] {
+  display: none;
+}
+.vc-call * {
+  box-sizing: border-box;
+}
+.vc-call h2,
+.vc-call p {
+  margin: 0;
+}
+.vc-call button,
+.vc-call select,
+.vc-call input {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  accent-color: var(--vc-lime);
+}
+.vc-call button {
+  border: 0;
+  border-radius: 9px;
+  display: inline-flex;
+  height: auto;
+  width: auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #dedfe5;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 8px;
+  line-height: 1.3;
+  font-weight: 550;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    transform 0.15s;
+  -webkit-app-region: no-drag;
+}
+.vc-call button:hover:not(:disabled) {
+  background: #ffffff10;
+  color: #fff;
+}
+.vc-call button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.vc-call button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+.vc-call button:focus-visible,
+.vc-call input:focus-visible,
+.vc-call select:focus-visible {
+  outline: 2px solid var(--vc-lime);
+  outline-offset: 2px;
+}
+.vc-call button > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.vc-head,
+.vc-line,
+.vc-status,
+.vc-actions,
+.vc-mix,
+.vc-alert,
+.vc-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.vc-head {
+  min-height: 58px;
+  border-bottom: 1px solid #ffffff0f;
+  padding: 0 20px;
+  font-size: 14px;
+  gap: 11px;
+}
+.vc-head strong {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+}
+.vc-head > svg {
+  color: var(--vc-muted);
+  flex-shrink: 0;
+}
+.vc-head > span {
+  flex-shrink: 0;
+}
+.vc-help {
+  color: var(--vc-muted);
+  line-height: 1.5;
+  font-size: 12px;
+}
+.vc-status {
+  margin-left: auto;
+  gap: 6px;
+  color: var(--vc-lime);
+  font-size: 12px;
+  font-weight: 550;
+}
+.vc-status.off {
+  color: #f0bf74;
+}
+.vc-alert {
+  padding: 8px 14px;
+  background: #352329;
+  color: #ffacb3;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  min-height: 43px;
+}
+.vc-alert > svg {
+  flex: none;
+}
+.vc-alert button {
+  flex-shrink: 0;
+}
+.vc-alert button:first-of-type {
+  margin-left: auto;
+}
+.vc-stage {
+  display: grid;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 16px 18px 0;
+  gap: 10px;
+  grid-template-columns: repeat(var(--vc-cols), minmax(0, 1fr));
+  grid-auto-rows: minmax(132px, 1fr);
+  overflow: auto;
+}
+.vc-stage.focus {
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  grid-template-rows: minmax(200px, 1fr) 108px;
+  grid-auto-rows: 108px;
+}
+.vc-stage.focus > .vc-tile:first-child {
+  grid-column: 1 / -1;
+}
+.vc-stage.focus > .vc-tile:not(:first-child) .vc-avatar {
+  width: 42px;
+  font-size: 18px;
+}
+.vc-stage.focus > .vc-tile:not(:first-child) .vc-stats {
+  display: none;
+}
+.vc-stage.focus > .vc-tile:not(:first-child) .vc-tag {
+  bottom: 4px;
+  left: 4px;
+  padding: 3px 5px;
+}
+.vc-stage.focus > .vc-tile:not(:first-child) .vc-tile-tools {
+  right: 4px;
+  top: 4px;
+}
+.vc-stage.focus > .vc-tile:not(:first-child) .vc-tile-tools button {
+  padding: 5px;
+}
+.vc-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #202127;
+  min-height: 0;
+  min-width: 0;
+  isolation: isolate;
+}
+.vc-tile::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #ffffff08;
+  transition: box-shadow 0.18s;
+}
+.vc-tile.speaking::after {
+  box-shadow: inset 0 0 0 2px var(--vc-lime);
+}
+.vc-tile:fullscreen {
+  border-radius: 0;
+  background: black;
+}
+.vc-avatar {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: clamp(60px, 10vw, 104px);
+  aspect-ratio: 1;
+  font-size: 36px;
+  font-weight: 650;
+  user-select: none;
+  transition: box-shadow 0.2s;
+}
+.vc-tile.speaking .vc-avatar {
+  box-shadow:
+    0 0 0 5px #b5f36924,
+    0 0 0 10px #b5f3690a;
+}
+.vc-tile video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #090a0d;
+}
+.vc-tile video.vc-display {
+  object-fit: contain;
+}
+.vc-mirror {
+  transform: scaleX(-1);
+}
+.vc-tag,
+.vc-stats,
+.vc-tile-tools,
+.vc-mix {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  background: #0e0e12cc;
+  color: white;
+  font-size: 12px;
+}
+.vc-tag {
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  padding: 6px 9px;
+  font-weight: 550;
+}
+.vc-tag > span:last-child {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.vc-tag > svg {
+  flex-shrink: 0;
+}
+.vc-live {
+  font-size: 10px;
+  font-weight: 750;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: #df4859;
+}
+.vc-stats {
+  left: 12px;
+  top: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.vc-tile-tools {
+  top: 10px;
+  right: 10px;
+  opacity: 0;
+  transition: opacity 0.16s;
+  padding: 2px;
+  gap: 0;
+}
+.vc-tile:hover .vc-tile-tools,
+.vc-tile:focus-within .vc-tile-tools,
+.vc-tile:only-child .vc-tile-tools {
+  opacity: 1;
+}
+.vc-call .vc-tile-tools button > svg {
+  width: 15px;
+  height: 15px;
+}
+.vc-mix {
+  right: 10px;
+  top: 49px;
+  padding: 9px;
+  font-variant-numeric: tabular-nums;
+  max-width: calc(100% - 20px);
+}
+.vc-mix input {
+  width: 105px;
+  min-width: 0;
+}
+.vc-actions {
+  justify-content: center;
+  padding: 18px;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.vc-call .vc-actions button {
+  min-width: 46px;
+  height: 46px;
+  background: #292b32;
+  border-radius: 15px;
+  padding: 0 13px;
+}
+.vc-call .vc-actions button > svg {
+  width: 20px;
+  height: 20px;
+}
+.vc-call .vc-actions button.off {
+  background: #42272f;
+  color: var(--vc-red);
+}
+.vc-call .vc-actions button.on {
+  background: #2a3926;
+  color: var(--vc-lime);
+}
+.vc-call .vc-actions button.end {
+  background: #db4055;
+  color: white;
+  min-width: 64px;
+}
+.vc-call .vc-actions button.end:hover {
+  background: #f14d61;
+}
+.vc-call .vc-actions button.share,
+.vc-call button.vc-primary {
+  background: var(--vc-lime);
+  color: var(--vc-ink);
+  font-weight: 650;
+}
+.vc-call .vc-actions button.share {
+  padding: 0 17px;
+}
+.vc-call .vc-actions button.share:hover:not(:disabled),
+.vc-call button.vc-primary:hover:not(:disabled) {
+  background: #c8ff85;
+  color: var(--vc-ink);
+}
+.vc-call button.vc-primary {
+  padding: 12px 16px;
+  width: 100%;
+}
+.vc-center {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  color: var(--vc-muted);
+  padding: 24px;
+}
+.vc-center button {
+  background: #292b32;
+}
+.vc-label {
+  justify-content: center;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--vc-muted);
+}
+.vc-label.on {
+  color: var(--vc-lime);
+}
+.vc-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: #06070bb8;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  grid-template-rows: minmax(0, 1fr);
+}
+.vc-panel {
+  width: min(100%, 560px);
+  max-height: 100%;
+  padding: 18px 20px 20px;
+  overflow: auto;
+  background: #202127;
+  border: 1px solid #3b3d45;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 18px 54px #0005;
+}
+.vc-panel > * {
+  flex-shrink: 0;
+}
+.vc-settings {
+  width: min(100%, 430px);
+}
+.vc-line {
+  justify-content: space-between;
+}
+.vc-panel h2 {
+  font-size: 18px;
+  font-weight: 650;
+  color: #f7f7fa;
+  letter-spacing: -0.5px;
+}
+.vc-segment {
+  background: #141519;
+  display: flex;
+  gap: 3px;
+  border-radius: 11px;
+  padding: 3px;
+}
+.vc-segment button {
+  padding: 8px 13px;
+  font-size: 12px;
+  color: var(--vc-muted);
+}
+.vc-segment button.active {
+  background: #33353e;
+  color: white;
+}
+.vc-panel .vc-sources {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  max-height: 276px;
+  min-height: 112px;
+  overflow: auto;
+  flex-shrink: 1;
+}
+.vc-sources > .vc-help {
+  grid-column: 1 / -1;
+  margin: auto;
+}
+.vc-call .vc-sources button {
+  min-width: 0;
+  padding: 5px;
+  background: #18191f;
+  border: 2px solid transparent;
+  flex-direction: column;
+  position: relative;
+  font-size: 12px;
+}
+.vc-call .vc-sources button.chosen {
+  border-color: var(--vc-lime);
+  color: var(--vc-lime);
+}
+.vc-thumb {
+  background: #101115;
+  width: 100%;
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border-radius: 5px;
+}
+.vc-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.vc-sources button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  white-space: nowrap;
+  padding: 0 3px;
+}
+.vc-sources button svg {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border-radius: 50%;
+  padding: 2px;
+  background: var(--vc-lime);
+  color: #162008;
+}
+.vc-quality {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.vc-panel label {
+  font-size: 12px;
+  font-weight: 550;
+  color: #cbcdd5;
+}
+.vc-panel select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  background: #17181d;
+  color: white;
+  border-radius: 9px;
+  border: 1px solid var(--vc-stroke);
+}
+.vc-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.vc-check input {
+  width: 16px;
+  height: 16px;
+}
+.vc-check + .vc-help {
+  margin-top: -6px;
+}
+.vc-error {
+  color: var(--vc-red);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vc-call * {
+    transition: none !important;
+  }
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=Driftcall media relay
+After=network-online.target
+[Service]
+User=driftcall
+WorkingDirectory=/opt/driftcall
+ExecStart=/opt/driftcall/livekit-server --config /etc/driftcall/livekit.yaml
+Restart=on-failure
+RestartSec=3
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+LimitNOFILE=65536
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,289 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { request } from 'node:https'
+import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { WebSocket, WebSocketServer } from 'ws'
+import { TokenVerifier } from 'livekit-server-sdk'
+import { start } from './index.mjs'
+
+const random = () => randomBytes(32).toString('hex')
+
+test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'driftcall-test-'))
+  const config = {
+    HOST: '127.0.0.1',
+    PORT: 0,
+    DB: join(dir, 'test.sqlite'),
+    UPDATES: dir,
+    TLS_CERT: join(dir, 'cert.pem'),
+    TLS_KEY: join(dir, 'key.pem'),
+    INVITE: random(),
+    LK_KEY: random(),
+    LK_SECRET: random(),
+  }
+  const exe = join(dir, 'Setup-1.0.exe')
+  const manifest = join(dir, 'latest.json')
+  const gitOpenSSL = 'C:/Program Files/Git/usr/bin/openssl.exe'
+  execFileSync(
+    existsSync(gitOpenSSL) ? gitOpenSSL : 'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-days',
+      '1',
+      '-keyout',
+      config.TLS_KEY,
+      '-out',
+      config.TLS_CERT,
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=IP:127.0.0.1',
+    ],
+    { stdio: 'pipe' },
+  )
+  writeFileSync(exe, 'installer')
+  writeFileSync(manifest, '{"version":"1.0"}')
+  const ca = readFileSync(config.TLS_CERT)
+  const upstream = createServer((req, res) => {
+    if (req.url.startsWith('/rtc')) res.end('valid')
+    else res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+  })
+  const media = new WebSocketServer({ server: upstream })
+  media.on('connection', (ws) => ws.on('message', (data) => ws.send(data)))
+  upstream.listen(0, config.HOST)
+  await once(upstream, 'listening')
+  config.LK_PORT = upstream.address().port
+  let app = start(config)
+  await once(app, 'listening')
+  const sockets = new Set()
+  t.after(async () => {
+    for (const ws of sockets) ws.terminate()
+    for (const ws of media.clients) ws.terminate()
+    app.close()
+    await once(app, 'close')
+    upstream.close()
+    await once(upstream, 'close')
+    for (const path of [exe, manifest, config.DB, config.TLS_CERT, config.TLS_KEY]) unlinkSync(path)
+    rmdirSync(dir)
+  })
+  function fetch(path, body, token, expected = 200) {
+    return new Promise((resolve, reject) => {
+      const headers = { 'content-type': 'application/json', origin: 'null' }
+      if (token) headers.authorization = 'Bearer ' + token
+      const req = request(
+        {
+          host: config.HOST,
+          port: app.address().port,
+          ca,
+          path,
+          headers,
+          method: body ? 'POST' : 'GET',
+        },
+        (res) => {
+          let data = ''
+          res.setEncoding('utf8')
+          res.on('data', (chunk) => {
+            data += chunk
+          })
+          res.on('end', () => {
+            if (res.statusCode !== expected)
+              return reject(new Error(`${path} got ${res.statusCode} expected ${expected}`))
+            if (res.headers['access-control-allow-origin'] !== '*') return reject(new Error('CORS'))
+            resolve(data)
+          })
+        },
+      )
+      req.on('error', reject)
+      req.end(body ? JSON.stringify(body) : undefined)
+    })
+  }
+  const call =
+    (token) =>
+    async (action, body = {}, status) =>
+      JSON.parse(await fetch('/api/' + action, body, token, status))
+  const anon = call(null)
+  const password = random()
+  const register = (username) => anon('register', { username, password, invite: config.INVITE })
+  const open = async (path) => {
+    const ws = new WebSocket(`wss://127.0.0.1:${app.address().port}${path}`, { ca })
+    sockets.add(ws)
+    await once(ws, 'open')
+    return ws
+  }
+  async function connect(token) {
+    const ws = await open('/ws')
+    const ready = once(ws, 'message')
+    ws.send(JSON.stringify({ type: 'auth', token }))
+    assert.equal(JSON.parse((await ready)[0]).type, 'ready')
+    return ws
+  }
+  function waitEvent(ws, type) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('No ' + type + ' event')), 2000)
+      function handler(raw) {
+        const data = JSON.parse(raw)
+        if (data.type !== type) return
+        clearTimeout(timeout)
+        ws.off('message', handler)
+        resolve(data)
+      }
+      ws.on('message', handler)
+    })
+  }
+
+  await t.test('health, update and invalid auth responses', async () => {
+    assert.equal(JSON.parse(await fetch('/health')).ok, true)
+    assert.equal(await fetch('/updates/latest.json'), '{"version":"1.0"}')
+    assert.equal(await fetch('/updates/Setup-1.0.exe'), 'installer')
+    await fetch('/updates/../test.sqlite', null, null, 404)
+    await anon('state', {}, 401)
+    await anon('register', { username: 'ada', password, invite: 'wrong' }, 400)
+    const ws = await open('/ws')
+    ws.send(JSON.stringify({ type: 'auth', token: 'bad' }))
+    assert.equal((await once(ws, 'close'))[0], 4001)
+  })
+  const adaToken = (await register('ada')).token
+  const kaiToken = (await register('kai')).token
+  const samToken = (await register('sam')).token
+  const ada = call(adaToken),
+    kai = call(kaiToken),
+    sam = call(samToken)
+  const adaWs = await connect(adaToken),
+    kaiWs = await connect(kaiToken)
+  const {
+    servers: [home],
+    me: a,
+  } = await ada('state')
+  const { me: k } = await kai('state')
+  const { me: s } = await sam('state')
+  const [chat, voice] = home.channels
+
+  await t.test('first invite ownership, sessions, presence and profile', async () => {
+    assert.equal(home.members.find((m) => m.userId === a).role, 'owner')
+    assert.equal(home.members.find((m) => m.userId === k).role, 'member')
+    await anon('register', { username: 'Ada', password, invite: home.invite }, 409)
+    await anon('login', { username: 'ada', password: random() }, 401)
+    const { token } = await anon('login', { username: 'Ada', password })
+    assert.equal((await call(token)('state')).me, a)
+    await call(token)('logout')
+    await call(token)('state', {}, 401)
+    await kai('profile', { displayName: 'Kai', status: 'Ready' })
+    const friend = (await ada('state')).users.find((u) => u.id === k)
+    assert.ok(friend.online)
+    assert.equal(friend.displayName, 'Kai')
+    assert.equal(friend.status, 'Ready')
+  })
+
+  await t.test('messages, replies, files, search, reactions, toggles, edit, delete', async () => {
+    const channelId = chat.id
+    const typing = waitEvent(kaiWs, 'typing')
+    adaWs.send(JSON.stringify({ type: 'typing', channelId }))
+    assert.equal((await typing).userId, a)
+    const got = waitEvent(kaiWs, 'messages')
+    const { message } = await ada('send', { channelId, text: 'Hi!' })
+    const messageId = message.id
+    assert.equal((await got).messageId, messageId)
+    await kai('edit', { messageId, text: 'HI' }, 403)
+    await kai('delete', { messageId }, 403)
+    await ada('edit', { messageId, text: 'Hello' })
+    await kai('pin', { messageId })
+    await kai('react', { messageId, emoji: '👍' })
+    const filtered = await ada('messages', { channelId, search: 'HELLO', pinned: true })
+    assert.deepEqual(filtered.messages[0].reactions[0], { emoji: '👍', userIds: [k] })
+    await kai('react', { messageId, emoji: '👍' })
+    const file = { name: 'pic.bin', data: Buffer.from('test').toString('base64') }
+    const reply = (await kai('send', { channelId, replyTo: messageId, text: '', file })).message
+    assert.deepEqual(reply.file, { name: 'pic.bin', size: 4 })
+    assert.deepEqual(await ada('file', { messageId: reply.id }), file)
+    assert.equal((await kai('messages', { channelId, before: reply.id })).messages[0].reactions.length, 0)
+    assert.equal((await kai('messages', { channelId, after: messageId })).messages[0].replyTo, messageId)
+    await ada('delete', { messageId })
+    assert.equal((await kai('messages', { channelId })).messages[0].replyTo, null)
+    await ada('delete', { messageId: reply.id })
+  })
+
+  await t.test('friends, private DMs and access boundaries', async () => {
+    await kai('friend', { username: 'ada' })
+    assert.deepEqual((await ada('state')).incoming, [k])
+    await ada('friend', { username: 'kai' })
+    assert.deepEqual((await kai('state')).friends, [a])
+    const dm = await kai('dm', { userId: a })
+    assert.deepEqual(await ada('dm', { userId: k }), dm)
+    const { message } = await kai('send', { ...dm, text: 'Private', file: { name: 'a', data: 'YQ==' } })
+    await sam('messages', dm, 403)
+    await sam('file', { messageId: message.id }, 403)
+    await sam('voice', dm, 403)
+    await ada('delete', { messageId: message.id }, 403)
+    await ada('send', { channelId: chat.id, text: 'Invalid reply', replyTo: message.id }, 400)
+    await ada('unfriend', { userId: k })
+    assert.deepEqual((await kai('state')).friends, [])
+  })
+
+  await t.test('voice presence, channel-scoped JWT and RTC reverse proxy', async () => {
+    const channelId = voice.id
+    const changed = waitEvent(kaiWs, 'state')
+    adaWs.send(JSON.stringify({ type: 'voice', channelId, streaming: true }))
+    await changed
+    const peer = (await kai('state')).users.find((u) => u.id === a)
+    assert.equal(peer.voiceId, channelId)
+    assert.equal(peer.streaming, true)
+    const { token } = await ada('voice', { channelId })
+    const grant = await new TokenVerifier(config.LK_KEY, config.LK_SECRET).verify(token)
+    assert.equal(grant.sub, String(a))
+    assert.equal(grant.video.room, 'channel-' + channelId)
+    assert.equal(grant.video.roomJoin, true)
+    assert.equal(await fetch('/rtc/validate'), 'valid')
+    const signal = await open('/rtc/v1?access_token=' + token)
+    const echoed = once(signal, 'message')
+    signal.send('connect')
+    assert.equal((await echoed)[0].toString(), 'connect')
+    signal.close()
+    await assert.rejects(open('/rtc?access_token=invalid'), /403/)
+    adaWs.send(JSON.stringify({ type: 'voice', channelId: null }))
+  })
+
+  await t.test('private servers, role checks and revoked signaling access', async () => {
+    const group = await sam('createServer', { name: 'Shelter' })
+    const server = (await sam('state')).servers.find((item) => item.id === group.serverId)
+    const invite = server.invite
+    const channelId = server.channels[1].id
+    const channel = { ...group, name: 'extra', type: 'text' }
+    await ada('messages', { channelId }, 403)
+    await ada('createChannel', channel, 403)
+    await ada('join', { invite })
+    await ada('createChannel', channel, 403)
+    await sam('role', { ...group, userId: a, role: 'admin' })
+    await ada('createChannel', channel)
+    await ada('kick', { ...group, userId: s }, 403)
+    const { token } = await ada('voice', { channelId })
+    await sam('kick', { ...group, userId: a })
+    await ada('voice', { channelId }, 403)
+    await assert.rejects(open('/rtc?access_token=' + token), /403/)
+    await ada('join', { invite }, 400)
+  })
+
+  await t.test('logout closes socket and restart retains sessions and messages', async () => {
+    const closed = once(kaiWs, 'close')
+    await kai('logout')
+    assert.equal((await closed)[0], 4001)
+    await kai('state', {}, 401)
+    await ada('send', { channelId: chat.id, text: 'Persist' })
+    adaWs.close()
+    await once(adaWs, 'close')
+    app.close()
+    await once(app, 'close')
+    app = start(config)
+    await once(app, 'listening')
+    assert.equal((await ada('messages', { channelId: chat.id })).messages[0].text, 'Persist')
+  })
+})

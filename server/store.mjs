@@ -1,0 +1,463 @@
+import { DatabaseSync } from 'node:sqlite'
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
+import { AccessToken } from 'livekit-server-sdk'
+
+const hashPassword = promisify(scrypt)
+const random = (n = 32) => randomBytes(n).toString('base64url')
+const digest = (token) => createHash('sha256').update(token).digest('hex')
+
+export class RequestError extends Error {
+  constructor(message, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+function requireValue(test, message = 'Invalid request.', status) {
+  if (!test) throw new RequestError(message, status)
+}
+function id(value) {
+  requireValue(Number.isSafeInteger(value) && value > 0, 'Invalid ID.')
+  return value
+}
+function text(value, max = 48, min = 1) {
+  requireValue(typeof value === 'string' && !value.includes('\0'))
+  value = value.trim()
+  requireValue(value.length >= min && value.length <= max, `Enter ${min}–${max} characters.`)
+  return value
+}
+
+const schema = `
+PRAGMA foreign_keys=ON;
+PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE, displayName TEXT,
+  status TEXT DEFAULT '', salt TEXT, hash BLOB
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  hash TEXT PRIMARY KEY, userId INTEGER REFERENCES users, expires INTEGER
+);
+CREATE TABLE IF NOT EXISTS servers (
+  id INTEGER PRIMARY KEY, name TEXT, invite TEXT UNIQUE
+);
+CREATE TABLE IF NOT EXISTS members (
+  serverId INTEGER REFERENCES servers, userId INTEGER REFERENCES users,
+  role TEXT, PRIMARY KEY(serverId,userId)
+);
+CREATE TABLE IF NOT EXISTS friends (
+  a INTEGER REFERENCES users, b INTEGER REFERENCES users, sender INTEGER REFERENCES users,
+  PRIMARY KEY(a,b)
+);
+CREATE TABLE IF NOT EXISTS channels (
+  id INTEGER PRIMARY KEY, serverId INTEGER REFERENCES servers, name TEXT, type TEXT,
+  a INTEGER REFERENCES users, b INTEGER REFERENCES users, UNIQUE(a,b)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, channelId INTEGER REFERENCES channels,
+  userId INTEGER REFERENCES users, text TEXT, createdAt INTEGER, editedAt INTEGER,
+  pinned INTEGER DEFAULT 0, replyTo INTEGER REFERENCES messages ON DELETE SET NULL,
+  filename TEXT, attachment BLOB
+);
+CREATE INDEX IF NOT EXISTS conversation ON messages(channelId,id);
+CREATE INDEX IF NOT EXISTS replies ON messages(replyTo);
+CREATE TABLE IF NOT EXISTS reactions (
+  messageId INTEGER REFERENCES messages ON DELETE CASCADE,
+  userId INTEGER REFERENCES users, emoji TEXT, PRIMARY KEY(messageId,userId,emoji)
+);
+`
+const messageFields =
+  'id,channelId,userId,text,createdAt,editedAt,pinned,replyTo,filename,length(attachment) AS size'
+
+export function createStore(config, events) {
+  const db = new DatabaseSync(config.DB)
+  db.exec(schema)
+  const statements = new Map()
+  function statement(sql) {
+    if (!statements.has(sql)) statements.set(sql, db.prepare(sql))
+    return statements.get(sql)
+  }
+  const get = (sql, ...args) => statement(sql).get(...args)
+  const all = (sql, ...args) => statement(sql).all(...args)
+  const run = (sql, ...args) => statement(sql).run(...args)
+  function transaction(fn) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  function authenticate(token) {
+    if (typeof token !== 'string' || token.length !== 43) return
+    const hash = digest(token)
+    return get('SELECT hash,userId,expires FROM sessions WHERE hash=? AND expires>?', hash, Date.now())
+  }
+
+  function createServer(userId, name, invite = random(16)) {
+    const { lastInsertRowid: serverId } = run('INSERT INTO servers(name,invite) VALUES(?,?)', name, invite)
+    run("INSERT INTO members VALUES(?,?,'owner')", serverId, userId)
+    run(
+      "INSERT INTO channels(serverId,name,type) VALUES(?,'general','text'),(?,'Lounge','voice')",
+      serverId,
+      serverId,
+    )
+    return serverId
+  }
+
+  async function login(body, registration) {
+    const username = text(body.username, 32, 2)
+    requireValue(/^[a-zA-Z0-9._-]+$/.test(username), 'Use letters A–Z, numbers, a dot, dash or underscore.')
+    const { password } = body
+    requireValue(
+      typeof password === 'string' && password.length >= 8 && password.length <= 256,
+      'Use 8–256 password characters.',
+    )
+    let userId
+    if (registration) {
+      const invite = text(body.invite, 256)
+      const salt = random(16)
+      const hash = await hashPassword(password, salt, 64)
+      userId = transaction(() => {
+        const first = !get('SELECT id FROM servers LIMIT 1')
+        const server = get('SELECT id FROM servers WHERE invite=?', invite)
+        requireValue(first ? invite === config.INVITE : server, 'Invalid invite code.')
+        requireValue(!get('SELECT id FROM users WHERE username=?', username), 'Username already in use.', 409)
+        const { lastInsertRowid: uid } = run(
+          'INSERT INTO users(username,displayName,salt,hash) VALUES(?,?,?,?)',
+          username,
+          username,
+          salt,
+          hash,
+        )
+        if (first) createServer(uid, 'The Hangout', invite)
+        else run("INSERT INTO members VALUES(?,?,'member')", server.id, uid)
+        return uid
+      })
+      events.changed()
+    } else {
+      const user = get('SELECT id,salt,hash FROM users WHERE username=?', username)
+      const hash = await hashPassword(password, user?.salt ?? random(16), 64)
+      requireValue(user && timingSafeEqual(user.hash, hash), 'Incorrect username or password.', 401)
+      userId = user.id
+    }
+    const token = random()
+    run('DELETE FROM sessions WHERE expires<=?', Date.now())
+    run('INSERT INTO sessions VALUES(?,?,?)', digest(token), userId, Date.now() + 90 * 86400000)
+    return { token }
+  }
+
+  function member(uid, sid) {
+    return get('SELECT role FROM members WHERE userId=? AND serverId=?', uid, sid)?.role
+  }
+  function admin(uid, sid) {
+    const role = member(uid, sid)
+    requireValue(role === 'admin' || role === 'owner', 'Administrator access required.', 403)
+    return role
+  }
+  function access(uid, cid) {
+    const c = get('SELECT * FROM channels WHERE id=?', cid)
+    if (c && (c.type === 'dm' ? c.a === uid || c.b === uid : member(uid, c.serverId))) return c
+  }
+  function channel(uid, cid) {
+    const result = access(uid, id(cid))
+    requireValue(result, 'You do not have access to this conversation.', 403)
+    return result
+  }
+
+  function state(me) {
+    const servers = all(
+      `SELECT s.* FROM servers s JOIN members m ON m.serverId=s.id
+      WHERE m.userId=? ORDER BY s.id`,
+      me,
+    )
+    const known = new Set([me])
+    for (const server of servers) {
+      server.channels = all('SELECT id,name,type FROM channels WHERE serverId=? ORDER BY id', server.id)
+      server.members = all('SELECT userId,role FROM members WHERE serverId=?', server.id)
+      for (const m of server.members) known.add(m.userId)
+    }
+    const dms = all(
+      'SELECT id AS channelId,iif(a=?,b,a) AS userId FROM channels WHERE a=? OR b=?',
+      me,
+      me,
+      me,
+    )
+    for (const dm of dms) known.add(dm.userId)
+    const friends = [],
+      incoming = [],
+      outgoing = []
+    for (const { a, b, sender } of all('SELECT * FROM friends WHERE a=? OR b=?', me, me)) {
+      const uid = a === me ? b : a
+      known.add(uid)
+      const list = sender === null ? friends : sender === me ? outgoing : incoming
+      list.push(uid)
+    }
+    const users = [...known].map((uid) => {
+      const user = get('SELECT id,username,displayName,status FROM users WHERE id=?', uid)
+      const { online, voice } = events.presence(uid)
+      const visible = voice && access(me, voice.voiceId) && access(uid, voice.voiceId)
+      return {
+        ...user,
+        online,
+        voiceId: null,
+        streaming: false,
+        muted: false,
+        deafened: false,
+        ...(visible && voice),
+      }
+    })
+    return { me, users, servers, dms, friends, incoming, outgoing }
+  }
+
+  function expandMessage({ filename, size, pinned, ...row }) {
+    const reacts = new Map()
+    for (const { emoji, userId } of all('SELECT emoji,userId FROM reactions WHERE messageId=?', row.id)) {
+      if (!reacts.has(emoji)) reacts.set(emoji, [])
+      reacts.get(emoji).push(userId)
+    }
+    const reactions = [...reacts].map(([emoji, userIds]) => ({ emoji, userIds }))
+    return { ...row, pinned: !!pinned, reactions, file: filename ? { name: filename, size } : null }
+  }
+  function history(me, body) {
+    const cid = channel(me, body.channelId).id
+    const filter = text(body.search ?? '', 4000, 0)
+    const order = body.after ? 'ASC' : 'DESC'
+    const rows = all(
+      `SELECT ${messageFields} FROM messages
+      WHERE channelId=? AND id<? AND id>? AND pinned>=?
+      AND (?='' OR instr(lower(text),lower(?)) OR instr(lower(filename),lower(?)))
+      ORDER BY id ${order} LIMIT 100`,
+      cid,
+      body.before ? id(body.before) : Number.MAX_SAFE_INTEGER,
+      body.after ? id(body.after) : 0,
+      body.pinned ? 1 : 0,
+      filter,
+      filter,
+      filter,
+    )
+    if (!body.after) rows.reverse()
+    return { messages: rows.map(expandMessage) }
+  }
+  function send(me, body) {
+    const cid = channel(me, body.channelId).id
+    const value = text(body.text ?? '', 4000, body.file ? 0 : 1)
+    const reply = body.replyTo == null ? null : id(body.replyTo)
+    if (reply)
+      requireValue(
+        get('SELECT id FROM messages WHERE id=? AND channelId=?', reply, cid),
+        'Reply target unavailable.',
+      )
+    let name = null,
+      bytes = null
+    if (body.file) {
+      name = text(body.file.name, 240)
+      requireValue(!/[\\/\x00-\x1f:]/.test(name), 'Invalid filename.')
+      const data = body.file.data
+      requireValue(typeof data === 'string' && data.length <= 11184812, 'Attachment exceeds 8 MiB.')
+      bytes = Buffer.from(data, 'base64')
+      requireValue(
+        bytes.length <= 8 * 1024 * 1024 && bytes.toString('base64') === data,
+        'Invalid attachment or size exceeds 8 MiB.',
+      )
+    }
+    const { lastInsertRowid: mid } = run(
+      'INSERT INTO messages(userId,channelId,text,createdAt,replyTo,filename,attachment) VALUES(?,?,?,?,?,?,?)',
+      me,
+      cid,
+      value,
+      Date.now(),
+      reply,
+      name,
+      bytes,
+    )
+    events.message(cid, me, mid, 'send')
+    return { message: expandMessage(get(`SELECT ${messageFields} FROM messages WHERE id=?`, mid)) }
+  }
+  function messageAction(me, action, body) {
+    const mid = id(body.messageId)
+    const row = get('SELECT userId,channelId,filename FROM messages WHERE id=?', mid)
+    requireValue(row, 'Message not found.', 404)
+    const c = channel(me, row.channelId)
+    switch (action) {
+      case 'file': {
+        requireValue(row.filename, 'No attachment.', 404)
+        const { attachment } = get('SELECT attachment FROM messages WHERE id=?', mid)
+        return { name: row.filename, data: Buffer.from(attachment).toString('base64') }
+      }
+      case 'pin':
+        run('UPDATE messages SET pinned=NOT pinned WHERE id=?', mid)
+        break
+      case 'react': {
+        const emoji = text(body.emoji, 16)
+        const removed = run(
+          'DELETE FROM reactions WHERE messageId=? AND userId=? AND emoji=?',
+          mid,
+          me,
+          emoji,
+        )
+        if (!removed.changes) run('INSERT INTO reactions VALUES(?,?,?)', mid, me, emoji)
+        break
+      }
+      case 'edit':
+        requireValue(row.userId === me, 'You can only edit your own messages.', 403)
+        run(
+          'UPDATE messages SET text=?,editedAt=? WHERE id=?',
+          text(body.text, 4000, row.filename ? 0 : 1),
+          Date.now(),
+          mid,
+        )
+        break
+      case 'delete':
+        if (row.userId !== me) admin(me, c.serverId)
+        run('DELETE FROM messages WHERE id=?', mid)
+        break
+    }
+    events.message(c.id, me, mid, action)
+  }
+
+  async function api(session, action, body) {
+    const { userId: me } = session
+    let result = {}
+    switch (action) {
+      case 'logout':
+        run('DELETE FROM sessions WHERE hash=?', session.hash)
+        events.logout(session.hash)
+        return
+      case 'state':
+        return state(me)
+      case 'profile': {
+        const user = get('SELECT displayName,status FROM users WHERE id=?', me)
+        run(
+          'UPDATE users SET displayName=?,status=? WHERE id=?',
+          text(body.displayName ?? user.displayName),
+          text(body.status ?? user.status, 100, 0),
+          me,
+        )
+        break
+      }
+      case 'createServer':
+        result.serverId = transaction(() => createServer(me, text(body.name)))
+        break
+      case 'join': {
+        const server = get('SELECT id FROM servers WHERE invite=?', text(body.invite, 256))
+        requireValue(server, 'Invalid invite code.')
+        run("INSERT OR IGNORE INTO members VALUES(?,?,'member')", server.id, me)
+        result.serverId = server.id
+        break
+      }
+      case 'createChannel': {
+        const sid = id(body.serverId)
+        admin(me, sid)
+        requireValue(body.type === 'text' || body.type === 'voice')
+        result.channelId = run(
+          'INSERT INTO channels(serverId,name,type) VALUES(?,?,?)',
+          sid,
+          text(body.name),
+          body.type,
+        ).lastInsertRowid
+        break
+      }
+      case 'role':
+      case 'kick': {
+        const sid = id(body.serverId),
+          uid = id(body.userId)
+        const role = admin(me, sid)
+        const target = member(uid, sid)
+        requireValue(
+          target && target !== 'owner' && (role === 'owner' || (target === 'member' && action === 'kick')),
+          'You cannot change this member.',
+          403,
+        )
+        if (action === 'role') {
+          requireValue(['admin', 'member'].includes(body.role))
+          run('UPDATE members SET role=? WHERE serverId=? AND userId=?', body.role, sid, uid)
+        } else {
+          transaction(() => {
+            run('DELETE FROM members WHERE serverId=? AND userId=?', sid, uid)
+            run('UPDATE servers SET invite=? WHERE id=?', random(16), sid)
+          })
+          events.kick(
+            uid,
+            all("SELECT id FROM channels WHERE type='voice' AND serverId=?", sid).map((c) => c.id),
+          )
+        }
+        break
+      }
+      case 'friend': {
+        const user = get('SELECT id FROM users WHERE username=?', text(body.username, 32))
+        requireValue(user && user.id !== me, 'Enter another account’s username.')
+        const a = Math.min(me, user.id),
+          b = Math.max(me, user.id)
+        run(
+          `INSERT INTO friends VALUES(?,?,?) ON CONFLICT(a,b)
+          DO UPDATE SET sender=NULL WHERE sender!=excluded.sender`,
+          a,
+          b,
+          me,
+        )
+        break
+      }
+      case 'unfriend': {
+        const uid = id(body.userId)
+        run('DELETE FROM friends WHERE a=? AND b=?', Math.min(me, uid), Math.max(me, uid))
+        break
+      }
+      case 'dm': {
+        const uid = id(body.userId)
+        const a = Math.min(me, uid),
+          b = Math.max(me, uid)
+        requireValue(a !== b)
+        const existing = get('SELECT id FROM channels WHERE a=? AND b=?', a, b)
+        if (existing) return { channelId: existing.id }
+        requireValue(
+          get('SELECT 1 FROM friends WHERE a=? AND b=? AND sender IS NULL', a, b) ||
+            get(
+              'SELECT 1 FROM members x JOIN members y USING(serverId) WHERE x.userId=? AND y.userId=?',
+              a,
+              b,
+            ),
+          'Add this user as a friend first.',
+          403,
+        )
+        result.channelId = run(
+          "INSERT INTO channels(name,type,a,b) VALUES('','dm',?,?)",
+          a,
+          b,
+        ).lastInsertRowid
+        break
+      }
+      case 'messages':
+        return history(me, body)
+      case 'send':
+        return send(me, body)
+      case 'file':
+      case 'edit':
+      case 'delete':
+      case 'pin':
+      case 'react':
+        return messageAction(me, action, body)
+      case 'voice': {
+        const c = channel(me, body.channelId)
+        requireValue(c.type !== 'text', 'Select a voice channel.')
+        const { displayName } = get('SELECT displayName FROM users WHERE id=?', me)
+        const token = new AccessToken(config.LK_KEY, config.LK_SECRET, {
+          identity: String(me),
+          name: displayName,
+          ttl: '5m',
+        })
+        token.addGrant({ roomJoin: true, room: `channel-${c.id}`, canPublish: true, canSubscribe: true })
+        return { token: await token.toJwt() }
+      }
+      default:
+        throw new RequestError('Unknown action.', 404)
+    }
+    events.changed()
+    return result
+  }
+  return { login, authenticate, api, access, close: () => db.close() }
+}

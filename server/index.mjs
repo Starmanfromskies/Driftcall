@@ -1,0 +1,223 @@
+import { createReadStream, readFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { createServer } from 'node:https'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { WebSocketServer, WebSocket } from 'ws'
+import { createStore, RequestError } from './store.mjs'
+import { livekit } from './livekit.mjs'
+
+const MAX_BODY = 12 * 1024 * 1024
+async function readJson(req, limit) {
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+    throw new RequestError('Expected JSON.', 415)
+  if (Number(req.headers['content-length']) > limit) throw new RequestError('Request too large.', 413)
+  let length = 0
+  const parts = []
+  for await (const chunk of req) {
+    if ((length += chunk.length) > limit) throw new RequestError('Request too large.', 413)
+    parts.push(chunk)
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(parts).toString())
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body
+  } catch {}
+  throw new RequestError('Invalid JSON.')
+}
+
+function json(res, value = {}, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(value))
+}
+
+async function serveUpdate(res, folder, name) {
+  const path = join(folder, name)
+  const file = await stat(path).catch(() => null)
+  if (!file?.isFile()) throw new RequestError('File not found.', 404)
+  res.writeHead(200, {
+    'Content-Length': file.size,
+    'Content-Type': name === 'latest.json' ? 'application/json' : 'application/octet-stream',
+  })
+  const stream = createReadStream(path)
+  res.on('close', () => stream.destroy())
+  stream.on('error', () => res.destroy()).pipe(res)
+}
+
+export function start(config) {
+  for (const key of ['DB', 'TLS_KEY', 'TLS_CERT', 'INVITE', 'LK_KEY', 'LK_SECRET', 'UPDATES']) {
+    if (!config[key]) throw Error('Missing configuration ' + key)
+  }
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })
+  function broadcast(event, channelId) {
+    const data = JSON.stringify(event)
+    for (const ws of wss.clients) {
+      if (!ws.session || ws.session.expires <= Date.now() || ws.readyState !== WebSocket.OPEN) continue
+      if (channelId && !store.access(ws.session.userId, channelId)) continue
+      ws.send(data)
+    }
+  }
+  const changed = () => broadcast({ type: 'state' })
+  const store = createStore(config, {
+    changed,
+    message(channelId, userId, messageId, action) {
+      broadcast({ type: 'messages', channelId, userId, messageId, action }, channelId)
+    },
+    presence(uid) {
+      let online = false
+      for (const ws of wss.clients) {
+        if (ws.session?.userId !== uid || ws.readyState !== WebSocket.OPEN) continue
+        online = true
+        if (ws.voice) return { online, voice: ws.voice }
+      }
+      return { online }
+    },
+    logout(hash) {
+      for (const ws of wss.clients) if (ws.session?.hash === hash) ws.close(4001)
+    },
+    kick(uid, channelIds) {
+      for (const ws of wss.clients) {
+        if (ws.session?.userId === uid && channelIds.includes(ws.voice?.voiceId)) ws.voice = null
+      }
+      rtc.kick(uid, channelIds)
+    },
+  })
+  const rtc = livekit(config, store)
+  const attempts = new Map()
+  const heartbeat = setInterval(() => {
+    const now = Date.now()
+    for (const ws of wss.clients) {
+      if (!ws.alive) ws.terminate()
+      else if (ws.session?.expires <= now) ws.close(4001)
+      else {
+        ws.alive = false
+        ws.ping()
+      }
+    }
+    for (const [ip, record] of attempts) if (record.until <= now) attempts.delete(ip)
+  }, 20000)
+  heartbeat.unref()
+
+  wss.on('connection', (ws) => {
+    ws.alive = true
+    const timeout = setTimeout(() => ws.close(4001), 10000)
+    ws.on('pong', () => {
+      ws.alive = true
+    })
+    ws.on('error', () => ws.terminate())
+    ws.on('close', () => {
+      clearTimeout(timeout)
+      if (ws.session) changed()
+    })
+    ws.on('message', (raw) => {
+      if (ws.readyState !== WebSocket.OPEN) return
+      if (ws.session?.expires <= Date.now()) return ws.close(4001)
+      let event
+      try {
+        event = JSON.parse(raw.toString())
+      } catch {
+        return ws.close(1007)
+      }
+      if (!ws.session) {
+        ws.session = event?.type === 'auth' && store.authenticate(event.token)
+        if (!ws.session) return ws.close(4001)
+        clearTimeout(timeout)
+        ws.send(JSON.stringify({ type: 'ready' }))
+        changed()
+        return
+      }
+      const userId = ws.session.userId
+      const channelId = event?.channelId
+      if (event?.type === 'voice' && channelId === null) {
+        ws.voice = null
+        changed()
+        return
+      }
+      if (!Number.isSafeInteger(channelId)) return
+      const channel = store.access(userId, channelId)
+      if (!channel) return
+      if (event.type === 'typing' && (!ws.lastTyping || Date.now() - ws.lastTyping >= 400)) {
+        ws.lastTyping = Date.now()
+        broadcast({ type: 'typing', userId, channelId }, channelId)
+      } else if (event.type === 'voice' && channel.type !== 'text') {
+        ws.voice = {
+          voiceId: channelId,
+          streaming: !!event.streaming,
+          muted: !!event.muted,
+          deafened: !!event.deafened,
+        }
+        changed()
+      }
+    })
+  })
+
+  const server = createServer(
+    {
+      cert: readFileSync(config.TLS_CERT),
+      key: readFileSync(config.TLS_KEY),
+      maxHeaderSize: 65536,
+      requestTimeout: 90000,
+    },
+    async (req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*')
+      res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD')
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      try {
+        const path = req.url.split('?')[0]
+        if (req.method === 'OPTIONS') return res.writeHead(204).end()
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          if (path === '/health') return json(res, { ok: true })
+          const update = /^\/updates\/(latest\.json|[A-Za-z0-9._-]+\.exe)$/.exec(path)
+          if (update) return await serveUpdate(res, config.UPDATES, update[1])
+          if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
+        }
+        const action = /^\/api\/([a-zA-Z]+)$/.exec(path)?.[1]
+        if (!action || req.method !== 'POST') throw new RequestError('Unknown route.', 404)
+        if (action === 'register' || action === 'login') {
+          const ip = req.socket.remoteAddress
+          let record = attempts.get(ip)
+          if (!record || record.until <= Date.now()) {
+            record = { count: 0, until: Date.now() + 60000 }
+            attempts.set(ip, record)
+          }
+          if (++record.count > 30)
+            throw new RequestError('Too many login attempts. Try again in one minute.', 429)
+          return json(res, await store.login(await readJson(req, 16384), action === 'register'))
+        }
+        const bearer = /^Bearer (\S+)$/i.exec(req.headers.authorization)?.[1]
+        const session = store.authenticate(bearer)
+        if (!session) throw new RequestError('Please sign in again.', 401)
+        const body = await readJson(req, action === 'send' ? MAX_BODY : 65536)
+        // A slow upload can finish after the sender has signed out.
+        if (!store.authenticate(bearer)) throw new RequestError('Please sign in again.', 401)
+        return json(res, await store.api(session, action, body))
+      } catch (error) {
+        if (res.headersSent) return res.destroy()
+        if (error instanceof RequestError) json(res, { error: error.message }, error.status)
+        else {
+          console.error('Request failed.', error.code || error.name)
+          json(res, { error: 'Server error. Try again.' }, 500)
+        }
+      }
+    },
+  )
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy())
+    const path = req.url.split('?')[0]
+    if (path === '/ws') wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
+    else if (/^\/rtc(?:\/v1)?$/.test(path)) rtc.upgrade(req, socket, head).catch(() => socket.destroy())
+    else socket.destroy()
+  })
+  server.on('close', () => {
+    clearInterval(heartbeat)
+    store.close()
+  })
+  return server.listen(Number(config.PORT ?? 443), config.HOST || '0.0.0.0')
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const app = start(process.env)
+  app.once('listening', () => console.log('Driftcall listening on port', app.address().port))
+}

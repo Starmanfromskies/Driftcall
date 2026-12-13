@@ -1,0 +1,31 @@
+# Driftcall
+
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.0 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+
+## Join a group
+
+1. Install the Windows setup file from the owner. The per-user installer adds a desktop shortcut. The build has no Windows publisher certificate.
+2. Select **Create account** and enter your friend's invitation. On the provisioned owner PC, the first invite is already filled in. The first registration owns The Hangout.
+3. Choose **Invite friends** to copy a reusable code. An existing user can press **+** and **Join with an invite code**.
+4. Join **Lounge** for voice. **Share screen** lists individual windows and full displays. Windows system audio is optional and can include other apps and the call itself.
+5. The title bar checks for updates on launch. Click the version to check again. Choose **Install & restart** when a newer release is offered.
+
+## Features and limits
+
+- Persistent channels and DMs, typing, live unread badges, message search, pins, replies, edits, deletion, emoji reactions, attachments up to 8 MiB and desktop notifications.
+- Member profiles, custom status, friend requests, server membership, owner and admin roles, channel creation and member removal with invite rotation.
+- Group and direct calls, mute, deafen, per-person volume, camera, device selection, noise suppression, focused-window push-to-talk via right Ctrl, stream focus and full screen.
+- Select 720p, 1080p or 1440p, 30 or 60 FPS and a 2–24 Mbps ceiling. Motion favors frame rate. Detail favors resolution. The overlay measures encoded or received video. Hardware and network conditions determine delivered quality.
+- Designed for small groups. No third-party bot platform, mobile apps, paid features, public discovery, federated accounts or full Discord compatibility. There is no email recovery service.
+- TLS protects API traffic and WebRTC encrypts media in transit. This is a server-mediated service. Messages, attachments and profile data are readable by the host administrator. No end-to-end encryption claim.
+
+## Build and operate
+
+Use Node 24, npm, Git for Windows and a Windows x64 build host. Run `npm ci`, `npm test`, `npm run typecheck` and `npm run build`. The output is under `release/`. The frontend runs from local files with an isolated Electron preload bridge. The host, TLS certificate pin and update verification key are in `desktop/`. Only the public certificate and public verification key are in Git.
+
+The server uses Node 24 with SQLite, WebSockets and a private LiveKit signaling endpoint. See [the API](server/API.md) and [deployment notes](ops/README.md). The voice and text data stores are independent of any other application on the host.
+
+On the owner PC, run `npm run publish:windows -- 1.0.1` with the next version number to build and publish a desktop update. The publisher signs a manifest with the local Ed25519 key, then uses OpenSSH to transfer it and the installer to the configured host. The server exposes the new manifest after the installer checksum matches. Use `npm run publish:windows -- --upload-only` to retry the same transfer. GitHub source and release publication are separate from in-app updates.
+
+The update signing key is outside the repository. It defaults to `~/.ssh/driftcall_release_ed25519.pem`. Set `DRIFTCALL_RELEASE_KEY` to use another path. Preserve the private key offline. Losing it or changing the pinned TLS identity requires redistributing a client that trusts the new identity.
+

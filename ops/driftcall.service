@@ -1,0 +1,20 @@
+[Unit]
+Description=Driftcall HTTPS chat and signaling
+After=network-online.target drift-media.service
+Wants=drift-media.service
+[Service]
+User=driftcall
+WorkingDirectory=/opt/driftcall/server
+EnvironmentFile=/etc/driftcall/service.env
+ExecStart=/opt/driftcall/runtime/bin/node index.mjs
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+Restart=on-failure
+RestartSec=3
+ProtectSystem=strict
+ReadWritePaths=/var/lib/driftcall
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target

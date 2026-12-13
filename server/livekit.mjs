@@ -1,0 +1,81 @@
+import { request as upstreamRequest } from 'node:http'
+import { RoomServiceClient, TokenVerifier } from 'livekit-server-sdk'
+
+// LiveKit accepts signaling on a private HTTP port. Forward only signaling,
+// never the server administration routes or arbitrary request headers.
+export function livekit(config, store) {
+  const port = Number(config.LK_PORT || 7880)
+  const verify = new TokenVerifier(config.LK_KEY, config.LK_SECRET)
+  const rooms = new RoomServiceClient(`http://127.0.0.1:${port}`, config.LK_KEY, config.LK_SECRET)
+  const params = (req) => ({
+    hostname: '127.0.0.1',
+    port,
+    path: req.url,
+    method: 'GET',
+    agent: false,
+    headers: { 'X-Forwarded-For': req.socket.remoteAddress, 'X-Forwarded-Proto': 'https' },
+  })
+
+  function validate(req, res) {
+    const upstream = upstreamRequest(params(req), (response) => {
+      res.writeHead(response.statusCode, { 'Content-Type': response.headers['content-type'] || 'text/plain' })
+      response.pipe(res)
+    })
+    upstream.setTimeout(10000, () => upstream.destroy())
+    upstream.on('error', () => {
+      if (!res.headersSent) res.writeHead(502)
+      res.end()
+    })
+    upstream.end()
+  }
+
+  async function upgrade(req, client, head) {
+    // Re-check membership on reconnection, including after a kick.
+    try {
+      const params = new URL(req.url, 'https://localhost').searchParams
+      const token = params.get('access_token')
+      if (!token || params.getAll('access_token').length !== 1) throw Error()
+      const claims = await verify.verify(token)
+      const channelId = Number(/^channel-(\d+)$/.exec(claims.video?.room)?.[1])
+      if (!claims.video?.roomJoin || !channelId || !store.access(Number(claims.sub), channelId)) throw Error()
+    } catch {
+      client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    const options = params(req)
+    Object.assign(options.headers, { Connection: 'Upgrade', Upgrade: 'websocket' })
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (k.startsWith('sec-websocket-')) options.headers[k] = v
+    }
+    const upstream = upstreamRequest(options)
+    upstream.on('error', () => client.destroy())
+    upstream.on('response', (res) => {
+      res.resume()
+      client.end(`HTTP/1.1 ${res.statusCode} Upgrade failed\r\nConnection: close\r\n\r\n`)
+    })
+    upstream.on('upgrade', (res, peer, peerHead) => {
+      peer.on('error', () => client.destroy())
+      client.on('close', () => peer.destroy())
+      peer.on('close', () => client.destroy())
+      if (client.destroyed) return peer.destroy()
+      const headers = Object.entries(res.headers)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('\r\n')
+      client.write(`HTTP/1.1 101 Switching Protocols\r\n${headers}\r\n\r\n`)
+      if (peerHead.length) client.write(peerHead)
+      if (head.length) peer.write(head)
+      peer.pipe(client).pipe(peer)
+    })
+    upstream.end()
+  }
+
+  function kick(uid, channelIds) {
+    for (const cid of channelIds) {
+      rooms.removeParticipant(`channel-${cid}`, String(uid)).catch((e) => {
+        if (e.code !== 'not_found' && e.status !== 404)
+          console.warn('LiveKit participant removal failed.', e.code)
+      })
+    }
+  }
+  return { validate, upgrade, kick }
+}

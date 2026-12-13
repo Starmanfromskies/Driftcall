@@ -1,0 +1,971 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ConnectionState,
+  Room,
+  RoomEvent,
+  Track,
+  type Participant,
+  type RemoteAudioTrack,
+  type LocalAudioTrack,
+  type LocalVideoTrack,
+  type RemoteVideoTrack,
+} from 'livekit-client'
+import {
+  AudioLines,
+  Camera,
+  CameraOff,
+  Check,
+  CircleAlert,
+  Headphones,
+  HeadphoneOff,
+  LayoutGrid,
+  Maximize,
+  Mic,
+  MicOff,
+  Monitor,
+  MonitorUp,
+  PanelTop,
+  PhoneOff,
+  Pin,
+  ScreenShareOff,
+  Settings2,
+  Signal,
+  Volume2,
+  X,
+} from 'lucide-react'
+import './voice.css'
+
+type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
+type Props = {
+  url: string
+  token: string
+  channelName: string
+  onLeave: () => void
+  onStatus: (status: VoiceStatus) => void
+  hidden: boolean
+}
+type Source = Awaited<ReturnType<typeof window.drift.sources>>[number]
+type VideoTrack = LocalVideoTrack | RemoteVideoTrack
+
+const defaults = {
+  input: '',
+  output: '',
+  camera: '',
+  denoise: true,
+  pushToTalk: false,
+  height: 720,
+  fps: 60,
+  mbps: 6,
+  priority: 'detail',
+  systemAudio: false,
+}
+type Preferences = typeof defaults
+const settingsKey = 'driftcall.av'
+function getPreferences(): Preferences {
+  try {
+    return { ...defaults, ...JSON.parse(localStorage.getItem(settingsKey) || '{}') }
+  } catch {
+    return defaults
+  }
+}
+function message(e: unknown) {
+  return e instanceof Error ? e.message : String(e)
+}
+function micOptions(prefs: Preferences) {
+  return {
+    deviceId: prefs.input || 'default',
+    noiseSuppression: prefs.denoise,
+    echoCancellation: true,
+    autoGainControl: true,
+  }
+}
+
+function Sound({
+  track,
+  volume,
+  output,
+  muted,
+  blocked,
+}: {
+  track: RemoteAudioTrack
+  volume: number
+  output: string
+  muted: boolean
+  blocked: (reason: string) => void
+}) {
+  const ref = useRef<HTMLAudioElement>(null)
+  useEffect(() => {
+    const audio = ref.current!
+    track.attach(audio)
+    return () => {
+      track.detach(audio)
+    }
+  }, [track])
+  useEffect(() => {
+    const el = ref.current!
+    track.setVolume(muted ? 0 : volume / 100)
+    el.muted = muted
+    if (!muted) {
+      el.play().catch((e) => {
+        if (e.name === 'NotAllowedError') blocked('Click to enable voice playback.')
+      })
+    }
+  }, [track, volume, muted, blocked])
+  useEffect(() => {
+    const audio = ref.current!
+    if (audio.setSinkId)
+      audio
+        .setSinkId(output)
+        .catch(() => blocked('Selected speakers unavailable. Check your audio settings.'))
+  }, [track, output, blocked])
+  return <audio ref={ref} autoPlay muted={muted} />
+}
+
+function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; local: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const [stats, showStats] = useState('')
+  useEffect(() => {
+    const el = ref.current!
+    track.attach(el)
+    let active = true
+    let previous: { bytes: number; time: number } | undefined
+    async function read() {
+      if (!active || !screen) return
+      const report = await track.getRTCStatsReport().catch(() => undefined)
+      if (!active || !report) return
+      report.forEach((r) => {
+        if (r.type !== (local ? 'outbound-rtp' : 'inbound-rtp') || r.kind !== 'video') return
+        const bytes = local ? r.bytesSent : r.bytesReceived
+        const rate =
+          previous && r.timestamp > previous.time
+            ? ((bytes - previous.bytes) * 8) / (r.timestamp - previous.time) / 1000
+            : undefined
+        previous = { bytes, time: r.timestamp }
+        const height = r.frameHeight || el.videoHeight
+        showStats(
+          [
+            local ? 'Sending' : 'Receiving',
+            height && height + 'p',
+            r.framesPerSecond != null && Math.round(r.framesPerSecond) + ' FPS',
+            rate != null && rate >= 0 && rate.toFixed(1) + ' Mbps',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        )
+      })
+    }
+    const timer = screen ? window.setInterval(read, 1400) : undefined
+    return () => {
+      active = false
+      clearInterval(timer)
+      track.detach(el)
+    }
+  }, [track, screen, local])
+  return (
+    <>
+      <video
+        ref={ref}
+        autoPlay
+        playsInline
+        muted
+        className={screen ? 'vc-display' : local ? 'vc-mirror' : ''}
+      />
+      {screen && stats && <span className="vc-stats">{stats}</span>}
+    </>
+  )
+}
+
+function Tile({
+  person,
+  screen,
+  local,
+  focused,
+  onPin,
+  volume,
+  onVolume,
+}: {
+  person: Participant
+  screen: boolean
+  local: boolean
+  focused: boolean
+  onPin?: () => void
+  volume: number
+  onVolume: (value: number) => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [mix, setMix] = useState(false)
+  const media = person.getTrackPublication(screen ? Track.Source.ScreenShare : Track.Source.Camera)
+  const video = media?.videoTrack
+  const name = person.name || person.identity
+  const hue = Array.from(person.identity).reduce((a, b) => (a * 31 + b.charCodeAt(0)) % 360, 20)
+  const full = () => {
+    if (document.fullscreenElement) void document.exitFullscreen()
+    else void ref.current?.requestFullscreen()
+  }
+  return (
+    <div
+      ref={ref}
+      className={'vc-tile' + (person.isSpeaking && !screen ? ' speaking' : '')}
+      onDoubleClick={full}
+      onMouseLeave={() => setMix(false)}
+    >
+      {video && !media?.isMuted ? (
+        <Video track={video} local={local} screen={screen} />
+      ) : screen ? (
+        <span className="vc-help">Waiting for stream…</span>
+      ) : (
+        <div
+          className="vc-avatar"
+          style={{ background: 'hsl(' + hue + ' 38% 30%)', color: 'hsl(' + hue + ' 96% 87%)' }}
+        >
+          {Array.from(name)[0]?.toUpperCase()}
+        </div>
+      )}
+      <div className="vc-tag">
+        {screen ? (
+          <span className="vc-live">LIVE</span>
+        ) : !person.isMicrophoneEnabled ? (
+          <MicOff size={13} />
+        ) : (
+          person.isSpeaking && <AudioLines color="#b5f369" size={15} />
+        )}
+        <span>
+          {name}
+          {local ? ' (you)' : ''}
+          {screen ? ' · Screen' : ''}
+        </span>
+      </div>
+      <div className="vc-tile-tools" onDoubleClick={(e) => e.stopPropagation()}>
+        {!local && (
+          <button title="Adjust participant volume" onClick={() => setMix(!mix)}>
+            <Volume2 />
+          </button>
+        )}
+        {onPin && (
+          <button title={focused ? 'Back to grid' : 'Focus'} onClick={onPin}>
+            {focused ? <LayoutGrid /> : <Pin />}
+          </button>
+        )}
+        <button title="Toggle full screen" onClick={full}>
+          <Maximize />
+        </button>
+      </div>
+      {mix && (
+        <label className="vc-mix">
+          <Volume2 size={15} />
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={volume}
+            onChange={(e) => onVolume(Number(e.currentTarget.value))}
+            aria-label="Participant volume"
+          />
+          {volume}%
+        </label>
+      )}
+    </div>
+  )
+}
+
+function Picker({
+  values,
+  close,
+  share,
+}: {
+  values: Preferences
+  close: () => void
+  share: (source: Source, prefs: Preferences) => Promise<void>
+}) {
+  const [prefs, setPrefs] = useState(values)
+  const [sources, setSources] = useState<Source[] | null>(null)
+  const [selection, select] = useState<Source>()
+  const [windows, showWindows] = useState(true)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const [seq, reload] = useState(0)
+  useEffect(() => {
+    let disposed = false
+    setSources(null)
+    setError('')
+    select(undefined)
+    window.drift
+      .sources()
+      .then((result) => {
+        if (!disposed) {
+          setSources(result)
+          if (!result.find((s) => s.id.startsWith('window:'))) showWindows(false)
+        }
+      })
+      .catch((e) => {
+        if (!disposed) setError(message(e))
+      })
+    return () => {
+      disposed = true
+    }
+  }, [seq])
+  async function start() {
+    if (!selection || pending) return
+    setPending(true)
+    setError('')
+    try {
+      await share(selection, prefs)
+    } catch (e) {
+      setError(message(e))
+      setPending(false)
+    }
+  }
+  const visible = sources?.filter((s) => s.id.startsWith(windows ? 'window:' : 'screen:'))
+  return (
+    <div
+      className="vc-shade"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !pending) close()
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-label="Share your screen" className="vc-panel">
+        <div className="vc-line">
+          <h2>Share your screen</h2>
+          <button disabled={pending} title="Close" onClick={close}>
+            <X />
+          </button>
+        </div>
+        <div className="vc-line">
+          <div className="vc-segment">
+            <button
+              disabled={pending}
+              className={windows ? 'active' : ''}
+              onClick={() => {
+                showWindows(true)
+                select(undefined)
+              }}
+            >
+              <PanelTop /> Windows
+            </button>
+            <button
+              disabled={pending}
+              className={!windows ? 'active' : ''}
+              onClick={() => {
+                showWindows(false)
+                select(undefined)
+              }}
+            >
+              <Monitor /> Displays
+            </button>
+          </div>
+          <button disabled={pending} onClick={() => reload(seq + 1)}>
+            Refresh
+          </button>
+        </div>
+        <div className="vc-sources">
+          {!visible?.length && (
+            <span className="vc-help">
+              {sources
+                ? 'No matching sources. Restore minimized windows and refresh.'
+                : error || 'Finding screens…'}
+            </span>
+          )}
+          {visible?.map((s) => (
+            <button
+              key={s.id}
+              disabled={pending}
+              title={s.name}
+              className={selection?.id === s.id ? 'chosen' : ''}
+              onClick={() => select(s)}
+            >
+              <div className="vc-thumb">{s.thumbnail && <img alt="" src={s.thumbnail} />}</div>
+              <span>{s.name}</span>
+              {selection?.id === s.id && <Check size={18} />}
+            </button>
+          ))}
+        </div>
+        <div className="vc-quality">
+          <label>
+            Resolution
+            <select
+              disabled={pending}
+              value={prefs.height}
+              onChange={(e) => setPrefs({ ...prefs, height: Number(e.target.value) })}
+            >
+              {[720, 1080, 1440].map((h) => (
+                <option key={h} value={h}>
+                  {h}p
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Frame rate
+            <select
+              disabled={pending}
+              value={prefs.fps}
+              onChange={(e) => setPrefs({ ...prefs, fps: Number(e.target.value) })}
+            >
+              {[30, 60].map((f) => (
+                <option key={f} value={f}>
+                  {f} FPS
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Max bitrate
+            <select
+              disabled={pending}
+              value={prefs.mbps}
+              onChange={(e) => setPrefs({ ...prefs, mbps: Number(e.target.value) })}
+            >
+              {[2, 4, 6, 8, 12, 16, 24].map((b) => (
+                <option key={b} value={b}>
+                  {b} Mbps
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Priority
+            <select
+              disabled={pending}
+              value={prefs.priority}
+              onChange={(e) => setPrefs({ ...prefs, priority: e.target.value })}
+            >
+              <option value="motion">Motion</option>
+              <option value="detail">Detail</option>
+            </select>
+          </label>
+        </div>
+        <label className="vc-check">
+          <input
+            type="checkbox"
+            disabled={pending}
+            checked={prefs.systemAudio}
+            onChange={(e) => setPrefs({ ...prefs, systemAudio: e.target.checked })}
+          />{' '}
+          Share system audio from all apps
+        </label>
+        <p className="vc-help">
+          {prefs.systemAudio
+            ? 'System audio can include this call. Turn it off if listeners hear an echo.'
+            : prefs.priority === 'motion'
+              ? 'Motion keeps video smooth by lowering resolution when bandwidth drops.'
+              : 'Detail keeps text sharp by lowering the frame rate when bandwidth drops.'}
+        </p>
+        {error && sources && <p className="vc-error">{error}</p>}
+        <button className="vc-primary" disabled={pending || !selection} onClick={start}>
+          <MonitorUp />
+          {pending ? 'Starting…' : 'Start streaming'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Settings({
+  values,
+  close,
+  apply,
+}: {
+  values: Preferences
+  close: () => void
+  apply: (prefs: Preferences) => Promise<void>
+}) {
+  const [prefs, setPrefs] = useState(values)
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const load = () =>
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then(setDevices)
+        .catch((e) => setError(message(e)))
+    void load()
+    navigator.mediaDevices.addEventListener('devicechange', load)
+    return () => navigator.mediaDevices.removeEventListener('devicechange', load)
+  }, [])
+  const menu = (key: 'input' | 'output' | 'camera', kind: MediaDeviceKind, name: string) => (
+    <label>
+      {name}
+      <select value={prefs[key]} onChange={(e) => setPrefs({ ...prefs, [key]: e.target.value })}>
+        <option value="">System default</option>
+        {devices
+          .filter((d) => d.deviceId && d.kind === kind && d.deviceId !== 'default')
+          .map((d, i) => (
+            <option key={d.deviceId} value={d.deviceId}>
+              {d.label || name + ' ' + (i + 1)}
+            </option>
+          ))}
+      </select>
+    </label>
+  )
+  return (
+    <div
+      className="vc-shade"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !pending) close()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Voice and video settings"
+        className="vc-panel vc-settings"
+      >
+        <div className="vc-line">
+          <h2>Voice &amp; video</h2>
+          <button disabled={pending} title="Close" onClick={close}>
+            <X />
+          </button>
+        </div>
+        {menu('input', 'audioinput', 'Microphone')}
+        {menu('output', 'audiooutput', 'Speakers')}
+        {menu('camera', 'videoinput', 'Camera')}
+        <label className="vc-check">
+          <input
+            type="checkbox"
+            checked={prefs.denoise}
+            onChange={(e) => setPrefs({ ...prefs, denoise: e.target.checked })}
+          />
+          Noise suppression
+        </label>
+        <label className="vc-check">
+          <input
+            type="checkbox"
+            checked={prefs.pushToTalk}
+            onChange={(e) => setPrefs({ ...prefs, pushToTalk: e.target.checked })}
+          />
+          Push to talk
+        </label>
+        <p className="vc-help">Hold right Ctrl to speak while Driftcall has focus.</p>
+        {error && <p className="vc-error">{error}</p>}
+        <button
+          className="vc-primary"
+          disabled={pending}
+          onClick={async () => {
+            setPending(true)
+            try {
+              await apply(prefs)
+            } catch (e) {
+              setError(message(e))
+              setPending(false)
+            }
+          }}
+        >
+          {pending ? 'Applying…' : 'Apply changes'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export default function Voice({ url, token, channelName, onLeave, onStatus, hidden }: Props) {
+  const [room, setRoom] = useState<Room>()
+  const [connection, setConnection] = useState(ConnectionState.Connecting)
+  const [attempt, retry] = useState(0)
+  const [, refresh] = useState(0)
+  const [prefs, setPrefs] = useState(getPreferences)
+  const [muted, setMuted] = useState(false)
+  const [deafened, setDeafened] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  const [cameraBusy, setCameraBusy] = useState(false)
+  const [shareBusy, setShareBusy] = useState(false)
+  const [volumes, setVolumes] = useState<Record<string, number>>({})
+  const [panel, setPanel] = useState<'picker' | 'settings' | null>(null)
+  const [selectedTile, setFocus] = useState<string>()
+  const [problem, setProblem] = useState('')
+  const [playBlocked, setPlayBlocked] = useState(false)
+  const status = useRef(onStatus)
+  status.current = onStatus
+  const local = room?.localParticipant
+  const connected = connection === ConnectionState.Connected
+  const sharing = !!local?.isScreenShareEnabled
+  const camera = !!local?.isCameraEnabled
+  const enabled = !muted && !deafened && (!prefs.pushToTalk || pressed)
+  const micActive = !!local?.isMicrophoneEnabled
+
+  useEffect(() => {
+    let disposed = false
+    const client = new Room({ adaptiveStream: false, dynacast: true })
+    const update = () => {
+      if (!disposed) refresh((count) => count + 1)
+    }
+    const playback = () => {
+      if (!disposed) setPlayBlocked(!client.canPlaybackAudio)
+    }
+    client
+      .on(RoomEvent.ConnectionStateChanged, (state) => {
+        if (disposed) return
+        setConnection(state)
+        if (state === ConnectionState.Disconnected) setPanel(null)
+      })
+      .on(RoomEvent.ParticipantConnected, update)
+      .on(RoomEvent.ParticipantDisconnected, update)
+      .on(RoomEvent.ParticipantNameChanged, update)
+      .on(RoomEvent.TrackSubscribed, update)
+      .on(RoomEvent.TrackUnsubscribed, update)
+      .on(RoomEvent.TrackPublished, update)
+      .on(RoomEvent.TrackUnpublished, update)
+      .on(RoomEvent.LocalTrackPublished, update)
+      .on(RoomEvent.LocalTrackUnpublished, update)
+      .on(RoomEvent.TrackMuted, update)
+      .on(RoomEvent.TrackUnmuted, update)
+      .on(RoomEvent.ActiveSpeakersChanged, update)
+      .on(RoomEvent.AudioPlaybackStatusChanged, playback)
+    setConnection(ConnectionState.Connecting)
+    setProblem('')
+    setPlayBlocked(false)
+    setRoom(client)
+    // Defer the network operation through React's development mount/unmount pass.
+    const start = window.setTimeout(async () => {
+      try {
+        await client.connect(url, token)
+        if (!disposed) {
+          update()
+          playback()
+        }
+      } catch (e) {
+        if (!disposed) {
+          setConnection(ConnectionState.Disconnected)
+          setProblem('Could not join voice. ' + message(e))
+        }
+      }
+    }, 0)
+    return () => {
+      disposed = true
+      clearTimeout(start)
+      void client.dispose()
+    }
+  }, [url, token, attempt])
+
+  useEffect(() => {
+    status.current({ muted: !micActive || !enabled, deafened, sharing, connected })
+  }, [micActive, enabled, deafened, sharing, connected])
+
+  useEffect(() => {
+    if (!prefs.pushToTalk) return
+    const down = (e: KeyboardEvent) => {
+      if (e.code === 'ControlRight') setPressed(true)
+    }
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'ControlRight') setPressed(false)
+    }
+    const blur = () => setPressed(false)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+      setPressed(false)
+    }
+  }, [prefs.pushToTalk])
+
+  // An outstanding device prompt must never publish a microphone after mute or leave.
+  const pendingMic = useRef<LocalAudioTrack | null>(null)
+  const micJob = useRef(Promise.resolve())
+  useEffect(() => {
+    if (!local || !room) return
+    let cancelled = false
+    if (!enabled) void pendingMic.current?.mute()
+    micJob.current = micJob.current
+      .then(async () => {
+        if (cancelled) return
+        const existing = local.getTrackPublication(Track.Source.Microphone)?.audioTrack
+        if (!enabled) {
+          await existing?.mute()
+          return
+        }
+        if (!connected) return
+        if (existing) {
+          await existing.unmute()
+          return
+        }
+        const [track] = await local.createTracks({ audio: micOptions(prefs), video: false })
+        if (!track) throw new Error('No microphone found.')
+        if (cancelled || room.state !== ConnectionState.Connected) {
+          track.stop()
+          return
+        }
+        pendingMic.current = track as LocalAudioTrack
+        try {
+          await local.publishTrack(track)
+        } catch (e) {
+          track.stop()
+          throw e
+        } finally {
+          pendingMic.current = null
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setMuted(true)
+          setProblem('Microphone unavailable. ' + message(e))
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [local, room, enabled, connected, prefs.input, prefs.denoise])
+
+  function save(next: Preferences) {
+    setPrefs(next)
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(next))
+    } catch {
+      setProblem('Settings applied for this call only. Windows could not save your preferences.')
+    }
+  }
+  async function configure(next: Preferences) {
+    const mic = local?.getTrackPublication(Track.Source.Microphone)?.audioTrack
+    const webcam = local?.getTrackPublication(Track.Source.Camera)?.videoTrack
+    if (mic && next.input !== prefs.input) await mic.setDeviceId(next.input || 'default')
+    if (mic && next.denoise !== prefs.denoise)
+      await mic.applyConstraints({
+        noiseSuppression: next.denoise,
+        echoCancellation: true,
+        autoGainControl: true,
+      })
+    if (webcam && prefs.camera !== next.camera) await webcam.setDeviceId(next.camera || 'default')
+    save(next)
+    setPanel(null)
+  }
+  async function toggleCamera() {
+    if (!local || cameraBusy) return
+    setCameraBusy(true)
+    try {
+      await local.setCameraEnabled(!camera, { deviceId: prefs.camera || undefined })
+    } catch (e) {
+      setProblem('Camera unavailable. ' + message(e))
+    } finally {
+      setCameraBusy(false)
+    }
+  }
+  async function share(source: Source, options: Preferences) {
+    if (!room || !local || !connected) throw new Error('Connect to voice before streaming.')
+    const { height, fps, mbps, systemAudio } = options
+    const width = Math.round((height * 16) / 9)
+    setShareBusy(true)
+    try {
+      await window.drift.select(source.id, systemAudio)
+      if (room.state !== ConnectionState.Connected) throw new Error('Voice connection lost.')
+      const h264 = RTCRtpSender.getCapabilities('video')?.codecs.some(
+        (c) => c.mimeType.toLowerCase() === 'video/h264',
+      )
+      const pub = await local.setScreenShareEnabled(
+        true,
+        {
+          resolution: { width, height, frameRate: fps },
+          audio: systemAudio,
+          systemAudio: systemAudio ? 'include' : 'exclude',
+          contentHint: options.priority === 'motion' ? 'motion' : 'detail',
+        },
+        {
+          simulcast: false,
+          videoCodec: h264 ? 'h264' : 'vp8',
+          screenShareEncoding: { maxBitrate: mbps * 1_000_000, maxFramerate: fps },
+          degradationPreference: options.priority === 'motion' ? 'maintain-framerate' : 'maintain-resolution',
+        },
+      )
+      if (!pub?.videoTrack) throw new Error('No video received. Refresh the picker and try again.')
+      const screen = pub.videoTrack.mediaStreamTrack
+      const loopback = local.getTrackPublication(Track.Source.ScreenShareAudio)?.audioTrack
+      // Closing a shared window ends its video. Windows loopback may keep running independently.
+      if (loopback) {
+        const stopAudio = () => {
+          if (local.getTrackPublication(Track.Source.ScreenShareAudio)?.audioTrack !== loopback) return
+          loopback.stop()
+          void local.unpublishTrack(loopback).catch((e) => setProblem(message(e)))
+        }
+        screen.addEventListener('ended', stopAudio, { once: true })
+        if (screen.readyState === 'ended') stopAudio()
+      } else if (systemAudio) {
+        setProblem('Sharing video only. Windows did not supply system audio.')
+      }
+      save(options)
+      setPanel(null)
+    } finally {
+      setShareBusy(false)
+    }
+  }
+  const toggleShare = useCallback(async () => {
+    if (!local || shareBusy) return
+    if (!sharing) {
+      if (connected) setPanel('picker')
+      return
+    }
+    setShareBusy(true)
+    try {
+      await local.setScreenShareEnabled(false)
+    } catch (e) {
+      setProblem('Could not stop streaming. ' + message(e))
+    } finally {
+      setShareBusy(false)
+    }
+  }, [local, shareBusy, sharing, connected])
+
+  const toggleMute = useCallback(() => {
+    if (deafened) {
+      setDeafened(false)
+      setMuted(false)
+    } else setMuted((v) => !v)
+  }, [deafened])
+  const toggleDeafen = useCallback(() => setDeafened((v) => !v), [])
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (!hidden && e.key === 'Escape' && !document.fullscreenElement && !shareBusy) {
+        if (panel) setPanel(null)
+        else setFocus('')
+      }
+    }
+    window.addEventListener('voice-mute', toggleMute)
+    window.addEventListener('voice-deafen', toggleDeafen)
+    window.addEventListener('voice-share', toggleShare)
+    window.addEventListener('keydown', escape)
+    return () => {
+      window.removeEventListener('voice-mute', toggleMute)
+      window.removeEventListener('voice-deafen', toggleDeafen)
+      window.removeEventListener('voice-share', toggleShare)
+      window.removeEventListener('keydown', escape)
+    }
+  }, [toggleMute, toggleDeafen, toggleShare, hidden, shareBusy, panel])
+
+  const remotes = room ? Array.from(room.remoteParticipants.values()) : []
+  const people = local ? [local, ...remotes] : []
+  const tiles = [
+    ...people
+      .filter((p) => p.isScreenShareEnabled)
+      .map((person) => ({ person, screen: true, id: person.sid + '-screen' })),
+    ...people.map((person) => ({ person, screen: false, id: person.sid })),
+  ]
+  const focus = selectedTile ?? tiles.find((t) => t.screen && t.person !== local)?.id
+  const focused = tiles.length > 1 && tiles.some((t) => t.id === focus)
+  if (focused) tiles.sort((a, b) => Number(b.id === focus) - Number(a.id === focus))
+  const cols = tiles.length === 1 ? 1 : tiles.length <= 4 ? 2 : tiles.length <= 9 ? 3 : 4
+  const disconnected = connection === ConnectionState.Disconnected
+  const connecting = connection === ConnectionState.Connecting
+  const label = connected
+    ? 'Connected'
+    : connecting
+      ? 'Connecting'
+      : disconnected
+        ? 'Disconnected'
+        : 'Reconnecting'
+  return (
+    <section hidden={hidden} className="vc-call" aria-label="Voice room">
+      <div className="vc-head">
+        <Volume2 size={19} />
+        <strong>{channelName}</strong>
+        {connected && <span className="vc-help">{people.length} in voice</span>}
+        <span className={'vc-status' + (connected ? '' : ' off')}>
+          <Signal size={15} />
+          {label}
+        </span>
+        <button title="Voice and video settings" onClick={() => setPanel('settings')}>
+          <Settings2 />
+        </button>
+      </div>
+      {problem && (
+        <div role="alert" className="vc-alert">
+          <CircleAlert size={16} />
+          {problem}
+          <button title="Dismiss" onClick={() => setProblem('')}>
+            <X />
+          </button>
+        </div>
+      )}
+      {playBlocked && !deafened && room && (
+        <div className="vc-alert">
+          Voice playback paused.
+          <button onClick={() => room.startAudio().catch((e) => setProblem(message(e)))}>Enable sound</button>
+        </div>
+      )}
+      {remotes.map((p) =>
+        Array.from(p.audioTrackPublications.values()).map(
+          (pub) =>
+            pub.audioTrack && (
+              <Sound
+                key={pub.trackSid}
+                track={pub.audioTrack as RemoteAudioTrack}
+                muted={deafened}
+                volume={volumes[p.identity] ?? 100}
+                output={prefs.output}
+                blocked={setProblem}
+              />
+            ),
+        ),
+      )}
+      {disconnected || connecting ? (
+        <div className="vc-center">
+          <Headphones size={38} />
+          {connecting ? 'Joining voice…' : 'Voice disconnected'}
+          {disconnected && <button onClick={() => retry(attempt + 1)}>Reconnect</button>}
+        </div>
+      ) : (
+        <div
+          className={'vc-stage' + (focused ? ' focus' : '')}
+          style={{ '--vc-cols': cols } as React.CSSProperties}
+        >
+          {tiles.map((t) => (
+            <Tile
+              key={t.id}
+              person={t.person}
+              screen={t.screen}
+              local={t.person === local}
+              focused={focused && t.id === focus}
+              onPin={tiles.length > 1 ? () => setFocus(t.id === focus ? '' : t.id) : undefined}
+              volume={volumes[t.person.identity] ?? 100}
+              onVolume={(value) => setVolumes((old) => ({ ...old, [t.person.identity]: value }))}
+            />
+          ))}
+        </div>
+      )}
+      <div className="vc-actions">
+        <button
+          title={muted || deafened ? 'Unmute' : 'Mute'}
+          className={muted || deafened ? 'off' : ''}
+          onClick={toggleMute}
+        >
+          {muted || deafened ? <MicOff /> : <Mic />}
+        </button>
+        <button
+          title={deafened ? 'Enable sound' : 'Deafen'}
+          className={deafened ? 'off' : ''}
+          onClick={toggleDeafen}
+        >
+          {deafened ? <HeadphoneOff /> : <Headphones />}
+        </button>
+        <button
+          title={camera ? 'Turn camera off' : 'Turn camera on'}
+          className={camera ? 'on' : ''}
+          disabled={cameraBusy || (!connected && !camera)}
+          onClick={toggleCamera}
+        >
+          {camera ? <Camera /> : <CameraOff />}
+        </button>
+        <button
+          className={sharing ? 'off' : 'share'}
+          disabled={shareBusy || (!connected && !sharing)}
+          onClick={toggleShare}
+        >
+          {sharing ? <ScreenShareOff /> : <MonitorUp />}
+          {sharing ? 'Stop sharing' : 'Share screen'}
+        </button>
+        <button className="end" title="Leave voice" onClick={onLeave}>
+          <PhoneOff />
+        </button>
+      </div>
+      {prefs.pushToTalk && (
+        <div className={'vc-label' + (enabled && micActive ? ' on' : '')}>
+          {muted || deafened
+            ? 'Microphone muted'
+            : pressed && micActive
+              ? 'Speaking'
+              : 'Hold right Ctrl to talk'}
+        </div>
+      )}
+      {panel === 'picker' && <Picker values={prefs} close={() => setPanel(null)} share={share} />}
+      {panel === 'settings' && <Settings values={prefs} close={() => setPanel(null)} apply={configure} />}
+    </section>
+  )
+}

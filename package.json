@@ -1,0 +1,63 @@
+{
+  "name": "driftcall",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Voice, streams and messages for friends",
+  "author": "Driftcall",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "vite build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test server/*.test.mjs",
+    "build": "node node_modules/electron/install.js && npm run typecheck && vite build && electron-builder --win nsis --x64 --publish never",
+    "release:windows": "npm run build && node ops/release.cjs",
+    "publish:windows": "node ops/publish.cjs"
+  },
+  "build": {
+    "appId": "app.driftcall.desktop",
+    "productName": "Driftcall",
+    "files": [
+      "dist/**/*",
+      "desktop/*.cjs",
+      "desktop/*.json",
+      "desktop/*.png",
+      "!node_modules/**/*",
+      "desktop/server.crt"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "artifactName": "Driftcall-Setup-${version}.exe",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "electronDist": "node_modules/electron/dist",
+    "compression": "normal"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "livekit-client": "^2.26.3",
+    "livekit-server-sdk": "^2.20.2",
+    "lucide-react": "^1.91.0",
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "ws": "^8.23.2"
+  }
+}
