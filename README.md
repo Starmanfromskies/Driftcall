@@ -29,3 +29,4 @@ On the owner PC, run `npm run publish:windows -- 1.0.1` with the next version nu
 
 The update signing key is outside the repository. It defaults to `~/.ssh/driftcall_release_ed25519.pem`. Set `DRIFTCALL_RELEASE_KEY` to use another path. Preserve the private key offline. Losing it or changing the pinned TLS identity requires redistributing a client that trusts the new identity.
 
+See [release verification and test results](ops/VALIDATION.md) for measured frame rates, test conditions and untested hardware.
