@@ -1,5 +1,7 @@
-import { createReadStream, readFileSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
+import { mkdir, unlink, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { pipeline } from 'node:stream/promises'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -156,11 +158,11 @@ export function start(config) {
       cert: readFileSync(config.TLS_CERT),
       key: readFileSync(config.TLS_KEY),
       maxHeaderSize: 65536,
-      requestTimeout: 90000,
+      requestTimeout: 2 * 60 * 60 * 1000,
     },
     async (req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*')
-      res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type')
+      res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type,x-drift-meta')
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD')
       res.setHeader('Cache-Control', 'no-store')
       res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -189,9 +191,52 @@ export function start(config) {
         const bearer = /^Bearer (\S+)$/i.exec(req.headers.authorization)?.[1]
         const session = store.authenticate(bearer)
         if (!session) throw new RequestError('Please sign in again.', 401)
-        const body = await readJson(req, action === 'send' ? MAX_BODY : 65536)
+        if (action === 'upload') {
+          const size = Number(req.headers['content-length'])
+          if (!Number.isSafeInteger(size) || size <= 8388608 || size > 1_000_000_000)
+            throw new RequestError('Large files must be over 8 MiB and up to 1 GB.', 413)
+          let meta
+          try {
+            meta = JSON.parse(Buffer.from(req.headers['x-drift-meta'], 'base64').toString('utf8'))
+          } catch {
+            throw new RequestError('Invalid upload.')
+          }
+          if (!Number.isSafeInteger(meta?.channelId) || !store.access(session.userId, meta.channelId))
+            throw new RequestError('Conversation unavailable.', 403)
+          await mkdir(store.storage, { recursive: true })
+          const storageKey = randomUUID()
+          const path = join(store.storage, storageKey)
+          let result
+          try {
+            const out = createWriteStream(path, { flags: 'wx', mode: 0o600 })
+            await pipeline(req, out)
+            if (out.bytesWritten !== size) throw new RequestError('Upload incomplete.')
+            if (!store.authenticate(bearer)) throw new RequestError('Please sign in again.', 401)
+            result = store.send(
+              session.userId,
+              {
+                channelId: meta.channelId,
+                text: meta.text,
+                replyTo: meta.replyTo,
+                file: { name: meta.name },
+              },
+              { storageKey, size },
+            )
+          } catch (e) {
+            await unlink(path).catch(() => {})
+            throw e
+          }
+          return json(res, result)
+        }
+        const body = await readJson(req, action === 'send' || action === 'uploadPicture' ? MAX_BODY : 65536)
         // A slow upload can finish after the sender has signed out.
         if (!store.authenticate(bearer)) throw new RequestError('Please sign in again.', 401)
+        if (action === 'download') {
+          const file = store.download(session.userId, body.messageId)
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.size })
+          await pipeline(createReadStream(file.path), res)
+          return
+        }
         return json(res, await store.api(session, action, body))
       } catch (error) {
         if (res.headersSent) return res.destroy()

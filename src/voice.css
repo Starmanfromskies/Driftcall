@@ -1,6 +1,6 @@
 /* Voice room styles are isolated from the chat and server navigation. */
 .vc-call {
-  --vc-lime: #b5f369;
+  --vc-lime: var(--green, #b5f369);
   --vc-ink: #161a10;
   --vc-muted: #a4a6b0;
   --vc-stroke: #33353e;
@@ -222,6 +222,19 @@
   box-shadow:
     0 0 0 5px #b5f36924,
     0 0 0 10px #b5f3690a;
+}
+.vc-tile button.vc-profile {
+  border-radius: 50%;
+  padding: 0;
+}
+.vc-tag button.vc-profile-name {
+  display: inline;
+  line-height: inherit;
+  padding: 0;
+  color: inherit;
+}
+.vc-tag button.vc-profile-name:hover {
+  text-decoration: underline;
 }
 .vc-tile video {
   position: absolute;
@@ -572,6 +585,86 @@
   color: white;
   border-radius: 9px;
   border: 1px solid var(--vc-stroke);
+}
+.vc-camera-options {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+}
+.vc-camera-options button {
+  overflow: hidden;
+  padding: 0;
+  width: 48px;
+  height: 39px;
+  flex: none;
+  background: #303238;
+}
+.vc-camera-options img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vc-sound-notice {
+  position: absolute;
+  z-index: 25;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #101115;
+  border: 1px solid var(--vc-stroke);
+  border-radius: 18px;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 90%;
+  word-break: break-word;
+  color: var(--vc-lime);
+  pointer-events: none;
+}
+.vc-sound-notice svg {
+  flex-shrink: 0;
+}
+.vc-clips {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  overflow: auto;
+  max-height: 36vh;
+}
+.vc-clips > div {
+  display: flex;
+  align-items: center;
+  background: #17181d;
+  border-radius: 11px;
+}
+.vc-clips > div > button {
+  min-height: 44px;
+  color: var(--vc-muted);
+}
+.vc-clips > div > button:first-child {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  color: #eeeef2;
+  padding-left: 12px;
+  gap: 11px;
+}
+.vc-clips > div > button:first-child svg {
+  color: var(--vc-lime);
+}
+.vc-clips > div:nth-child(4n + 2) > button:first-child svg,
+.vc-clips > div:nth-child(4n + 3) > button:first-child svg {
+  color: #bfacff;
+}
+.vc-clips span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-soundboard .vc-add-sound {
+  background: #303238;
+  padding: 9px 14px;
 }
 .vc-check {
   display: flex;

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { request } from 'node:https'
 import { createServer } from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, createHash } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 import { TokenVerifier } from 'livekit-server-sdk'
 import { start } from './index.mjs'
@@ -74,12 +74,18 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     upstream.close()
     await once(upstream, 'close')
     for (const path of [exe, manifest, config.DB, config.TLS_CERT, config.TLS_KEY]) unlinkSync(path)
+    if (existsSync(join(dir, 'attachments'))) rmdirSync(join(dir, 'attachments'))
     rmdirSync(dir)
   })
-  function fetch(path, body, token, expected = 200) {
+  function fetch(path, body, token, expected = 200, meta) {
     return new Promise((resolve, reject) => {
       const headers = { 'content-type': 'application/json', origin: 'null' }
       if (token) headers.authorization = 'Bearer ' + token
+      if (meta) {
+        headers['content-type'] = 'application/octet-stream'
+        headers['x-drift-meta'] = Buffer.from(JSON.stringify(meta)).toString('base64')
+        headers['content-length'] = body.length
+      }
       const req = request(
         {
           host: config.HOST,
@@ -104,7 +110,7 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
         },
       )
       req.on('error', reject)
-      req.end(body ? JSON.stringify(body) : undefined)
+      req.end(meta ? body : body ? JSON.stringify(body) : undefined)
     })
   }
   const call =
@@ -184,6 +190,53 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.equal(friend.status, 'Ready')
   })
 
+  await t.test('animated profiles, scoped identity, VIP styles and owner grants', async () => {
+    const data = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+    const { id } = await kai('uploadPicture', { data })
+    await ada('picture', { id }, 404)
+    await ada('profile', { avatar: id }, 403)
+    await kai('profile', {
+      avatar: id,
+      background: id,
+      banner: id,
+      bio: 'hello',
+      effect: 'meteor',
+      pronouns: 'they',
+      accent: '#deb4f8',
+    })
+    assert.equal((await ada('picture', { id })).data, data)
+    await kai('profile', { serverId: home.id, status: 'Legacy global' })
+    assert.equal((await ada('state')).users.find((u) => u.id === k).status, 'Legacy global')
+    await kai('profile', { scope: 'server', serverId: home.id, displayName: 'On stage', status: 'Hello' })
+    const st = await ada('state')
+    assert.equal(st.users.find((u) => u.id === k).displayName, 'Kai')
+    assert.equal(st.servers[0].members.find((m) => m.userId === k).look.displayName, 'On stage')
+    await kai('profile', { scope: 'server', serverId: home.id, reset: true })
+    await kai('profile', { decoration: 'royal' }, 403)
+    await kai('vip', { userId: k, vip: true }, 403)
+    await ada('vip', { userId: k, vip: true })
+    await kai('profile', { decoration: 'royal', effect: 'eclipse', nameStyle: 'prism' })
+    assert.equal((await ada('state')).users.find((u) => u.id === k).effect, 'eclipse')
+    await ada('vip', { userId: k, vip: false })
+    assert.equal((await ada('state')).users.find((u) => u.id === k).effect, '')
+    await kai('profile', { status: 'Ready' })
+    assert.equal((await ada('state')).users.find((u) => u.id === k).avatar, id)
+  })
+  await t.test('server boosts are shared, portable and independent of admin rights', async () => {
+    const data = { serverId: home.id }
+    await kai('boost', data)
+    await kai('boost', data)
+    await kai('boost', data, 400)
+    assert.deepEqual((await ada('state')).servers[0].boosts, [k, k])
+    const setRate = (audioBitrate) =>
+      ada('editChannel', { channelId: voice.id, name: 'Lounge', audioBitrate })
+    await setRate(256)
+    assert.equal((await kai('state')).servers[0].channels[1].audioBitrate, 256)
+    await kai('boost', { ...data, remove: true })
+    assert.deepEqual((await ada('state')).servers[0].boosts, [k])
+    assert.equal((await kai('state')).servers[0].channels[1].audioBitrate, 192)
+    await setRate(64)
+  })
   await t.test('messages, replies, files, search, reactions, toggles, edit, delete', async () => {
     const channelId = chat.id
     const typing = waitEvent(kaiWs, 'typing')
@@ -198,6 +251,13 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     await ada('edit', { messageId, text: 'Hello' })
     await kai('pin', { messageId })
     await kai('react', { messageId, emoji: '👍' })
+    await kai('react', { messageId, emoji: '!🎉' })
+    assert.ok(
+      (await ada('messages', { channelId })).messages[0].reactions.some(
+        (r) => r.emoji === '!🎉' && r.userIds.includes(k),
+      ),
+    )
+    await kai('react', { messageId, emoji: '!🎉' })
     const filtered = await ada('messages', { channelId, search: 'HELLO', pinned: true })
     assert.deepEqual(filtered.messages[0].reactions[0], { emoji: '👍', userIds: [k] })
     await kai('react', { messageId, emoji: '👍' })
@@ -217,6 +277,11 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.deepEqual((await ada('state')).incoming, [k])
     await ada('friend', { username: 'kai' })
     assert.deepEqual((await kai('state')).friends, [a])
+    await ada('pass', { userId: k })
+    assert.equal((await kai('state')).users.find((u) => u.id === k).vip, true)
+    await kai('pass', { userId: s }, 403)
+    await ada('pass', { userId: k, revoke: true })
+    assert.equal((await kai('state')).users.find((u) => u.id === k).vip, false)
     const dm = await kai('dm', { userId: a })
     assert.deepEqual(await ada('dm', { userId: k }), dm)
     const { message } = await kai('send', { ...dm, text: 'Private', file: { name: 'a', data: 'YQ==' } })
@@ -229,6 +294,60 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.deepEqual((await kai('state')).friends, [])
   })
 
+  await t.test('streamed file, restricted download and deletion', async () => {
+    const { channelId } = await kai('dm', { userId: a })
+    const data = Buffer.alloc(8388609, 65)
+    const meta = { name: 'session.bin', text: 'Session file', channelId }
+    const { message } = JSON.parse(await fetch('/api/upload', data, kaiToken, 200, meta))
+    assert.equal(message.file.size, data.length)
+    assert.equal((await ada('messages', { channelId })).messages.at(-1).file.size, data.length)
+    const payload = { messageId: message.id }
+    await sam('download', payload, 403)
+    assert.equal(await fetch('/api/download', payload, adaToken), data.toString())
+    await kai('delete', payload)
+    await kai('download', payload, 404)
+  })
+  if (process.env.DRIFTCALL_LARGE_TEST === '1')
+    await t.test('1 GB streamed without buffering the complete file', async () => {
+      const size = 1_000_000_000
+      const options = { host: config.HOST, port: app.address().port, ca, method: 'POST' }
+      const chunk = randomBytes(1_000_000)
+      const sent = createHash('sha256')
+      const upload = request({
+        ...options,
+        path: '/api/upload',
+        headers: {
+          authorization: 'Bearer ' + adaToken,
+          'content-length': size,
+          'x-drift-meta': Buffer.from(JSON.stringify({ channelId: chat.id, name: 'payload.bin' })).toString(
+            'base64',
+          ),
+        },
+      })
+      const ack = once(upload, 'response')
+      for (let i = 0; i < 1000; i++) {
+        sent.update(chunk)
+        if (!upload.write(chunk)) await once(upload, 'drain')
+      }
+      upload.end()
+      const [response] = await ack
+      let result = ''
+      for await (const part of response) result += part
+      const { message } = JSON.parse(result)
+      assert.equal(message.file.size, size)
+      const download = request({
+        ...options,
+        path: '/api/download',
+        headers: { authorization: 'Bearer ' + kaiToken, 'content-type': 'application/json' },
+      })
+      const started = once(download, 'response')
+      download.end(JSON.stringify({ messageId: message.id }))
+      const [stream] = await started
+      const got = createHash('sha256')
+      for await (const part of stream) got.update(part)
+      await ada('delete', { messageId: message.id })
+      assert.equal(got.digest('hex'), sent.digest('hex'))
+    })
   await t.test('voice presence, channel-scoped JWT and RTC reverse proxy', async () => {
     const channelId = voice.id
     const changed = waitEvent(kaiWs, 'state')
@@ -310,5 +429,6 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     const saved = (await ada('state')).servers[0].channels[1]
     assert.equal(saved.name, 'Studio')
     assert.equal(saved.audioBitrate, 96)
+    assert.equal((await ada('state')).users.find((u) => u.id === k).bio, 'hello')
   })
 })

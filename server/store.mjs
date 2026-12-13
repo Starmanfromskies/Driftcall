@@ -2,6 +2,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { AccessToken } from 'livekit-server-sdk'
+import { customization } from './customization.mjs'
+import { unlink } from 'node:fs/promises'
+import { join, dirname } from 'node:path'
 
 const hashPassword = promisify(scrypt)
 const random = (n = 32) => randomBytes(n).toString('base64url')
@@ -65,13 +68,17 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS conversation ON messages(channelId,id);
 CREATE INDEX IF NOT EXISTS replies ON messages(replyTo);
+CREATE TABLE IF NOT EXISTS large_files (
+  messageId INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+  storageKey TEXT UNIQUE NOT NULL, size INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS reactions (
   messageId INTEGER REFERENCES messages ON DELETE CASCADE,
   userId INTEGER REFERENCES users, emoji TEXT, PRIMARY KEY(messageId,userId,emoji)
 );
 `
 const messageFields =
-  'id,channelId,userId,text,createdAt,editedAt,pinned,replyTo,filename,length(attachment) AS size'
+  'id,channelId,userId,text,createdAt,editedAt,pinned,replyTo,filename,coalesce(length(attachment),(SELECT size FROM large_files WHERE messageId=messages.id)) AS size'
 
 export function createStore(config, events) {
   const db = new DatabaseSync(config.DB)
@@ -84,6 +91,8 @@ export function createStore(config, events) {
   const get = (sql, ...args) => statement(sql).get(...args)
   const all = (sql, ...args) => statement(sql).all(...args)
   const run = (sql, ...args) => statement(sql).run(...args)
+  const looks = customization({ db, get, all, run, transaction, id, member, random, text, requireValue })
+  const storage = join(dirname(config.DB), 'attachments')
   function transaction(fn) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -138,6 +147,7 @@ export function createStore(config, events) {
           salt,
           hash,
         )
+        run('INSERT INTO people(userId,joined) VALUES(?,?)', uid, Date.now())
         if (first) createServer(uid, 'The Hangout', invite)
         else run("INSERT INTO members VALUES(?,?,'member')", server.id, uid)
         return uid
@@ -219,7 +229,7 @@ export function createStore(config, events) {
         ...(visible && voice),
       }
     })
-    return { me, users, servers, dms, friends, incoming, outgoing }
+    return looks.decorate(me, { me, users, servers, dms, friends, incoming, outgoing })
   }
 
   function expandMessage({ filename, size, pinned, ...row }) {
@@ -251,7 +261,7 @@ export function createStore(config, events) {
     if (!body.after) rows.reverse()
     return { messages: rows.map(expandMessage) }
   }
-  function send(me, body) {
+  function send(me, body, large) {
     const cid = channel(me, body.channelId).id
     const value = text(body.text ?? '', 4000, body.file ? 0 : 1)
     const reply = body.replyTo == null ? null : id(body.replyTo)
@@ -265,28 +275,34 @@ export function createStore(config, events) {
     if (body.file) {
       name = text(body.file.name, 240)
       requireValue(!/[\\/\x00-\x1f:]/.test(name), 'Invalid filename.')
-      const data = body.file.data
-      requireValue(typeof data === 'string' && data.length <= 11184812, 'Attachment exceeds 8 MiB.')
-      bytes = Buffer.from(data, 'base64')
-      requireValue(
-        bytes.length <= 8 * 1024 * 1024 && bytes.toString('base64') === data,
-        'Invalid attachment or size exceeds 8 MiB.',
-      )
+      if (!large) {
+        const data = body.file.data
+        requireValue(typeof data === 'string' && data.length <= 11184812, 'Attachment exceeds 8 MiB.')
+        bytes = Buffer.from(data, 'base64')
+        requireValue(
+          bytes.length <= 8 * 1024 * 1024 && bytes.toString('base64') === data,
+          'Invalid attachment or size exceeds 8 MiB.',
+        )
+      }
     }
-    const { lastInsertRowid: mid } = run(
-      'INSERT INTO messages(userId,channelId,text,createdAt,replyTo,filename,attachment) VALUES(?,?,?,?,?,?,?)',
-      me,
-      cid,
-      value,
-      Date.now(),
-      reply,
-      name,
-      bytes,
-    )
+    const mid = transaction(() => {
+      const { lastInsertRowid: mid } = run(
+        'INSERT INTO messages(userId,channelId,text,createdAt,replyTo,filename,attachment) VALUES(?,?,?,?,?,?,?)',
+        me,
+        cid,
+        value,
+        Date.now(),
+        reply,
+        name,
+        bytes,
+      )
+      if (large) run('INSERT INTO large_files VALUES(?,?,?)', mid, large.storageKey, large.size)
+      return mid
+    })
     events.message(cid, me, mid, 'send')
     return { message: expandMessage(get(`SELECT ${messageFields} FROM messages WHERE id=?`, mid)) }
   }
-  function messageAction(me, action, body) {
+  async function messageAction(me, action, body) {
     const mid = id(body.messageId)
     const row = get('SELECT userId,channelId,filename FROM messages WHERE id=?', mid)
     requireValue(row, 'Message not found.', 404)
@@ -295,13 +311,14 @@ export function createStore(config, events) {
       case 'file': {
         requireValue(row.filename, 'No attachment.', 404)
         const { attachment } = get('SELECT attachment FROM messages WHERE id=?', mid)
+        requireValue(attachment, 'Update Driftcall to download this large attachment.')
         return { name: row.filename, data: Buffer.from(attachment).toString('base64') }
       }
       case 'pin':
         run('UPDATE messages SET pinned=NOT pinned WHERE id=?', mid)
         break
       case 'react': {
-        const emoji = text(body.emoji, 16)
+        const emoji = text(body.emoji, 32)
         const removed = run(
           'DELETE FROM reactions WHERE messageId=? AND userId=? AND emoji=?',
           mid,
@@ -320,10 +337,14 @@ export function createStore(config, events) {
           mid,
         )
         break
-      case 'delete':
+      case 'delete': {
         if (row.userId !== me) admin(me, c.serverId)
+        const file = get('SELECT storageKey FROM large_files WHERE messageId=?', mid)
         run('DELETE FROM messages WHERE id=?', mid)
+        if (file)
+          await unlink(join(storage, file.storageKey)).catch((e) => console.warn('Attachment cleanup', e.code))
         break
+      }
     }
     events.message(c.id, me, mid, action)
   }
@@ -338,16 +359,22 @@ export function createStore(config, events) {
         return
       case 'state':
         return state(me)
-      case 'profile': {
-        const user = get('SELECT displayName,status FROM users WHERE id=?', me)
-        run(
-          'UPDATE users SET displayName=?,status=? WHERE id=?',
-          text(body.displayName ?? user.displayName),
-          text(body.status ?? user.status, 100, 0),
-          me,
-        )
+      case 'uploadPicture':
+        return looks.upload(me, body)
+      case 'picture':
+        return looks.picture(me, body)
+      case 'profile':
+        looks.update(me, body)
         break
-      }
+      case 'vip':
+        looks.grant(me, body)
+        break
+      case 'pass':
+        looks.pass(me, body)
+        break
+      case 'boost':
+        looks.boost(me, body)
+        break
       case 'createServer':
         result.serverId = transaction(() => createServer(me, text(body.name)))
         break
@@ -376,7 +403,11 @@ export function createStore(config, events) {
         const name = text(body.name)
         const topic = text(body.topic ?? '', 240, 0)
         const rate = c.type === 'voice' ? (body.audioBitrate ?? 64) : 64
-        requireValue([32, 48, 64, 96, 128].includes(rate), 'Choose a listed voice bitrate.')
+        const boosts = get('SELECT count(*) AS n FROM boosts WHERE serverId=?', c.serverId).n
+        requireValue(
+          [32, 48, 64, 96, 128, 192, 256].slice(0, 5 + boosts).includes(rate),
+          'Choose a listed voice bitrate.',
+        )
         transaction(() => {
           run('UPDATE channels SET name=? WHERE id=?', name, c.id)
           run(
@@ -406,6 +437,7 @@ export function createStore(config, events) {
         } else {
           transaction(() => {
             run('DELETE FROM members WHERE serverId=? AND userId=?', sid, uid)
+            run('DELETE FROM profiles WHERE serverId=? AND userId=?', sid, uid)
             run('UPDATE servers SET invite=? WHERE id=?', random(16), sid)
           })
           events.kick(
@@ -486,5 +518,14 @@ export function createStore(config, events) {
     events.changed()
     return result
   }
-  return { login, authenticate, api, access, close: () => db.close() }
+  function download(me, mid) {
+    const file = get(
+      'SELECT f.storageKey,f.size,m.channelId FROM large_files f JOIN messages m ON m.id=f.messageId WHERE f.messageId=?',
+      id(mid),
+    )
+    requireValue(file, 'File unavailable.', 404)
+    channel(me, file.channelId)
+    return { size: file.size, path: join(storage, file.storageKey) }
+  }
+  return { login, authenticate, api, access, storage, download, send, close: () => db.close() }
 }

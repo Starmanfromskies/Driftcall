@@ -1,0 +1,240 @@
+const day = 86400000
+const premium = { decoration: 'royal', effect: 'eclipse', nameStyle: 'prism' }
+const media = ['avatar', 'banner', 'background']
+const schema = `
+CREATE TABLE IF NOT EXISTS profiles (
+ userId INTEGER REFERENCES users, serverId INTEGER, data TEXT NOT NULL, PRIMARY KEY(userId,serverId)
+);
+CREATE TABLE IF NOT EXISTS pictures (
+ id TEXT PRIMARY KEY, userId INTEGER REFERENCES users, created INTEGER, data TEXT
+);
+CREATE TABLE IF NOT EXISTS people (
+ userId INTEGER PRIMARY KEY REFERENCES users, joined INTEGER, vip INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS passes (
+ sender INTEGER REFERENCES users, userId INTEGER PRIMARY KEY REFERENCES users, expires INTEGER
+);
+CREATE TABLE IF NOT EXISTS boosts (
+ id INTEGER PRIMARY KEY, serverId INTEGER REFERENCES servers, userId INTEGER REFERENCES users,
+ FOREIGN KEY(serverId,userId) REFERENCES members(serverId,userId) ON DELETE CASCADE
+);
+`
+function publicLook(data, vip) {
+  const look = JSON.parse(data || '{}')
+  if (!vip) for (const [k, v] of Object.entries(premium)) if (look[k] === v) look[k] = ''
+  return look
+}
+
+export function customization({ db, get, all, run, transaction, id, member, random, text, requireValue }) {
+  db.exec(schema)
+  const ownerId = () => get("SELECT userId FROM members WHERE role='owner' ORDER BY serverId LIMIT 1")?.userId
+  const permanent = (uid) => uid === ownerId() || !!get('SELECT vip FROM people WHERE userId=?', uid)?.vip
+  const vip = (uid) =>
+    permanent(uid) || !!get('SELECT 1 FROM passes WHERE userId=? AND expires>?', uid, Date.now())
+  function decorate(me, state) {
+    state.ownerId = ownerId()
+    state.passes = all('SELECT userId,expires FROM passes WHERE sender=? AND expires>?', me, Date.now())
+    const scopes = new Map()
+    for (const server of state.servers) {
+      server.boosts = all('SELECT userId FROM boosts WHERE serverId=? ORDER BY id', server.id).map(
+        (r) => r.userId,
+      )
+      const max = server.boosts.length >= 2 ? 256 : server.boosts.length ? 192 : 128
+      for (const channel of server.channels) channel.audioBitrate = Math.min(channel.audioBitrate, max)
+      for (const m of server.members) scopes.set(server.id + '/' + m.userId, m)
+    }
+    for (const u of state.users) {
+      const meta = get('SELECT joined FROM people WHERE userId=?', u.id)
+      if (meta?.joined) u.joined = meta.joined
+      u.vip = vip(u.id)
+      if (u.id === me) {
+        state.canShare = permanent(me)
+        state.passUntil = get(
+          'SELECT expires FROM passes WHERE userId=? AND expires>?',
+          me,
+          Date.now(),
+        )?.expires
+      }
+      for (const p of all('SELECT serverId,data FROM profiles WHERE userId=?', u.id)) {
+        const look = publicLook(p.data, u.vip)
+        if (!p.serverId) Object.assign(u, look)
+        else {
+          const m = scopes.get(p.serverId + '/' + u.id)
+          if (m) m.look = look
+        }
+      }
+    }
+    return state
+  }
+  function upload(me, body) {
+    const data = body.data
+    requireValue(typeof data === 'string' && data.length <= 11184850, 'Choose an image up to 8 MiB.')
+    const match = /^data:image\/(gif|png|jpeg|webp);base64,/i.exec(data)
+    requireValue(match, 'Choose a GIF, PNG, JPEG or WebP image.')
+    const encoded = data.slice(match[0].length)
+    const bytes = Buffer.from(encoded, 'base64')
+    const fmt = match[1].toLowerCase()
+    const signature = { gif: '47494638', png: '89504e470d0a1a0a', jpeg: 'ffd8ff', webp: '52494646' }[fmt]
+    requireValue(
+      bytes.length <= 8388608 &&
+        bytes.toString('base64') === encoded &&
+        bytes.subarray(0, 8).toString('hex').startsWith(signature) &&
+        (fmt !== 'webp' || bytes.toString('ascii', 8, 12) === 'WEBP'),
+      'Invalid image.',
+    )
+    const key = random(18)
+    run('INSERT INTO pictures VALUES(?,?,?,?)', key, me, Date.now(), data)
+    return { id: key }
+  }
+  function picture(me, body) {
+    const key = text(body.id, 32)
+    const owner = get('SELECT userId FROM pictures WHERE id=?', key)?.userId
+    if (owner !== me) {
+      const linked = all('SELECT serverId,data FROM profiles WHERE userId=?', owner || 0).some((p) => {
+        const look = JSON.parse(p.data)
+        if (!media.some((k) => look[k] === key)) return false
+        if (p.serverId) return member(me, p.serverId) && member(owner, p.serverId)
+        return (
+          get(
+            'SELECT 1 FROM members a JOIN members b USING(serverId) WHERE a.userId=? AND b.userId=?',
+            me,
+            owner,
+          ) ||
+          get('SELECT 1 FROM friends WHERE a=? AND b=?', Math.min(me, owner), Math.max(me, owner)) ||
+          get(
+            "SELECT 1 FROM channels WHERE type='dm' AND a=? AND b=?",
+            Math.min(me, owner),
+            Math.max(me, owner),
+          )
+        )
+      })
+      requireValue(linked, 'Image unavailable.', 404)
+    }
+    return get('SELECT data FROM pictures WHERE id=?', key)
+  }
+  function update(me, body) {
+    // Older clients sent the current serverId even for a global status edit.
+    const sid = body.scope === 'server' ? id(body.serverId) : 0
+    if (sid) requireValue(member(me, sid), 'Join this server first.', 403)
+    if (sid && body.reset === true) {
+      run('DELETE FROM profiles WHERE userId=? AND serverId=?', me, sid)
+      return
+    }
+    const look = publicLook(
+      get('SELECT data FROM profiles WHERE userId=? AND serverId=?', me, sid)?.data,
+      vip(me),
+    )
+    for (const [k, max] of Object.entries({
+      bio: 320,
+      pronouns: 40,
+      decoration: 24,
+      nameStyle: 24,
+      effect: 24,
+    })) {
+      if (body[k] === undefined) continue
+      const value = text(body[k], max, 0)
+      requireValue(premium[k] !== value || vip(me), 'This style needs VIP.', 403)
+      look[k] = value
+    }
+    for (const k of ['accent', 'color'])
+      if (body[k] !== undefined) {
+        requireValue(typeof body[k] === 'string' && /^(#[0-9a-f]{6})?$/i.test(body[k]), 'Invalid color.')
+        look[k] = body[k]
+      }
+    for (const k of media)
+      if (body[k] !== undefined) {
+        const key = text(body[k], 32, 0)
+        if (key)
+          requireValue(
+            get('SELECT 1 FROM pictures WHERE id=? AND userId=?', key, me),
+            'Upload your own image first.',
+            403,
+          )
+        look[k] = key
+      }
+    transaction(() => {
+      if (sid) {
+        if (body.displayName != null) look.displayName = text(body.displayName)
+        if (body.status != null) look.status = text(body.status, 100, 0)
+      } else {
+        if (body.displayName != null)
+          run('UPDATE users SET displayName=? WHERE id=?', text(body.displayName), me)
+        if (body.status != null) run('UPDATE users SET status=? WHERE id=?', text(body.status, 100, 0), me)
+      }
+      run('INSERT OR REPLACE INTO profiles VALUES(?,?,?)', me, sid, JSON.stringify(look))
+      run(
+        "DELETE FROM pictures WHERE userId=? AND created<? AND NOT EXISTS (SELECT 1 FROM profiles p WHERE p.userId=? AND pictures.id IN (json_extract(data,'$.avatar'),json_extract(data,'$.banner'),json_extract(data,'$.background')))",
+        me,
+        Date.now() - day,
+        me,
+      )
+    })
+  }
+  function revokeStyle(uid) {
+    if (vip(uid)) return
+    for (const p of all('SELECT serverId,data FROM profiles WHERE userId=?', uid))
+      run(
+        'UPDATE profiles SET data=? WHERE serverId=? AND userId=?',
+        JSON.stringify(publicLook(p.data, false)),
+        p.serverId,
+        uid,
+      )
+  }
+  function grant(me, body) {
+    const uid = id(body.userId)
+    requireValue(me === ownerId() && uid !== me, 'Only the original server owner can assign VIP.', 403)
+    requireValue(typeof body.vip === 'boolean' && get('SELECT id FROM users WHERE id=?', uid))
+    transaction(() => {
+      run(
+        'INSERT INTO people(userId,vip) VALUES(?,?) ON CONFLICT(userId) DO UPDATE SET vip=excluded.vip',
+        uid,
+        +body.vip,
+      )
+      run('DELETE FROM passes WHERE userId=?', uid)
+      if (!body.vip) {
+        revokeStyle(uid)
+        const guests = all('SELECT userId FROM passes WHERE sender=?', uid)
+        run('DELETE FROM passes WHERE sender=?', uid)
+        for (const g of guests) revokeStyle(g.userId)
+      }
+    })
+  }
+  function pass(me, body) {
+    const uid = id(body.userId)
+    requireValue(permanent(me), 'Only permanent VIP members can share passes.', 403)
+    if (body.revoke) {
+      run('DELETE FROM passes WHERE sender=? AND userId=?', me, uid)
+      revokeStyle(uid)
+      return
+    }
+    requireValue(
+      get('SELECT 1 FROM friends WHERE a=? AND b=? AND sender IS NULL', Math.min(me, uid), Math.max(me, uid)),
+      'Choose a friend.',
+    )
+    requireValue(!vip(uid), 'Your friend already has VIP.')
+    run('DELETE FROM passes WHERE expires<=?', Date.now())
+    requireValue(
+      get('SELECT count(*) n FROM passes WHERE sender=?', me).n < 3,
+      'All three friend passes are in use.',
+    )
+    run('INSERT INTO passes VALUES(?,?,?)', me, uid, Date.now() + 14 * day)
+  }
+  function boost(me, body) {
+    const sid = id(body.serverId)
+    requireValue(member(me, sid), 'Join this server first.', 403)
+    if (body.remove)
+      run(
+        'DELETE FROM boosts WHERE id=(SELECT id FROM boosts WHERE userId=? AND serverId=? LIMIT 1)',
+        me,
+        sid,
+      )
+    else {
+      requireValue(
+        get('SELECT count(*) n FROM boosts WHERE userId=?', me).n < 2,
+        'Move one of your two boosts first.',
+      )
+      run('INSERT INTO boosts(serverId,userId) VALUES(?,?)', sid, me)
+    }
+  }
+  return { decorate, upload, picture, update, grant, pass, boost }
+}

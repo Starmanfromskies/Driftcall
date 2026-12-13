@@ -1,4 +1,20 @@
-export type User = {
+export type Look = {
+  bio?: string
+  pronouns?: string
+  accent?: string
+  color?: string
+  avatar?: string
+  banner?: string
+  background?: string
+  effect?: string
+  decoration?: string
+  nameStyle?: string
+  displayName?: string
+  status?: string
+}
+export type User = Look & {
+  vip?: boolean
+  joined?: number
   id: number
   username: string
   displayName: string
@@ -22,10 +38,15 @@ export type Server = {
   name: string
   invite: string
   channels: Channel[]
-  members: { userId: number; role: Role }[]
+  members: { userId: number; role: Role; look?: Look }[]
+  boosts: number[]
 }
 export type State = {
   me: number
+  ownerId: number
+  canShare: boolean
+  passUntil?: number
+  passes: { userId: number; expires: number }[]
   users: User[]
   servers: Server[]
   dms: { userId: number; channelId: number }[]
@@ -41,6 +62,8 @@ export type Panel =
   | 'createChannel'
   | 'editChannel'
   | 'profile'
+  | 'settings'
+  | 'boost'
   | 'friend'
   | 'user'
   | 'kick'

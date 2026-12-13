@@ -4,7 +4,7 @@
   --dc-dim: #a4a6b0;
   --dc-mid: #202127;
   --dc-line: #303238;
-  --dc-accent: #b5f369;
+  --dc-accent: var(--green, #b5f369);
   --dc-red: #ff9398;
   position: relative;
   display: flex;
@@ -357,14 +357,14 @@
   font-weight: 630;
 }
 .dc-by time,
-.dc-by span,
+.dc-by > span,
 .dc-text small {
   font-size: 11px;
   white-space: nowrap;
   font-weight: 470;
   color: #989ba7;
 }
-.dc-by span {
+.dc-by > span {
   color: var(--dc-accent);
   display: inline-flex;
   align-items: center;
@@ -679,6 +679,282 @@
   position: fixed;
   bottom: auto;
   right: auto;
+}
+.dc-chat .dc-author {
+  min-width: 0;
+  font-weight: 640;
+  letter-spacing: -0.012em;
+}
+.dc-chat .dc-author:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+.dc-avatar button {
+  border-radius: 50%;
+}
+.dc-chat .dc-gif-label {
+  border: 1.8px solid currentColor;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 780;
+  line-height: 1.24;
+  letter-spacing: -0.025em;
+  padding: 1px 2px;
+}
+.dc-media {
+  margin: 6px 0;
+  position: relative;
+  width: min(100%, 300px);
+  aspect-ratio: 300/222;
+  border-radius: 10px;
+}
+.dc-media.dc-gif {
+  background: #0002;
+}
+.dc-media.dc-emoji,
+.dc-media.dc-sticker {
+  width: min(100%, 140px);
+  aspect-ratio: 1;
+}
+.dc-media.dc-emoji {
+  width: min(100%, 51px);
+}
+.dc-media .dc-preview {
+  margin: 0;
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+}
+.dc-media .dc-file {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  background: #111219ea;
+  padding: 1px;
+  gap: 1px;
+  margin: 0;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.dc-media.dc-emoji .dc-file {
+  inset: 3px auto auto 100%;
+  max-width: none;
+}
+.dc-media .dc-file > :is(span, svg) {
+  display: none;
+}
+.dc-media:hover .dc-file,
+.dc-media:focus-within .dc-file {
+  opacity: 1;
+}
+.dc-chat .dc-picker .dc-boost {
+  grid-column: 1 / -1;
+  width: 100%;
+  padding: 7px;
+  background: #383142;
+  color: #dabfff;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.dc-chat .dc-picker .dc-boost[aria-pressed='true'] {
+  background: #d7bcff;
+  color: #251537;
+}
+.dc-picker button img {
+  width: 29px;
+}
+.dc-reactions i {
+  font-style: normal;
+  display: inline-flex;
+}
+.dc-reactions i img {
+  width: 22px;
+  height: 22px;
+}
+.dc-chat .dc-reactions button.dc-super {
+  color: #ebdcff;
+  background: linear-gradient(132deg, #42345a, #55355a 60%, #3f3762);
+}
+.dc-chat .dc-reactions button.dc-super[aria-pressed='true'] {
+  border-color: #c390ff;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dc-super i {
+    animation: dc-bounce 0.8s cubic-bezier(0.25, 0.75, 0.19, 1);
+  }
+  .dc-super:hover i {
+    animation: dc-bounce 1s ease-in-out infinite;
+  }
+  @keyframes dc-bounce {
+    0%,
+    100% {
+      transform: none;
+    }
+    25% {
+      transform: translateY(-13px) rotate(15deg) scale(2.2);
+      filter: drop-shadow(0 0 6px #ce78ff);
+    }
+    68% {
+      transform: translateY(-4px) rotate(-8deg) scale(1.3);
+    }
+  }
+}
+.dc-expressions {
+  position: absolute;
+  right: -1px;
+  bottom: calc(100% + 10px);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(440px, calc(100% + 2px));
+  height: 464px;
+  border: 1px solid #3c3d47;
+  box-shadow: 0 12px 48px #0007;
+  border-radius: 16px;
+  padding: 12px;
+  background: var(--dc-mid);
+}
+.dc-expression-tabs,
+.dc-expression-filters,
+.dc-expression-search {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--dc-dim);
+  flex-shrink: 0;
+}
+.dc-expression-search {
+  gap: 8px;
+  border-radius: 10px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid #ffffff0f;
+  background: #111217;
+}
+.dc-expression-search:focus-within {
+  border-color: #ffffff30;
+}
+.dc-expression-search input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--dc-fg);
+}
+.dc-expression-search input:not([hidden]) {
+  height: 26px;
+}
+.dc-chat .dc-expression-tabs button,
+.dc-chat .dc-expression-search button {
+  font-size: 13px;
+  padding: 7px 10px;
+  font-weight: 640;
+}
+.dc-chat .dc-expression-tabs button:last-child {
+  margin-left: auto;
+}
+.dc-chat .dc-expression-tabs button[aria-pressed='true'] {
+  color: var(--dc-fg);
+  background: #ffffff14;
+}
+.dc-chat .dc-expression-search button {
+  padding: 5px 9px;
+  font-size: 12px;
+  color: var(--dc-accent);
+  background: color-mix(in srgb, var(--dc-accent) 9%, transparent);
+}
+.dc-expression-filters {
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.dc-chat .dc-expression-filters button {
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.dc-chat .dc-expression-filters button[aria-pressed='true'] {
+  color: var(--dc-accent);
+  background: color-mix(in srgb, var(--dc-accent) 9%, transparent);
+}
+.dc-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content;
+  gap: 7px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  align-content: start;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.dc-gallery[data-kind='Stickers'] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.dc-gallery[data-kind='Animated emoji'] {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.dc-gallery p {
+  grid-column: 1/-1;
+  text-align: center;
+  font-size: 13px;
+  color: var(--dc-dim);
+  margin: 36px 0;
+}
+.dc-card {
+  position: relative;
+  display: flex;
+  aspect-ratio: 1;
+  width: 100%;
+  min-width: 0;
+}
+[data-kind='GIFs'] .dc-card {
+  aspect-ratio: 300 / 222;
+}
+.dc-chat .dc-art {
+  width: 100%;
+  height: 100%;
+  background: #ffffff04;
+  overflow: hidden;
+}
+.dc-art span {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.dc-art img {
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+}
+.dc-chat .dc-art:is(:focus-visible, :hover) {
+  outline: 2px solid var(--dc-accent);
+  outline-offset: -2px;
+}
+.dc-chat .dc-card :is(.dc-star, .dc-remove) {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  background: #141519d9;
+  color: white;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+.dc-chat .dc-card .dc-remove {
+  left: 5px;
+  top: auto;
+  bottom: 5px;
+}
+.dc-chat .dc-card:is(:hover, :focus-within) :is(.dc-star, .dc-remove),
+.dc-chat .dc-card .dc-star[aria-pressed='true'] {
+  opacity: 1;
+}
+.dc-chat .dc-card .dc-star[aria-pressed='true'] {
+  color: #ffe182;
+}
+.dc-chat .dc-card :is(.dc-star, .dc-remove):hover:not(:disabled) {
+  background: #101115;
+  color: var(--dc-accent);
 }
 .dc-spin {
   animation: dc-turn 850ms linear infinite;

@@ -11,6 +11,7 @@ const {
   Notification,
   Tray,
   Menu,
+  nativeImage,
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -158,6 +159,25 @@ async function start() {
     } else fs.rmSync(sessionFile, { force: true })
   })
   handle('copy', (text) => clipboard.writeText(text))
+  handle('icon', (png) => {
+    const icon = png
+      ? nativeImage.createFromDataURL(png)
+      : nativeImage.createFromPath(path.join(__dirname, 'icon.png'))
+    if (!icon.isEmpty()) {
+      win.setIcon(icon)
+      tray.setImage(icon)
+    }
+  })
+  handle('download', async (id, name, token) => {
+    const base = path.basename(name).replace(/[<>:"|?*\x00-\x1f]/g, '_')
+    const result = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(app.getPath('downloads'), base),
+    })
+    if (result.canceled) return
+    await require('./download.cjs')(id, result.filePath, token, (n) => {
+      if (!win.isDestroyed()) win.webContents.send('transfer-progress', id, n)
+    })
+  })
   handle('open', async (link) => {
     const url = new URL(link)
     if (['https:', 'http:'].includes(url.protocol)) await shell.openExternal(url.href)

@@ -1,0 +1,244 @@
+{
+  "characters": [
+    "Pip cat",
+    "Lulu rabbit",
+    "Moss frog",
+    "Cloud bear",
+    "Orbit alien",
+    "Dusk bat",
+    "Aqua axolotl",
+    "Mango chick",
+    "Snow seal",
+    "Panda panda",
+    "Dash tiger",
+    "Bean sprout",
+    "Coral octopus",
+    "Pixel robot",
+    "Nova star",
+    "Boba pig",
+    "Frost penguin",
+    "Pepper fox",
+    "Tofu ghost",
+    "Basil dinosaur"
+  ],
+  "moods": [
+    "Happy",
+    "Laugh",
+    "Love",
+    "Hype",
+    "Wow",
+    "Crying",
+    "Angry",
+    "Sleepy",
+    "Cool",
+    "Shy",
+    "Oops",
+    "Kiss",
+    "Hungry",
+    "Suspicious",
+    "Dizzy",
+    "Wink"
+  ],
+  "phrases": [
+    [
+      "Hello!",
+      "Happy",
+      "hi wave hey welcome morning"
+    ],
+    [
+      "GG",
+      "Cool",
+      "game winner gaming"
+    ],
+    [
+      "Love you",
+      "Love",
+      "heart kiss adore"
+    ],
+    [
+      "LOOOL",
+      "Laugh",
+      "lol haha funny lmao"
+    ],
+    [
+      "Wait, what?",
+      "Wow",
+      "shocked why huh"
+    ],
+    [
+      "Nooo",
+      "Crying",
+      "sad miss tears"
+    ],
+    [
+      "Let’s go!",
+      "Hype",
+      "party win yay"
+    ],
+    [
+      "BRB",
+      "Sleepy",
+      "pause away nap"
+    ],
+    [
+      "Thanks!",
+      "Shy",
+      "ty thx grateful"
+    ],
+    [
+      "Oops…",
+      "Oops",
+      "sorry awkward"
+    ],
+    [
+      "High five",
+      "Wink",
+      "fist bump yes"
+    ],
+    [
+      "I’m hungry",
+      "Hungry",
+      "food snack dinner"
+    ],
+    [
+      "Good night",
+      "Sleepy",
+      "sleep bye gn"
+    ],
+    [
+      "Too easy",
+      "Cool",
+      "ez boss gaming"
+    ],
+    [
+      "Rage quit",
+      "Angry",
+      "mad gamer ragequit"
+    ],
+    [
+      "You sure?",
+      "Suspicious",
+      "really doubt sure"
+    ],
+    [
+      "Mind blown",
+      "Dizzy",
+      "wow crazy shocked"
+    ],
+    [
+      "Kisses",
+      "Kiss",
+      "love xoxo heart"
+    ],
+    [
+      "On my way",
+      "Happy",
+      "omw coming run"
+    ],
+    [
+      "Nice!",
+      "Hype",
+      "yes yay awesome"
+    ],
+    [
+      "NOPE",
+      "Suspicious",
+      "no nah decline"
+    ],
+    [
+      "ROFL",
+      "Laugh",
+      "lol haha fun"
+    ],
+    [
+      "Clutch!",
+      "Cool",
+      "gg game win rank"
+    ],
+    [
+      "I miss you",
+      "Crying",
+      "tears sad hug"
+    ],
+    [
+      "Amazing!",
+      "Hype",
+      "fire wow nice"
+    ],
+    [
+      "Hold up",
+      "Wow",
+      "confused delay what"
+    ],
+    [
+      "My bad",
+      "Oops",
+      "sorry mistake whoops"
+    ],
+    [
+      "Blushing",
+      "Shy",
+      "cute blush"
+    ],
+    [
+      "Sweet dreams",
+      "Sleepy",
+      "goodnight zzz tired"
+    ],
+    [
+      "Hugs",
+      "Love",
+      "heart cuddle love"
+    ],
+    [
+      "No way!",
+      "Wow",
+      "surprised shocked"
+    ],
+    [
+      "Yum",
+      "Hungry",
+      "eat food"
+    ],
+    [
+      "You got this",
+      "Wink",
+      "good luck glhf gl"
+    ],
+    [
+      "So done",
+      "Angry",
+      "mad rage"
+    ],
+    [
+      "Send help",
+      "Dizzy",
+      "sos lost"
+    ],
+    [
+      "Vibing",
+      "Cool",
+      "music chill"
+    ],
+    [
+      "Happy B-day",
+      "Happy",
+      "birthday party hb cake"
+    ],
+    [
+      "Bye!",
+      "Kiss",
+      "goodbye cya wave"
+    ],
+    [
+      "LOL",
+      "Laugh",
+      "laugh funny haha"
+    ],
+    [
+      "Victory!",
+      "Hype",
+      "gg win winner"
+    ]
+  ]
+}

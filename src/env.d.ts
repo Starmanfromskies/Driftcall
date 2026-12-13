@@ -3,11 +3,14 @@ interface Window {
     sources(): Promise<{ id: string; name: string; thumbnail: string }[]>
     select(id: string, audio: boolean): Promise<void>
     save(name: string, base64: string): Promise<boolean>
+    download(id: number, name: string, token: string): Promise<void>
+    transferProgress(cb: (id: number, percent: number) => void): () => void
     open(url: string): Promise<void>
     init(): Promise<{ version: string; token: string; invite: string }>
     session(token: string): Promise<void>
     copy(text: string): Promise<void>
     check(): Promise<string | null>
+    icon(png: string): Promise<void>
     upgrade(): Promise<void>
     progress(cb: (percent: number) => void): () => void
     chrome(action: string): void

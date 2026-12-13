@@ -28,16 +28,22 @@ import {
   Reply,
   Search,
   Smile,
+  Sparkles,
+  Sticker,
   Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react'
 import { api } from './api'
-import { Avatar } from './Avatar'
+import { Avatar, DisplayName } from './Avatar'
+import { Expressions, Loop, type ExpressionKind } from './Expressions'
+import { saveLarge, sendLarge } from './transfers'
+import type { User } from './model'
+import { moods } from './expressions/catalog.json'
 import './chat.css'
 
-type User = { id: number; displayName: string; username: string }
+const inlineLimit = 8 * 1024 ** 2
 type Message = {
   id: number
   userId: number
@@ -101,8 +107,18 @@ function Icon({
   )
 }
 
-function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onClose: () => void }) {
+function EmojiPicker({
+  onPick,
+  onClose,
+  onAnimated,
+}: {
+  onPick: (emoji: string) => void
+  onClose: () => void
+  onAnimated?: () => void
+}) {
+  const reaction = !onAnimated
   const panel = useRef<HTMLDivElement>(null)
+  const [superMode, boost] = useState(false)
   useLayoutEffect(() => {
     const node = panel.current!
     const tools = node.closest('.dc-tools')
@@ -141,17 +157,40 @@ function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onC
   }, [onClose])
   return (
     <div ref={panel} className="dc-picker" role="dialog" aria-label="Choose an emoji">
+      {reaction && (
+        <button className="dc-boost" aria-pressed={superMode} onClick={() => boost(!superMode)}>
+          <Sparkles size={16} /> Super reaction
+        </button>
+      )}
+      {onAnimated && (
+        <button className="dc-boost" onClick={onAnimated}>
+          <Sparkles size={16} /> Animated emoji
+        </button>
+      )}
       {emojis.map((e) => (
         <button
           key={e}
           onClick={() => {
-            onPick(e)
+            onPick(superMode ? '!' + e : e)
             onClose()
           }}
         >
           {e}
         </button>
       ))}
+      {reaction &&
+        moods.map((name, i) => (
+          <button
+            key={i}
+            title={name}
+            onClick={() => {
+              onPick((superMode ? '!' : '') + ':e' + i + ':')
+              onClose()
+            }}
+          >
+            <Loop id={'emoji-' + i} name={name} />
+          </button>
+        ))}
     </div>
   )
 }
@@ -159,21 +198,58 @@ function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => void; onC
 function Attachment({ message }: { message: Message }) {
   const file = message.file!
   const [busy, setBusy] = useState(false)
+  const [percent, progress] = useState(0)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState('')
+  const [hidden, hide] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const large = file.size > inlineLimit
   const image = /\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1].toLowerCase().replace(/^jpg$/, 'jpeg')
+  const display =
+    !large &&
+    image &&
+    (file.name.startsWith('sticker-')
+      ? 'sticker'
+      : file.name.startsWith('emoji-')
+        ? 'emoji'
+        : image === 'gif'
+          ? 'gif'
+          : null)
+  // Only request animations near the viewport. The fixed slot prevents scroll jumps.
+  useEffect(() => {
+    if (!display || hidden || preview || error || busy || !ref.current) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          observer.disconnect()
+          void load(true)
+        }
+      },
+      { rootMargin: '160px' },
+    )
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [display, hidden, preview, error, busy])
   async function load(show: boolean) {
     if (busy) return
     if (show && preview) {
       setPreview('')
+      hide(true)
       return
     }
     setBusy(true)
     setError('')
     try {
+      if (large) {
+        progress(0)
+        await saveLarge(message.id, file.name, progress)
+        return
+      }
       const { data } = await api<{ data: string }>('file', { messageId: message.id })
-      if (show) setPreview('data:image/' + image + ';base64,' + data)
-      else await window.drift.save(file.name, data)
+      if (show) {
+        hide(false)
+        setPreview('data:image/' + image + ';base64,' + data)
+      } else await window.drift.save(file.name, data)
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -181,14 +257,14 @@ function Attachment({ message }: { message: Message }) {
     }
   }
   return (
-    <>
+    <div ref={ref} className={display && !hidden && !error ? 'dc-media dc-' + display : ''}>
       <div className="dc-file">
         {busy ? <LoaderCircle className="dc-spin" /> : <FileText />}
         <span>
           {file.name}
-          <small>{fileSize(file.size)}</small>
+          <small>{busy && large ? 'Saving ' + percent + '%' : fileSize(file.size)}</small>
         </span>
-        {image && (
+        {!large && image && (
           <Icon
             label={preview ? 'Hide image' : 'Preview image'}
             active={!!preview}
@@ -218,7 +294,7 @@ function Attachment({ message }: { message: Message }) {
           {error}
         </div>
       )}
-    </>
+    </div>
   )
 }
 
@@ -287,6 +363,7 @@ function Row({
   const save = () => {
     if (draft.trim() || msg.file) void mutate('edit', { text: draft.trim() })
   }
+  const profile = () => window.dispatchEvent(new CustomEvent('drift-profile', { detail: msg.userId }))
   const stamp = <time title={new Date(msg.createdAt).toLocaleString('en')}>{time.format(msg.createdAt)}</time>
   return (
     <article className={'dc-row' + (compact ? ' dc-compact' : '') + (mode ? ' dc-selected' : '')}>
@@ -294,7 +371,9 @@ function Row({
         {compact ? (
           stamp
         ) : (
-          <Avatar user={user ?? { id: msg.userId, displayName: 'Former member' }} size={36} />
+          <button disabled={!user} aria-label={'View ' + author(msg.userId) + ' profile'} onClick={profile}>
+            <Avatar user={user ?? { id: msg.userId, displayName: 'Former member' }} size={36} />
+          </button>
         )}
       </div>
       <div className="dc-body">
@@ -313,7 +392,13 @@ function Row({
         )}
         {!compact && (
           <div className="dc-by">
-            <b title={user && '@' + user.username}>{author(msg.userId)}</b>
+            {user ? (
+              <button className="dc-author" onClick={profile} title={'@' + user.username}>
+                <DisplayName user={user} />
+              </button>
+            ) : (
+              <b>Former member</b>
+            )}
             {stamp}
             {msg.pinned && (
               <span>
@@ -355,18 +440,25 @@ function Row({
         {msg.file && <Attachment message={msg} />}
         {msg.reactions.length > 0 && (
           <div className="dc-reactions">
-            {msg.reactions.map(({ emoji, userIds }) => (
-              <button
-                key={emoji}
-                disabled={busy}
-                aria-pressed={userIds.includes(mine)}
-                title={userIds.map(author).join(', ')}
-                onClick={() => mutate('react', { emoji })}
-              >
-                {emoji}
-                <span>{userIds.length}</span>
-              </button>
-            ))}
+            {msg.reactions.map(({ emoji, userIds }) => {
+              const superMode = emoji.startsWith('!')
+              const value = superMode ? emoji.slice(1) : emoji
+              const i = Number(/^:e(\d{1,2}):$/.exec(value)?.[1])
+              return (
+                <button
+                  key={emoji}
+                  className={superMode ? 'dc-super' : ''}
+                  disabled={busy}
+                  aria-pressed={userIds.includes(mine)}
+                  title={userIds.map(author).join(', ')}
+                  onClick={() => mutate('react', { emoji })}
+                >
+                  {superMode && <Sparkles size={12} />}
+                  <i key={userIds.length}>{moods[i] ? <Loop id={'emoji-' + i} name={moods[i]} /> : value}</i>
+                  <span>{userIds.length}</span>
+                </button>
+              )
+            })}
           </div>
         )}
         {mode === 'delete' && (
@@ -732,6 +824,8 @@ function Conversation(props: Props) {
   const [file, setFile] = useState<File | null>(null)
   const [reply, setReply] = useState<Message | null>(null)
   const [emoji, setEmoji] = useState(false)
+  const [library, openLibrary] = useState<ExpressionKind>()
+  const [percent, progress] = useState(0)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState<'pinned' | 'search' | null>(null)
   const [query, setQuery] = useState('')
@@ -764,8 +858,8 @@ function Conversation(props: Props) {
   }
   function selectFile(next?: File) {
     if (!next || sending) return
-    if (next.size > 8 * 1024 ** 2) {
-      setError('Choose a file up to 8 MB.')
+    if (next.size > 1_000_000_000) {
+      setError('Choose a file up to 1 GB.')
       return
     }
     if (!next.size) {
@@ -786,22 +880,32 @@ function Conversation(props: Props) {
     requestAnimationFrame(() => node.setSelectionRange(start + value.length, start + value.length))
   }
 
-  async function send() {
-    if (!canSend) return
+  async function send(expression?: File) {
+    if (sending || (!canSend && !expression)) return
+    openLibrary(undefined)
+    progress(0)
     setSending(true)
     setError('')
     setEmoji(false)
     try {
-      const attachment = file && { name: file.name, data: await asBase64(file) }
-      const { message } = await api<{ message: Message }>('send', {
+      const upload = expression ?? file
+      const payload = {
         channelId: channel.id,
-        text: text.trim(),
+        text: expression ? '' : text.trim(),
         replyTo: reply?.id,
-        file: attachment || undefined,
-      })
-      if (drafts.get(draftKey) === text) drafts.delete(draftKey)
-      setText('')
-      setFile(null)
+      }
+      const { message } =
+        upload && upload.size > inlineLimit
+          ? await sendLarge(upload, payload, progress)
+          : await api<{ message: Message }>('send', {
+              ...payload,
+              file: upload ? { name: upload.name, data: await asBase64(upload) } : undefined,
+            })
+      if (!expression) {
+        if (drafts.get(draftKey) === text) drafts.delete(draftKey)
+        setText('')
+        setFile(null)
+      }
       setReply(null)
       setFilter(null)
       setSent(message.id)
@@ -812,12 +916,17 @@ function Conversation(props: Props) {
       requestAnimationFrame(() => input.current?.focus())
     }
   }
+  function toggleLibrary(kind: ExpressionKind) {
+    setEmoji(false)
+    openLibrary(library === kind ? undefined : kind)
+  }
   const keyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
       ev.preventDefault()
       void send()
     } else if (ev.key === 'Escape') {
-      if (emoji) setEmoji(false)
+      if (library) openLibrary(undefined)
+      else if (emoji) setEmoji(false)
       else if (reply) setReply(null)
       else if (file) setFile(null)
     }
@@ -971,7 +1080,7 @@ function Conversation(props: Props) {
           <div className="dc-context">
             <FileText size={16} />
             <span>{file.name}</span>
-            {fileSize(file.size)}
+            {sending && file.size > inlineLimit ? 'Uploading ' + percent + '%' : fileSize(file.size)}
             <Icon label="Remove file" disabled={sending} onClick={() => setFile(null)}>
               <X />
             </Icon>
@@ -987,7 +1096,14 @@ function Conversation(props: Props) {
               ev.target.value = ''
             }}
           />
-          <Icon label="Attach a file (up to 8 MB)" disabled={sending} onClick={() => picker.current?.click()}>
+          <Icon
+            label="Attach a file (up to 1 GB)"
+            disabled={sending}
+            onClick={() => {
+              openLibrary(undefined)
+              picker.current?.click()
+            }}
+          >
             <Paperclip />
           </Icon>
           <textarea
@@ -1009,7 +1125,31 @@ function Conversation(props: Props) {
             }}
           />
           {text.length > 3800 && <small>{4000 - text.length}</small>}
-          <Icon label="Emoji" active={emoji} disabled={sending} onClick={() => setEmoji(!emoji)}>
+          <Icon
+            label="GIFs"
+            active={library === 'GIFs'}
+            disabled={sending}
+            onClick={() => toggleLibrary('GIFs')}
+          >
+            <span className="dc-gif-label">GIF</span>
+          </Icon>
+          <Icon
+            label="Stickers"
+            active={library === 'Stickers'}
+            disabled={sending}
+            onClick={() => toggleLibrary('Stickers')}
+          >
+            <Sticker />
+          </Icon>
+          <Icon
+            label="Emoji"
+            active={emoji}
+            disabled={sending}
+            onClick={() => {
+              openLibrary(undefined)
+              setEmoji(!emoji)
+            }}
+          >
             <Smile />
           </Icon>
           <button
@@ -1017,11 +1157,27 @@ function Conversation(props: Props) {
             title="Send (Enter)"
             aria-label="Send"
             disabled={!canSend}
-            onClick={send}
+            onClick={() => void send()}
           >
             {sending ? <LoaderCircle className="dc-spin" /> : <ArrowUp strokeWidth={2.5} />}
           </button>
-          {emoji && <EmojiPicker onPick={insert} onClose={() => setEmoji(false)} />}
+          {emoji && (
+            <EmojiPicker
+              onPick={insert}
+              onClose={() => setEmoji(false)}
+              onAnimated={() => toggleLibrary('Animated emoji')}
+            />
+          )}
+          {library && (
+            <Expressions
+              key={library}
+              me={me}
+              kind={library}
+              onKind={openLibrary}
+              onSend={(value) => void send(value)}
+              onClose={() => openLibrary(undefined)}
+            />
+          )}
         </div>
       </div>
       <Typing channelId={channel.id} me={me} users={users} />

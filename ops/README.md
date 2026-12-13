@@ -13,6 +13,8 @@ The reference server is Ubuntu 24.04 x64 with systemd. The client talks to the I
 
 ## Maintenance and recovery
 
+Version 1.0.3 adds `server/customization.mjs` alongside `index.mjs` and `store.mjs`. Install all three together. The server creates the additional SQLite tables on startup. Profile images and files up to 8 MiB stay in SQLite. Larger attachments use the `attachments` directory beside the configured database. The service creates that directory on demand. Include it with the database in a consistent snapshot. Track free disk space, especially on hosts with multiple large uploads. To roll back the server, restore the previous code files together and restart the chat service. Keep the new tables and attachments intact. Older servers cannot serve large files or profile artwork.
+
 - Inspect `systemctl status drift-media driftcall` and service logs. Track free disk space because attachments share the SQLite file. Use the SQLite backup API for a consistent copy or stop the service before copying the database and WAL files. Store database copies, TLS material and service.env outside Git.
 - For a server update keep the previous server directory, package lock and consistent database snapshot. Install dependencies from the new lock, restart driftcall and check health. To roll back, restore the previous server directory and restart it. Restore data only after reviewing changes made since the snapshot.
 - Publishing a desktop version does not restart the chat service. To withdraw an update, restore the previous signed latest.json with its matching installer. Already updated clients only accept a higher version, so ship the corrected code with a new version.

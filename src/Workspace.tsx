@@ -4,6 +4,8 @@ import {
   Check,
   Copy,
   Crown,
+  Gem,
+  Sparkles,
   Hash,
   Headphones,
   HeadphoneOff,
@@ -26,9 +28,20 @@ import {
 } from 'lucide-react'
 import Chat from './Chat'
 import Voice, { StandaloneSettings } from './Voice'
-import { Avatar } from './Avatar'
+import { Avatar, DisplayName } from './Avatar'
+import Profile from './Profile'
+import { Appearance, Boosts, useAppearance } from './Appearance'
 import { api, ws } from './api'
-import type { Channel, Panel, State, Status, User } from './model'
+import type { Channel, Panel, Server, State, Status, User } from './model'
+
+function usersForServer(state: State, server?: Server) {
+  if (!server) return state.users
+  const overrides = new Map(server.members.map((m) => [m.userId, m.look]))
+  return state.users.map((user) => {
+    const look = overrides.get(user.id)
+    return look ? { ...user, ...look } : user
+  })
+}
 
 function Person({
   user,
@@ -52,7 +65,9 @@ function Person({
         <i className={user.online ? 'online' : ''} />
       </span>
       <span className="details">
-        <b>{user.displayName}</b>
+        <b>
+          <DisplayName user={user} />
+        </b>
         <small>{sub || user.status || (user.online ? 'Online' : 'Offline')}</small>
       </span>
       {children}
@@ -64,6 +79,8 @@ function Badge({ n }: { n: number }) {
 }
 const emptyStatus = { muted: true, deafened: false, sharing: false, connected: false }
 export default function Workspace({ token, logout }: { token: string; logout: () => void }) {
+  const [scope, setScope] = useState<'global' | 'server'>('global')
+  const appearance = useAppearance()
   const [started, setStarted] = useState(false)
   const [state, setState] = useState<State>(),
     [error, fail] = useState(''),
@@ -91,6 +108,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     joinSeq = useRef(0)
   const me = state?.users.find((u) => u.id === state.me)
   const server = serverId === undefined ? state?.servers[0] : state?.servers.find((s) => s.id === serverId)
+  const callServer = state?.servers.find((s) => s.channels.some((c) => c.id === call?.channel.id))
   const edited = server?.channels.find((c) => c.id === editingId)
   const dms: Channel[] =
     state?.dms.map((d) => ({
@@ -264,11 +282,20 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   }, [state])
   useEffect(() => {
     function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy) modal(null)
+      if (e.key === 'Escape' && !busy && !document.querySelector('.pc-dialog[open]')) modal(null)
     }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
   }, [busy])
+  useEffect(() => {
+    function show(event: Event) {
+      const uid = (event as CustomEvent<number>).detail
+      if (!state?.users.some((u) => u.id === uid)) return
+      open(state.me === uid ? 'profile' : 'user', uid)
+    }
+    window.addEventListener('drift-profile', show)
+    return () => window.removeEventListener('drift-profile', show)
+  }, [state, server?.id, watch, callServer?.id])
   function leave() {
     if (call?.channel.type === 'dm') ignore((ids) => [...ids, call.channel.id])
     joinSeq.current++
@@ -308,6 +335,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     focusCall(false)
   }
   function open(p: Panel, uid?: number) {
+    if (p === 'profile' || p === 'user') {
+      const room = watch ? callServer : server
+      setScope(room?.members.some((m) => m.userId === (uid ?? me?.id) && m.look) ? 'server' : 'global')
+    }
     inspect(uid)
     modal(p)
     invalid('')
@@ -327,8 +358,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )}
       </div>
     )
-  const st = state,
-    self = me
+  const st = { ...state, users: usersForServer(state, server) },
+    self = st.users.find((u) => u.id === me.id)!
+  const profileRoom = watch ? callServer : server
+  const subjectId = panel === 'profile' ? self.id : person
+  const subject = state.users.find((u) => u.id === subjectId)
+  const member = profileRoom?.members.find((m) => m.userId === subjectId)
+  const profileScope = member ? scope : 'global'
+  const view = subject && profileScope === 'server' ? { ...subject, ...member?.look } : subject
   const user = (id: number) => st.users.find((u) => u.id === id)!
   const role = (id: number) => server?.members.find((m) => m.userId === id)?.role
   const owner = role(self.id) === 'owner',
@@ -343,6 +380,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       new: 'Create a server',
       join: 'Join a server',
       profile: 'Your profile',
+      settings: 'Settings',
+      boost: 'Server boosts',
       friend: 'Add a friend',
       user: 'Profile',
       createChannel: 'Create a channel',
@@ -391,7 +430,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       } else modal(null)
       return
     }
-    if (panel === 'profile') localStorage.silent = String(!!form.silent)
+    if (panel === 'settings' || panel === 'boost') return
     if (panel === 'invite') {
       void window.drift.copy(server!.invite).then(() => mark(true))
       return
@@ -444,7 +483,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         {st.servers.map((s) => (
           <button
             key={s.id}
-            className={s === server ? 'chosen' : ''}
+            className={(s === server ? 'chosen' : '') + (s.boosts?.length ? ' boosted' : '')}
             title={s.name}
             onClick={() => navigate(s.id)}
           >
@@ -463,7 +502,17 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       </nav>
       <aside className="sidebar">
         <div className="sidehead">
-          <b>{server?.name || 'Messages'}</b>
+          <b style={{ flex: 1 }}>{server?.name || 'Messages'}</b>
+          {server && (
+            <button
+              type="button"
+              className={'tool boost-icon' + (server.boosts?.length ? ' active' : '')}
+              title="Server boosts"
+              onClick={() => open('boost')}
+            >
+              <Gem />
+            </button>
+          )}
           <button
             className="tool"
             title={server ? 'Invite friends' : 'Add a friend'}
@@ -531,7 +580,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                                   size={22}
                                   speaking={call?.channel.id === c.id && isSpeaking(u)}
                                 />
-                                <span>{u.displayName}</span>
+                                <DisplayName user={u} />
                                 {u.streaming && <em>LIVE</em>}
                                 {u.deafened ? <HeadphoneOff /> : u.muted ? <MicOff /> : null}
                               </button>
@@ -607,7 +656,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           <button className="tool" title="Microphone and speakers" onClick={audioSettings}>
             <Settings2 />
           </button>
-          <button className="tool" title="Settings" onClick={() => open('profile')}>
+          <button className="tool" title="Settings" onClick={() => open('settings')}>
             <Settings />
           </button>
         </div>
@@ -638,6 +687,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         {call && (
           <Voice
             key={call.token}
+            users={usersForServer(state, callServer)}
             url={ws}
             token={call.token}
             channelName={liveChannel?.name ?? call.channel.name}
@@ -698,6 +748,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                   </h4>
                   {users.map((u) => (
                     <Person key={u.id} user={u} speaking={isSpeaking(u)} click={() => personButton(u.id)}>
+                      {server.boosts?.includes(u.id) && (
+                        <Gem size={14} color="#f0aaff" aria-label="Server booster" />
+                      )}
                       {role(u.id) === 'owner' ? (
                         <Crown color="#f9ce81" size={16} />
                       ) : role(u.id) === 'admin' ? (
@@ -712,7 +765,113 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         </aside>
       )}
       {audioOpen && <StandaloneSettings onClose={() => showAudio(false)} />}
-      {panel && (
+      {(panel === 'profile' || panel === 'user') && view && (
+        <Profile
+          key={view.id}
+          user={view}
+          own={view.id === self.id}
+          serverName={member ? profileRoom?.name : undefined}
+          hasOverride={!!member?.look}
+          scope={profileScope}
+          onScope={setScope}
+          onClose={() => modal(null)}
+          canGrant={st.ownerId === self.id && view.id !== self.id}
+          onGrant={async (vip) => {
+            await api('vip', { userId: view.id, vip })
+            await refresh()
+          }}
+          onSave={async (look) => {
+            await api('profile', {
+              ...look,
+              scope: profileScope,
+              reset: look === null,
+              serverId: profileScope === 'server' ? profileRoom?.id : undefined,
+            })
+            await refresh()
+          }}
+        >
+          {panel === 'profile' ? (
+            <>
+              <button type="button" className="secondary" onClick={() => open('settings')}>
+                <Settings size={16} />
+                Settings
+              </button>
+              {st.passUntil && <small>VIP until {new Date(st.passUntil).toLocaleDateString('en-US')}</small>}
+              {st.canShare && (
+                <small className="pass-info">
+                  {3 - (st.passes?.length ?? 0)} of 3 VIP passes available. Open a friend's profile to share
+                  one for 14 days.
+                </small>
+              )}
+            </>
+          ) : (
+            target && (
+              <>
+                <button type="button" className="primary" onClick={() => action('dm', { userId: target.id })}>
+                  Message
+                </button>
+                {!(st.friends.includes(target.id) || st.outgoing.includes(target.id)) && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => action('friend', { username: target.username })}
+                  >
+                    {st.incoming.includes(target.id) ? 'Accept request' : 'Add friend'}
+                  </button>
+                )}
+                {[...st.friends, ...st.outgoing, ...st.incoming].includes(target.id) && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => action('unfriend', { userId: target.id })}
+                  >
+                    {st.incoming.includes(target.id)
+                      ? 'Decline'
+                      : st.outgoing.includes(target.id)
+                        ? 'Cancel request'
+                        : 'Remove friend'}
+                  </button>
+                )}
+                {owner && role(target.id) && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() =>
+                      action('role', {
+                        serverId: server!.id,
+                        userId: target.id,
+                        role: role(target.id) === 'admin' ? 'member' : 'admin',
+                      })
+                    }
+                  >
+                    {role(target.id) === 'admin' ? 'Remove admin role' : 'Make admin'}
+                  </button>
+                )}
+                {manager && role(target.id) && (owner || role(target.id) === 'member') && (
+                  <button type="button" className="secondary danger" onClick={() => open('kick', target.id)}>
+                    Remove from server
+                  </button>
+                )}
+
+                {st.canShare &&
+                  (st.passes?.some((p) => p.userId === target.id) ||
+                    (st.friends.includes(target.id) && !target.vip)) && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => action('pass', { userId: target.id, revoke: !!target.vip })}
+                    >
+                      <Gem size={15} />
+                      {target.vip ? 'Reclaim pass' : 'Give 14-day VIP pass'}
+                    </button>
+                  )}
+                {formError && <p role="alert">{formError}</p>}
+              </>
+            )
+          )}
+        </Profile>
+      )}
+      {panel && panel !== 'profile' && panel !== 'user' && (
         <div
           className="backdrop"
           onMouseDown={(e) => {
@@ -825,11 +984,13 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                           disabled={!manager}
                           defaultValue={edited.audioBitrate || 64}
                         >
-                          {[32, 48, 64, 96, 128].map((rate) => (
-                            <option key={rate} value={rate}>
-                              {rate} kbps
-                            </option>
-                          ))}
+                          {[32, 48, 64, 96, 128, 192, 256]
+                            .slice(0, 5 + (server?.boosts?.length || 0))
+                            .map((rate) => (
+                              <option key={rate} value={rate}>
+                                {rate} kbps
+                              </option>
+                            ))}
                         </select>
                       </label>
                       <p>Higher bitrates use more data for clearer voice.</p>
@@ -857,31 +1018,40 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                   )}
                 </>
               )}
-              {panel === 'profile' && (
+              {panel === 'boost' && server && (
+                <Boosts
+                  server={server}
+                  state={st}
+                  change={async (remove) => {
+                    await api('boost', { serverId: server.id, remove })
+                    await refresh()
+                  }}
+                />
+              )}
+              {panel === 'settings' && (
                 <>
-                  <div className="about">
-                    <Avatar user={self} size={46} />@{self.username}
-                  </div>
+                  <button type="button" className="settings-person" onClick={() => open('profile')}>
+                    <Avatar user={me} size={44} />
+                    <span>
+                      <b>
+                        <DisplayName user={me} />
+                      </b>
+                      <small>View and edit profile</small>
+                    </span>
+                    <Sparkles size={17} />
+                  </button>
+                  <Appearance {...appearance} />
                   <label>
-                    Display name
-                    <input name="displayName" required defaultValue={self.displayName} maxLength={48} />
-                  </label>
-                  <label>
-                    Custom status
                     <input
-                      name="status"
-                      defaultValue={self.status}
-                      placeholder="What are you up to?"
-                      maxLength={100}
-                    />
-                  </label>
-                  <label>
-                    <input type="checkbox" name="silent" defaultChecked={localStorage.silent === 'true'} />{' '}
+                      type="checkbox"
+                      defaultChecked={localStorage.silent === 'true'}
+                      onChange={(e) => (localStorage.silent = String(e.currentTarget.checked))}
+                    />{' '}
                     Mute desktop notifications
                   </label>
-                  <button className="primary">Save changes</button>
                   <button type="button" className="secondary" onClick={audioSettings}>
-                    <Settings2 size={16} /> Voice &amp; video settings
+                    <Settings2 size={16} />
+                    Voice &amp; video settings
                   </button>
                   <button type="button" className="secondary" onClick={() => open('logout')}>
                     <LogOut size={16} />
@@ -902,71 +1072,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     <input name="username" required autoFocus placeholder="Enter their username" />
                   </label>
                   <button className="primary">Send friend request</button>
-                </>
-              )}
-              {panel === 'user' && target && (
-                <>
-                  <div className="about">
-                    <Avatar user={target} size={52} />
-                    <div>
-                      <b>{target.displayName}</b>
-                      <br />@{target.username}
-                    </div>
-                  </div>
-                  <p>{target.status}</p>
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => action('dm', { userId: target.id })}
-                  >
-                    Message
-                  </button>
-                  {!(st.friends.includes(target.id) || st.outgoing.includes(target.id)) && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => action('friend', { username: target.username })}
-                    >
-                      {st.incoming.includes(target.id) ? 'Accept request' : 'Add friend'}
-                    </button>
-                  )}
-                  {[...st.friends, ...st.outgoing, ...st.incoming].includes(target.id) && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => action('unfriend', { userId: target.id })}
-                    >
-                      {st.incoming.includes(target.id)
-                        ? 'Decline'
-                        : st.outgoing.includes(target.id)
-                          ? 'Cancel request'
-                          : 'Remove friend'}
-                    </button>
-                  )}
-                  {owner && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() =>
-                        action('role', {
-                          serverId: server!.id,
-                          userId: target.id,
-                          role: role(target.id) === 'admin' ? 'member' : 'admin',
-                        })
-                      }
-                    >
-                      {role(target.id) === 'admin' ? 'Remove admin role' : 'Make admin'}
-                    </button>
-                  )}
-                  {manager && (owner || role(target.id) === 'member') && (
-                    <button
-                      type="button"
-                      className="secondary danger"
-                      onClick={() => open('kick', target.id)}
-                    >
-                      Remove from server
-                    </button>
-                  )}
                 </>
               )}
               {panel === 'kick' && (

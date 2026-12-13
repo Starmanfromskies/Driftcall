@@ -1,4 +1,13 @@
-# Windows release 1.0.2 validation
+# Windows release 1.0.3 validation
+
+Checked on 13 December 2026 on Windows. The standard `npm test` suite has 15 checks. An additional local HTTPS streaming test ran with `DRIFTCALL_LARGE_TEST=1` and compared SHA-256 after a 1,000,000,000-byte round trip. All 16 checks passed after the delete handler was changed to await attachment removal. TypeScript and the x64 installer build passed.
+
+- Two disposable Windows profiles used a temporary chat database and isolated voice rooms on the Iran host. The second account displayed the other user's uploaded GIF avatar, animated banner and background. A server profile changed the displayed name for both members. Granting VIP enabled the badge on the second account. A repeat on the final server code checked the scoped name, custom color change, GIF delivery and both microphone senders at the selected boosted ceiling of 192 kbps.
+- A GIF search and favorite, inline GIF playback, a sticker, an animated emoji, opening a profile from chat and remote receipt of a soundboard cue passed. A streamed 8,420,262-byte attachment matched the original after download from a second profile. The 1 GB check used local HTTPS only.
+- Isolated Electron tests checked server-profile reset, reduced motion, narrow windows, personal expression imports, super reactions, custom clips, entrance sounds, and background processing with synthetic camera input. The segmentation model also ran from a packaged archive. A simulated capture publisher received 3840 × 2160 at 60 FPS and a 48 Mbps ceiling.
+- Physical mic, speaker and camera quality and sustained 4K performance across two independent PCs remain unverified. For a listening test, join a voice channel with two updated clients, play a short cue, choose an entrance sound, rejoin and verify both output routing and deafen. For a stream test, compare the receiver's measured resolution and FPS with the sender's requested settings.
+
+## Windows release 1.0.2 validation
 
 Checked on 13 December 2026 on Windows. Run `npm test` with Node 24 to repeat the twelve automated checks. The integration suite now checks channel permissions, persistence and updates to another member's view.
 

@@ -1,0 +1,392 @@
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { Clock3, Plus, Search, Star, Trash2, X } from 'lucide-react'
+import pack from './expressions/catalog.json'
+import sheet from './expressions/stickers.webp'
+
+export type ExpressionKind = 'GIFs' | 'Stickers' | 'Animated emoji'
+type Item = {
+  id: string
+  kind: ExpressionKind
+  name: string
+  tags: string
+  file?: File
+  sprite?: [number, number]
+}
+
+// Each GIF is a lazy chunk so animations don't block application startup.
+// Embedded bytes work in packaged Electron without fetching a file:// URL.
+const loops = import.meta.glob<string>('./expressions/*.gif', { query: '?inline', import: 'default' })
+const builtin: Item[] = [
+  ...pack.phrases.map(([name, mood, tags], i): Item => ({
+    kind: 'GIFs',
+    id: 'gif-' + i,
+    name,
+    tags: tags + ' ' + mood,
+  })),
+  ...pack.moods.map((name, i): Item => ({
+    kind: 'Animated emoji',
+    id: 'emoji-' + i,
+    name,
+    tags: pack.characters[(i * 7) % pack.characters.length],
+  })),
+  ...pack.moods.flatMap((mood, j) =>
+    pack.characters.map((character, i): Item => ({
+      kind: 'Stickers',
+      id: 'sticker-' + i + '-' + j,
+      name: character.split(' ')[0] + ' · ' + mood,
+      tags: character,
+      sprite: [i, j],
+    })),
+  ),
+]
+
+export function Loop({ id, name, file }: { id: string; name: string; file?: File }) {
+  const [url, setUrl] = useState('')
+  const [failed, fail] = useState(false)
+  useEffect(() => {
+    let active = true
+    if (file) {
+      const u = URL.createObjectURL(file)
+      setUrl(u)
+      return () => URL.revokeObjectURL(u)
+    }
+    loops['./expressions/' + id + '.gif']().then(
+      (u) => {
+        if (active) setUrl(u)
+      },
+      () => {
+        if (active) fail(true)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [id, file])
+  return failed ? (
+    <span>{name}</span>
+  ) : url ? (
+    <img src={url} alt={name} loading="lazy" onError={() => fail(true)} />
+  ) : null
+}
+
+async function makeFile(item: Item) {
+  let blob: Blob
+  if (item.file) blob = item.file
+  else if (item.sprite) {
+    const image = new Image()
+    image.src = sheet
+    await image.decode()
+    const [i, j] = item.sprite
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 192
+    canvas.getContext('2d')!.drawImage(image, 192 * j, 192 * i, 192, 192, 0, 0, 192, 192)
+    blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Could not render sticker.')))),
+    )
+  } else {
+    const url = await loops['./expressions/' + item.id + '.gif']()
+    const raw = atob(url.slice(url.indexOf(',') + 1))
+    blob = new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: 'image/gif' })
+  }
+  const ext = blob.type.split('/')[1].replace('jpeg', 'jpg')
+  const title =
+    item.name
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 100) || 'reaction'
+  const prefix = item.kind === 'Stickers' ? 'sticker-' : item.kind === 'Animated emoji' ? 'emoji-' : ''
+  return new File([blob], prefix + title + '.' + ext, { type: blob.type })
+}
+
+// The personal pack is kept on the PC. Only a selected expression enters chat.
+function library<T>(user: number, run: (store: IDBObjectStore) => IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const db = indexedDB.open('drift-expressions-' + user, 1)
+    db.onupgradeneeded = () => db.result.createObjectStore('items', { keyPath: 'id' })
+    db.onerror = () => reject(db.error)
+    db.onsuccess = () => {
+      const tx = db.result.transaction('items', 'readwrite')
+      const request = run(tx.objectStore('items'))
+      tx.onabort = () => reject(tx.error)
+      tx.oncomplete = () => resolve(request.result)
+      db.result.close()
+    }
+  })
+}
+function saved(key: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(key) || '[]')
+  } catch {
+    return []
+  }
+}
+
+export function Expressions({
+  kind,
+  me,
+  onClose,
+  onSend,
+  onKind,
+}: {
+  kind: ExpressionKind
+  me: number
+  onClose: () => void
+  onSend: (file: File) => void
+  onKind: (kind: ExpressionKind) => void
+}) {
+  const key = 'expressions:' + me + ':'
+  const [query, search] = useState('')
+  const [filter, select] = useState('All')
+  const [favorites, favorite] = useState(() => saved(key + 'favorites'))
+  const [recent] = useState(() => saved(key + 'recent'))
+  const [custom, setCustom] = useState<Item[]>([])
+  const [error, setError] = useState('')
+  const [busy, wait] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const items = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const panel = root.current!,
+      row = panel.parentElement!
+    const resize = () => {
+      panel.style.maxHeight = row.getBoundingClientRect().top - 54 + 'px'
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(row)
+    observer.observe(document.documentElement)
+    resize()
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    let active = true
+    library<Item[]>(me, (s) => s.getAll()).then(
+      (data) => {
+        if (active) setCustom(data)
+      },
+      () => {
+        if (active) setError('Could not open your personal library.')
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [me])
+  useEffect(() => {
+    const outside = (e: PointerEvent) => {
+      const node = e.target as Element
+      if (!root.current?.contains(node) && !node.closest('.dc-input-row .dc-icon')) onClose()
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('pointerdown', outside)
+    window.addEventListener('keydown', escape)
+    return () => {
+      window.removeEventListener('pointerdown', outside)
+      window.removeEventListener('keydown', escape)
+    }
+  }, [onClose])
+  useEffect(() => {
+    items.current?.scrollTo(0, 0)
+  }, [kind, query, filter])
+
+  const all = [...custom, ...builtin].filter((x) => x.kind === kind)
+  const list = filter === 'Recent' ? recent.flatMap((id) => all.filter((x) => x.id === id)) : all
+  const shown = list.filter((x) => {
+    if (filter === 'Mine' && !x.file) return false
+    if (filter === 'Favorites' && !favorites.includes(x.id)) return false
+    if (
+      !['All', 'Mine', 'Favorites', 'Recent'].includes(filter) &&
+      !x.tags.toLowerCase().includes(filter.toLowerCase())
+    )
+      return false
+    return (x.name + ' ' + x.tags).toLowerCase().includes(query.trim().toLowerCase())
+  })
+  function persist(name: string, ids: string[]) {
+    try {
+      localStorage.setItem(key + name, JSON.stringify(ids))
+    } catch {
+      setError('Could not save your selection on this PC.')
+    }
+  }
+  function star(id: string) {
+    const next = favorites.includes(id) ? favorites.filter((x) => x !== id) : [id, ...favorites]
+    favorite(next)
+    persist('favorites', next)
+  }
+  async function upload(file?: File) {
+    if (!file) return
+    wait(true)
+    setError('')
+    try {
+      if (!/^image\/(png|gif|webp|jpeg)$/.test(file.type) || (kind === 'GIFs' && file.type !== 'image/gif'))
+        throw Error(kind === 'GIFs' ? 'Choose a GIF.' : 'Choose a GIF, PNG, WebP or JPEG.')
+      const bitmap = await createImageBitmap(file)
+      bitmap.close()
+      const item: Item = {
+        id: crypto.randomUUID(),
+        file,
+        name: file.name.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' '),
+        tags: '',
+        kind,
+      }
+      await library(me, (s) => s.put(item))
+      setCustom((prev) => [item, ...prev])
+      select('Mine')
+      search('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add that image.')
+    } finally {
+      wait(false)
+    }
+  }
+  async function remove(id: string) {
+    try {
+      await library(me, (s) => s.delete(id))
+      setCustom((prev) => prev.filter((x) => x.id !== id))
+      if (favorites.includes(id)) star(id)
+    } catch {
+      setError('Could not remove this item.')
+    }
+  }
+  async function choose(item: Item) {
+    wait(true)
+    setError('')
+    try {
+      const file = await makeFile(item)
+      if (!root.current) return
+      persist('recent', [item.id, ...recent.filter((id) => id !== item.id)].slice(0, 60))
+      onSend(file)
+    } catch {
+      setError('Could not prepare this image. Please try again.')
+    } finally {
+      wait(false)
+    }
+  }
+  const filters = [
+    'All',
+    'Favorites',
+    'Recent',
+    'Mine',
+    ...(kind === 'GIFs' ? ['Love', 'Gaming', 'Happy', 'Sad'] : []),
+  ]
+  return (
+    <div ref={root} className="dc-expressions" role="dialog" aria-label="Expression library">
+      <div className="dc-expression-tabs">
+        {(['GIFs', 'Stickers', 'Animated emoji'] as const).map((tab) => (
+          <button
+            key={tab}
+            disabled={busy}
+            aria-pressed={kind === tab}
+            onClick={() => {
+              onKind(tab)
+              select('All')
+              search('')
+              setError('')
+            }}
+          >
+            {tab}
+          </button>
+        ))}
+        <button title="Close library" aria-label="Close library" onClick={onClose}>
+          <X size={16} />
+        </button>
+      </div>
+      <div className="dc-expression-search">
+        <Search size={16} />
+        <input
+          autoFocus
+          aria-label="Search library"
+          placeholder={'Search ' + (kind === 'GIFs' ? kind : kind.toLowerCase())}
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <input
+          hidden
+          ref={input}
+          type="file"
+          accept={kind === 'GIFs' ? 'image/gif' : 'image/gif,image/png,image/jpeg,image/webp'}
+          onChange={(e) => {
+            void upload(e.target.files?.[0])
+            e.target.value = ''
+          }}
+        />
+        <button disabled={busy} title="Add to your library on this PC" onClick={() => input.current?.click()}>
+          <Plus size={15} />
+          Add
+        </button>
+      </div>
+      <div className="dc-expression-filters">
+        {filters.map((f) => (
+          <button key={f} title={f} aria-label={f} aria-pressed={filter === f} onClick={() => select(f)}>
+            {f === 'Favorites' ? <Star size={15} /> : f === 'Recent' ? <Clock3 size={15} /> : f}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <div role="alert" className="dc-error">
+          {error}
+        </div>
+      )}
+      <div className="dc-gallery" ref={items} data-kind={kind}>
+        {shown.map(({ id, name, sprite, file }, index) => (
+          <div className="dc-card" key={id}>
+            <button
+              title={'Send ' + name}
+              aria-label={'Send ' + name}
+              className="dc-art"
+              disabled={busy}
+              onClick={() => void choose(shown[index])}
+            >
+              {sprite ? (
+                <span
+                  style={{
+                    backgroundImage: 'url("' + sheet + '")',
+                    backgroundSize: pack.moods.length * 100 + '% ' + pack.characters.length * 100 + '%',
+                    backgroundPosition:
+                      (sprite[1] / (pack.moods.length - 1)) * 100 +
+                      '% ' +
+                      (sprite[0] / (pack.characters.length - 1)) * 100 +
+                      '%',
+                  }}
+                />
+              ) : (
+                <Loop id={id} file={file} name={name} />
+              )}
+            </button>
+            <button
+              className="dc-star"
+              aria-label={'Favorite ' + name}
+              title={favorites.includes(id) ? 'Remove from favorites' : 'Add to favorites'}
+              aria-pressed={favorites.includes(id)}
+              onClick={() => star(id)}
+            >
+              <Star size={13} fill={favorites.includes(id) ? 'currentColor' : 'none'} />
+            </button>
+            {file && (
+              <button
+                className="dc-remove"
+                aria-label={'Remove ' + name}
+                title="Remove from library"
+                onClick={() => void remove(id)}
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        ))}
+        {!shown.length && (
+          <p>
+            {query
+              ? 'No matches. Try a different search.'
+              : filter === 'Favorites'
+                ? 'Star an item to keep it here.'
+                : filter === 'Mine'
+                  ? 'Choose Add to save an image on this PC.'
+                  : 'Your recent picks will appear here.'}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}

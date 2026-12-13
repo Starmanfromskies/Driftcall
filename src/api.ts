@@ -5,6 +5,9 @@ let token = ''
 export function setToken(t: string) {
   token = t
 }
+export function currentSession() {
+  return token
+}
 export async function api<T = any>(action: string, payload: any = {}): Promise<T> {
   const before = token
   const res = await fetch(host + '/api/' + action, {

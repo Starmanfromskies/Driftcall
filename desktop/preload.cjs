@@ -11,6 +11,13 @@ contextBridge.exposeInMainWorld('drift', {
     ]),
   ),
   chrome: (action) => ipc.send('chrome', action),
+  download: invoke('download'),
+  icon: invoke('icon'),
+  transferProgress: (cb) => {
+    const listener = (_, id, n) => cb(id, n)
+    ipc.on('transfer-progress', listener)
+    return () => ipc.off('transfer-progress', listener)
+  },
   trayState: (state) => ipc.send('tray-state', state),
   onTrayAction: (cb) => {
     const listener = (_, action) => cb(action)

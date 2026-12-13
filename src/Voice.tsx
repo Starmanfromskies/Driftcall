@@ -24,6 +24,7 @@ import {
   MicOff,
   Monitor,
   MonitorUp,
+  Music2,
   PanelTop,
   PhoneOff,
   Pin,
@@ -36,10 +37,15 @@ import {
 import { voicePing } from './voicePing'
 import { setInputVolume, setMicBitrate } from './microphone'
 import { DeviceTests } from './DeviceTests'
+import Soundboard from './Soundboard'
+import { pictureBackground, setCameraBackground } from './cameraBackground'
+import { Avatar, DisplayName } from './Avatar'
+import type { User } from './model'
 import './voice.css'
 
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
 type Props = {
+  users: User[]
   url: string
   token: string
   channelName: string
@@ -60,6 +66,7 @@ const defaults = {
   inputVolume: 100,
   outputVolume: 100,
   camera: '',
+  background: '',
   denoise: true,
   pushToTalk: false,
   height: 720,
@@ -191,6 +198,8 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
 
 function Tile({
   person,
+  user,
+  compact,
   screen,
   local,
   focused,
@@ -199,6 +208,8 @@ function Tile({
   onVolume,
 }: {
   person: Participant
+  user?: User
+  compact: boolean
   screen: boolean
   local: boolean
   focused: boolean
@@ -210,7 +221,13 @@ function Tile({
   const [mix, setMix] = useState(false)
   const media = person.getTrackPublication(screen ? Track.Source.ScreenShare : Track.Source.Camera)
   const video = media?.videoTrack
-  const name = person.name || person.identity
+  const name = user?.displayName || person.name || person.identity
+  const profile = () => {
+    if (user) {
+      if (document.fullscreenElement) void document.exitFullscreen()
+      window.dispatchEvent(new CustomEvent('drift-profile', { detail: user.id }))
+    }
+  }
   const hue = Array.from(person.identity).reduce((a, b) => (a * 31 + b.charCodeAt(0)) % 360, 20)
   const full = () => {
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -227,6 +244,19 @@ function Tile({
         <Video track={video} local={local} screen={screen} />
       ) : screen ? (
         <span className="vc-help">Waiting for stream…</span>
+      ) : user ? (
+        <button
+          className="vc-profile"
+          title={'View profile · ' + name}
+          onClick={profile}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <Avatar
+            user={user}
+            size={compact ? 42 : 100}
+            speaking={person.isSpeaking && person.isMicrophoneEnabled}
+          />
+        </button>
       ) : (
         <div
           className="vc-avatar"
@@ -244,7 +274,18 @@ function Tile({
           person.isSpeaking && <AudioLines color="#b5f369" size={15} />
         )}
         <span>
-          {name}
+          {user ? (
+            <button
+              className="vc-profile-name"
+              title={'View profile · ' + name}
+              onClick={profile}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <DisplayName user={user} />
+            </button>
+          ) : (
+            name
+          )}
           {local ? ' (you)' : ''}
           {screen ? ' · Screen' : ''}
         </span>
@@ -401,9 +442,9 @@ function Picker({
               value={prefs.height}
               onChange={(e) => setPrefs({ ...prefs, height: Number(e.target.value) })}
             >
-              {[720, 1080, 1440].map((h) => (
+              {[720, 1080, 1440, 2160].map((h) => (
                 <option key={h} value={h}>
-                  {h}p
+                  {h === 2160 ? '4K · 2160p' : h + 'p'}
                 </option>
               ))}
             </select>
@@ -429,7 +470,7 @@ function Picker({
               value={prefs.mbps}
               onChange={(e) => setPrefs({ ...prefs, mbps: Number(e.target.value) })}
             >
-              {[2, 4, 6, 8, 12, 16, 24].map((b) => (
+              {[2, 4, 6, 8, 12, 16, 24, 32, 48, 64].map((b) => (
                 <option key={b} value={b}>
                   {b} Mbps
                 </option>
@@ -485,6 +526,8 @@ function Settings({
 }) {
   const [prefs, setPrefs] = useState(values)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [custom, setCustom] = useState(values.background.startsWith('data:') ? values.background : '')
+  const imagePicker = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const revision = useRef(0)
@@ -576,7 +619,57 @@ function Settings({
           outputVolume={prefs.outputVolume}
           refresh={load}
         />
-        {menu('camera', 'videoinput', 'Camera')}
+        <div className="vc-device-grid">
+          {menu('camera', 'videoinput', 'Camera')}
+          <label>
+            Camera background
+            <div className="vc-camera-options">
+              <select
+                aria-label="Camera background"
+                value={prefs.background ? (prefs.background === 'blur' ? 'blur' : 'picture') : ''}
+                onChange={(e) => {
+                  if (e.target.value === 'picture' && !custom) imagePicker.current?.click()
+                  else
+                    setPrefs({ ...prefs, background: e.target.value === 'picture' ? custom : e.target.value })
+                }}
+              >
+                <option value="">None</option>
+                <option value="blur">Blur</option>
+                <option value="picture">{custom ? 'My image' : 'Choose image…'}</option>
+              </select>
+              <button
+                title="Choose background image"
+                type="button"
+                disabled={pending}
+                onClick={() => imagePicker.current?.click()}
+              >
+                {custom ? <img alt="Custom background" src={custom} /> : <MonitorUp />}
+              </button>
+            </div>
+          </label>
+        </div>
+        <input
+          hidden
+          ref={imagePicker}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            if (!file) return
+            e.target.value = ''
+            setPending(true)
+            setError('')
+            try {
+              const image = await pictureBackground(file)
+              setCustom(image)
+              setPrefs((old) => ({ ...old, background: image }))
+            } catch {
+              setError('Could not read the selected background image.')
+            } finally {
+              setPending(false)
+            }
+          }}
+        />
         <label className="vc-check">
           <input
             type="checkbox"
@@ -640,6 +733,7 @@ export function StandaloneSettings({ onClose }: { onClose: () => void }) {
 }
 
 export default function Voice({
+  users,
   url,
   token,
   channelName,
@@ -662,7 +756,7 @@ export default function Voice({
   const [cameraBusy, setCameraBusy] = useState(false)
   const [shareBusy, setShareBusy] = useState(false)
   const [volumes, setVolumes] = useState<Record<string, number>>({})
-  const [panel, setPanel] = useState<'picker' | 'settings' | null>(null)
+  const [panel, setPanel] = useState<'picker' | 'settings' | 'soundboard' | null>(null)
   const [selectedTile, setFocus] = useState<string>()
   const [problem, setProblem] = useState('')
   const [playBlocked, setPlayBlocked] = useState(false)
@@ -875,14 +969,36 @@ export default function Voice({
         autoGainControl: true,
       })
     if (webcam && prefs.camera !== next.camera) await webcam.setDeviceId(next.camera || 'default')
+    if (webcam && next.background !== prefs.background) await setCameraBackground(webcam, next.background)
     save(next)
     setPanel(null)
   }
   async function toggleCamera() {
-    if (!local || cameraBusy) return
+    if (!local || !room || cameraBusy) return
     setCameraBusy(true)
     try {
-      await local.setCameraEnabled(!camera, { deviceId: prefs.camera || undefined })
+      const current = local.getTrackPublication(Track.Source.Camera)?.videoTrack
+      if (current) {
+        await local.unpublishTrack(current, true)
+        if (camera) return
+      }
+      const [track] = await local.createTracks({
+        audio: false,
+        video: { deviceId: prefs.camera || undefined },
+      })
+      if (!track) throw Error('No camera found.')
+      try {
+        // Start segmentation before publishing so the first frame uses the selected effect.
+        await setCameraBackground(track as LocalVideoTrack, prefs.background)
+        if (room.state !== ConnectionState.Connected) {
+          track.stop()
+          return
+        }
+        await local.publishTrack(track)
+      } catch (e) {
+        track.stop()
+        throw e
+      }
     } catch (e) {
       setProblem('Camera unavailable. ' + message(e))
     } finally {
@@ -1068,6 +1184,8 @@ export default function Voice({
             <Tile
               key={t.id}
               person={t.person}
+              user={users.find((u) => String(u.id) === t.person.identity)}
+              compact={focused && t.id !== focus}
               screen={t.screen}
               local={t.person === local}
               focused={focused && t.id === focus}
@@ -1101,6 +1219,9 @@ export default function Voice({
         >
           {camera ? <Camera /> : <CameraOff />}
         </button>
+        <button title="Soundboard" disabled={!connected} onClick={() => setPanel('soundboard')}>
+          <Music2 />
+        </button>
         <button
           className={sharing ? 'off' : 'share'}
           disabled={shareBusy || (!connected && !sharing)}
@@ -1125,6 +1246,15 @@ export default function Voice({
       {panel === 'picker' && <Picker values={prefs} close={() => setPanel(null)} share={share} />}
       {panel === 'settings' && !hidden && (
         <Settings values={prefs} close={() => setPanel(null)} apply={configure} />
+      )}
+      {room && local?.identity && !disconnected && !connecting && (
+        <Soundboard
+          room={room}
+          output={{ deafened, output: prefs.output, outputVolume: prefs.outputVolume, volumes }}
+          open={panel === 'soundboard' && !hidden}
+          close={() => setPanel(null)}
+          onError={setProblem}
+        />
       )}
     </section>
   )

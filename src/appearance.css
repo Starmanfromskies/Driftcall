@@ -1,0 +1,154 @@
+[data-tinted] :is(.titlebar, .rail, .self) {
+  background: color-mix(in srgb, var(--tone) 76%, black);
+}
+[data-tinted] :is(.workspace, .vc-call, .body) {
+  background: var(--tone);
+}
+[data-tinted] .dc-chat {
+  --dc-bg: var(--tone);
+  --dc-accent: var(--green);
+  --dc-mid: color-mix(in srgb, var(--tone), white 7%);
+}
+[data-tinted] :is(.sidebar, .roster, .panel) {
+  background: color-mix(in srgb, var(--tone), white 3%);
+}
+[data-tinted] :is(.channel.current, .dock) {
+  background: color-mix(in srgb, var(--tone), var(--green) 8%);
+}
+[data-tinted] .primary:hover {
+  background: color-mix(in srgb, var(--green), white 18%);
+}
+.settings-person {
+  width: 100%;
+  text-align: left;
+  padding: 0;
+  gap: 14px;
+}
+.settings-person > span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+.settings-person b,
+.settings-person small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-person small {
+  color: #babcc6;
+  margin-top: 3px;
+}
+.settings-person svg {
+  color: var(--green);
+}
+.panel .theme-colors {
+  display: flex;
+  gap: 14px;
+  margin: -5px 0 16px;
+}
+.panel .theme-colors label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  margin: 0;
+}
+.panel .theme-colors input[type='color'] {
+  height: 24px;
+  width: 33px;
+  margin: 0;
+  padding: 0 2px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.panel .looks {
+  margin: 18px 0;
+}
+.looks header {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  margin: 9px 0;
+}
+.looks header span {
+  font-weight: 500;
+  color: var(--green);
+}
+.swatches,
+.icons {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.swatches button,
+.icons button {
+  border: 1px solid #ffffff21;
+  border-radius: 8px;
+  height: 26px;
+  justify-content: flex-end;
+  padding: 2px;
+}
+.swatches button[aria-pressed='true'],
+.icons button[aria-pressed='true'] {
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+}
+.icons {
+  grid-template-columns: repeat(6, 1fr);
+  gap: 12px;
+  margin: 0;
+}
+.icons button {
+  height: 40px;
+  justify-content: center;
+}
+.icons img {
+  width: 28px;
+  height: 28px;
+}
+.boost-icon.active,
+.boost-icon:hover,
+.boost-banner svg,
+.boost-summary b {
+  color: #ecaaff;
+}
+.rail button.boosted {
+  box-shadow:
+    0 0 0 2px #15161a,
+    0 0 0 4px #da99ff;
+}
+.boost-banner {
+  background:
+    radial-gradient(ellipse at 70% 1%, #8745ba77, transparent 90%), linear-gradient(150deg, #453a86, #281d38);
+  border-radius: 16px;
+  padding: 24px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.boost-banner strong {
+  font-size: 19px;
+}
+.boost-banner span,
+.boost-summary {
+  font-size: 13px;
+  color: #d4cbeb;
+}
+.boost-summary {
+  display: flex;
+  justify-content: space-between;
+}
+.pc-actions .pass-info {
+  flex: 1 0 100%;
+  grid-column: 1/-1;
+  color: #c5c6cf;
+  line-height: 1.55;
+}
+.speaker .dc-avatar-face {
+  overflow: visible;
+}
