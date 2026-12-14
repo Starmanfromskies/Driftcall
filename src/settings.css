@@ -193,6 +193,35 @@
   gap: 10px;
   flex-shrink: 0;
 }
+.st-sound-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.st-sounds input[type='range'] {
+  width: clamp(110px, 16vw, 220px);
+  accent-color: var(--green);
+}
+.st-sounds output {
+  min-width: 42px;
+  color: var(--green);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.st-sounds select {
+  padding: 8px;
+  border: 1px solid var(--st-line);
+  border-radius: 9px;
+  background: #17181d;
+  color: #eef0f4;
+  font-size: 13px;
+}
+.st-sounds .st-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
 .st-card-text {
   margin: 0 0 12px;
   font-size: 13px;

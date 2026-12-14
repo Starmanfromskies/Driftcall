@@ -1,5 +1,5 @@
 import { Clearwave } from './Clearwave'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import {
   Ban,
   Check,
@@ -37,6 +37,7 @@ import SettingsPage, { type SettingsSection } from './Settings'
 import { Boosts, useAppearance } from './Appearance'
 import { api, ws } from './api'
 import { setInCall } from './callState'
+import { playCue, stopSounds } from './sounds'
 import type { Channel, Panel, Server, State, Status, User } from './model'
 
 // Servers older than 1.0.7 answer new actions with this message.
@@ -109,6 +110,10 @@ function Badge({ n }: { n: number }) {
   return n ? <span className="badge">{n}</span> : null
 }
 const emptyStatus = { muted: true, deafened: false, sharing: false, connected: false }
+function subscribeAlerts(onChange: () => void) {
+  window.addEventListener('lucid-alerts', onChange)
+  return () => window.removeEventListener('lucid-alerts', onChange)
+}
 export default function Workspace({ token, logout }: { token: string; logout: () => void }) {
   const [scope, setScope] = useState<'global' | 'server'>('global')
   const [editProfile, setEditProfile] = useState(false)
@@ -133,7 +138,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const [busy, work] = useState(false),
     [copied, mark] = useState(false),
     [formError, invalid] = useState('')
-  const [call, changeCall] = useState<{ channel: Channel; token: string }>(),
+  const [call, changeCall] = useState<{ channel: Channel; token: string; outgoing: boolean }>(),
     [watch, focusCall] = useState(false)
   const [status, setStatus] = useState<Status>(emptyStatus),
     [pending, connecting] = useState(false)
@@ -289,7 +294,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           presence()
         }
         if (event.type === 'state') void refresh()
-        const { state, active, watch } = latest.current
+        const { state, active, watch, status } = latest.current
         if (event.type === 'messages' && event.action === 'send' && event.userId !== state?.me) {
           if (watch || event.channelId !== active?.id)
             unread((n) => ({ ...n, [event.channelId]: (n[event.channelId] || 0) + 1 }))
@@ -297,12 +302,15 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             localStorage.silent !== 'true' &&
             localStorage.getItem('silent:' + state?.me + ':' + event.channelId) !== 'true' &&
             !state?.blocked?.includes(event.userId)
-          )
+          ) {
+            if (!status.deafened && (watch || event.channelId !== active?.id || !document.hasFocus()))
+              playCue('message')
             window.drift.notify(
               'Lucid',
               (state?.users.find((u) => u.id === event.userId)?.displayName || 'Someone') +
                 ' sent a message.',
             )
+          }
         }
         window.dispatchEvent(new CustomEvent('drift-event', { detail: event }))
       }
@@ -345,21 +353,44 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const connected = !!call && status.connected
   useEffect(() => setInCall(connected), [connected])
   useEffect(() => () => setInCall(false), [])
+  useEffect(() => stopSounds, [])
+  const previousState = useRef<State | undefined>(undefined)
+  useEffect(() => {
+    const before = previousState.current
+    previousState.current = online ? state : undefined
+    if (!state || !before || !online || status.deafened || localStorage.silent === 'true') return
+    if (state.incoming.some((id) => !before.incoming.includes(id) && !state.blocked?.includes(id))) {
+      playCue('friend')
+      return
+    }
+    const current = state.servers.find((s) => s.id === server?.id)
+    const previous = before.servers.find((s) => s.id === current?.id)
+    if (!current || !previous) return
+    const existing = new Set(previous.members.map((m) => m.userId))
+    if (current.members.some((m) => !existing.has(m.userId) && !state.blocked?.includes(m.userId)))
+      playCue('member')
+  }, [state, online, status.deafened, server?.id])
   const incoming = dms.find(
     (d) =>
       d.id !== call?.channel.id &&
+      !state?.dms.find((dm) => dm.channelId === d.id)?.readOnly &&
       !ignored.includes(d.id) &&
       !state?.blocked?.includes(state.dms.find((m) => m.channelId === d.id)?.userId ?? 0) &&
       state?.users.some((u) => u.id !== state.me && u.voiceId === d.id),
   )
-  useEffect(() => {
-    if (
-      incoming &&
+  const audible = useSyncExternalStore(
+    subscribeAlerts,
+    () =>
       localStorage.silent !== 'true' &&
-      localStorage.getItem('silent:' + state?.me + ':' + incoming.id) !== 'true'
-    )
-      window.drift.notify('Incoming call', incoming.name + ' is calling.')
-  }, [incoming?.id])
+      localStorage.getItem('silent:' + state?.me + ':' + incoming?.id) !== 'true',
+  )
+  const alert = incoming && online && audible ? incoming : undefined
+  useEffect(() => {
+    if (alert) window.drift.notify('Incoming call', alert.name + ' is calling.')
+  }, [alert?.id])
+  useEffect(() => {
+    if (alert && !status.deafened) return playCue('incoming', connected ? 'once' : 'ring')
+  }, [alert?.id, connected, status.deafened])
   useEffect(() => {
     const id = active?.id
     if (id && !watch) unread((old) => (old[id] ? { ...old, [id]: 0 } : old))
@@ -408,6 +439,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     return () => window.removeEventListener('drift-profile', show)
   }, [state, server?.id, watch, callServer?.id])
   function leave() {
+    if (status.connected && !status.deafened) playCue('leave')
     setMenu(undefined)
     if (call?.channel.type === 'dm') ignore((ids) => [...ids, call.channel.id])
     joinSeq.current++
@@ -438,11 +470,19 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         setVolumes({})
         previousVolume.current = {}
       }
-      changeCall({ channel, token })
+      const outgoing =
+        channel.type === 'dm' &&
+        !reconnect &&
+        !same &&
+        !latest.current.state?.users.some((u) => u.id !== me?.id && u.voiceId === channel.id)
+      changeCall({ channel, token, outgoing })
       if (!reconnect) focusCall(true)
       fail('')
     } catch (e) {
-      if (n === joinSeq.current) fail(friendlyError(e))
+      if (n === joinSeq.current) {
+        fail(friendlyError(e))
+        if (!status.deafened) playCue('lost')
+      }
     } finally {
       if (n === joinSeq.current) connecting(false)
     }
@@ -914,6 +954,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             url={ws}
             token={call.token}
             channelName={liveChannel?.name ?? call.channel.name}
+            outgoing={call.outgoing}
             topic={liveChannel?.topic}
             audioBitrate={liveChannel?.audioBitrate}
             serverStream={callServer?.quality?.stream}

@@ -209,6 +209,7 @@ class FakeSocket extends EventTarget {
   onclose: any = null
   constructor() {
     super()
+    ;(window as any).__harness.emit = (data: unknown) => this.onmessage?.({ data: JSON.stringify(data) })
     setTimeout(() => {
       this.readyState = 1
       this.onopen?.({})

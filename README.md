@@ -1,6 +1,6 @@
 # Lucid (project name driftcall)
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.8 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.9 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 [Download Lucid for Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 
@@ -20,6 +20,7 @@ Open the gear beside your account to manage your account, profile, privacy, appe
 
 - **My account** changes your password and ends other sessions. **Sign out everywhere** also signs out this PC. Choose **Privacy & safety** to unblock someone. A block removes the friendship and stops direct messages and calls in both directions. Existing history remains readable. Shared server conversations are separate.
 - **Voice & video** previews local devices. Apply changes to update an active call. Under **Keybinds**, select a replacement for Right Ctrl. Push to talk works while Lucid has focus.
+- **Notifications → Sounds** previews 18 local sounds. **Sound volume** starts at 65% of your selected output volume. Set it to zero to silence these sounds. Direct calls have separate incoming and outgoing rings lasting up to 30 seconds. When you are already in voice, another incoming call plays a single chime. Muting a DM silences its incoming calls and messages. The soundboard and entrance clips keep their own controls.
 - **Notifications** can mute individual text channels and DMs or all desktop alerts. **Windows** controls close to tray, startup at sign-in and starting hidden. **About** shares the update state with the title bar. Installing ends an active call and requires confirmation.
 - Owners can transfer ownership and become admins. Members and admins can leave. Deleting a server requires its name. The first server is protected and its owner manages VIP grants. Owners and admins can delete channels except the last text channel. Deletion removes the affected messages and attachments for everyone.
 - For interrupted updates received by 1.0.7 and later, retry from the title bar or **About**. Compatible servers resume the download. Lucid verifies the complete payload before starting the installer.

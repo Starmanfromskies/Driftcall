@@ -28,6 +28,7 @@ import {
   Mic,
   Palette,
   Pencil,
+  Play,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -36,6 +37,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { api } from './api'
+import { cueNames, type Cue } from './cues'
+import { playCue, setSoundVolume, soundVolume } from './sounds'
 import { Avatar, DisplayName, lightColor } from './Avatar'
 import { AppearancePage, type useAppearance } from './Appearance'
 import type { State, User } from './model'
@@ -99,7 +102,7 @@ const groups: { title: string; items: Entry[] }[] = [
         id: 'notifications',
         label: 'Notifications',
         icon: Bell,
-        blurb: 'Desktop alerts for messages and calls.',
+        blurb: 'Call sounds and desktop alerts on this PC.',
       },
       {
         id: 'keybinds',
@@ -711,11 +714,16 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const [error, setError] = useState('')
   const silent = localStorage.silent === 'true'
+  const [preview, selectPreview] = useState<Cue>('join')
+  const cancel = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => cancel.current?.(), [])
+  const volume = soundVolume()
   const key = (channelId: number) => 'silent:' + me.id + ':' + channelId
   const muted = (channelId: number) => localStorage.getItem(key(channelId)) === 'true'
   function write(change: () => void) {
     try {
       change()
+      window.dispatchEvent(new Event('lucid-alerts'))
       setError('')
     } catch {
       setError('Windows could not save this setting. Try again.')
@@ -744,10 +752,54 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
     })
   return (
     <>
+      <Card title="Sounds" className="st-sounds">
+        <Row
+          title="Sound volume"
+          detail="Plays through your selected speakers. Set to zero to mute all cues."
+        >
+          <div className="st-sound-controls">
+            <input
+              aria-label="Sound volume"
+              type="range"
+              min="0"
+              max="100"
+              value={volume}
+              onChange={(e) => write(() => setSoundVolume(Number(e.target.value)))}
+            />
+            <output>{volume}%</output>
+          </div>
+        </Row>
+        <Row title="Preview a sound" detail="Only you can hear this.">
+          <div className="st-sound-controls">
+            <select
+              aria-label="Choose sound"
+              value={preview}
+              onChange={(e) => selectPreview(e.target.value as Cue)}
+            >
+              {Object.entries(cueNames).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="st-button"
+              disabled={!volume}
+              onClick={() => {
+                cancel.current?.()
+                cancel.current = playCue(preview, 'preview')
+              }}
+            >
+              <Play size={14} fill="currentColor" aria-hidden /> Preview
+            </button>
+          </div>
+        </Row>
+      </Card>
       <Card>
         <Toggle
           title="Mute desktop notifications"
-          detail="Turns off alerts for new messages and incoming calls on this PC. Alerts only appear while Lucid is in the background."
+          detail="Silences message, incoming call, friend request and new member alerts. In-call controls still play sounds."
           checked={silent}
           onChange={(value) => write(() => (localStorage.silent = String(value)))}
         />

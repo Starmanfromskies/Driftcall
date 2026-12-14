@@ -304,7 +304,8 @@ async function start() {
   })
   on('notify', (title, body) => {
     if (win.isFocused() || typeof title !== 'string' || typeof body !== 'string') return
-    const note = new Notification({ title, body, icon: path.join(__dirname, 'icon.png') })
+    // The renderer plays Lucid's own sounds on the selected output.
+    const note = new Notification({ title, body, silent: true, icon: path.join(__dirname, 'icon.png') })
     note.on('click', showWindow)
     note.show()
   })

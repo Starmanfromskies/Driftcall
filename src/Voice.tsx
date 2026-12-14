@@ -35,6 +35,8 @@ import {
   X,
 } from 'lucide-react'
 import { voicePing } from './voicePing'
+import { callCue, type CallSnapshot } from './cues'
+import { playCue } from './sounds'
 import { keyName, setInputVolume, setMicBitrate } from './microphone'
 import { VoiceSettingsForm } from './VoiceSettings'
 import Soundboard from './Soundboard'
@@ -61,6 +63,7 @@ type Props = {
   url: string
   token: string
   channelName: string
+  outgoing: boolean
   topic?: string
   audioBitrate?: number
   serverStream?: StreamQuality | null
@@ -509,6 +512,7 @@ export default function Voice({
   url,
   token,
   channelName,
+  outgoing,
   topic,
   audioBitrate = 64,
   serverStream,
@@ -553,6 +557,46 @@ export default function Voice({
   const camera = !!local?.isCameraEnabled
   const enabled = !muted && !deafened && (!prefs.pushToTalk || pressed)
   const micActive = !!local?.isMicrophoneEnabled
+  const remotes = room ? Array.from(room.remoteParticipants.values()) : []
+  const members = remotes
+    .map((p) => p.identity)
+    .sort()
+    .join(',')
+  const streams = remotes
+    .filter((p) => p.isScreenShareEnabled)
+    .map((p) => p.identity)
+    .sort()
+    .join(',')
+  const lastCall = useRef<CallSnapshot | undefined>(undefined)
+  const answered = useRef(false)
+  useEffect(() => {
+    if (connection === ConnectionState.Disconnected && !deafened) playCue('lost')
+  }, [connection])
+  // Use the manual mute flag so push-to-talk edges and microphone setup stay silent.
+  useEffect(() => {
+    if (!connected) {
+      lastCall.current = undefined
+      return
+    }
+    if (members) answered.current = true
+    const snapshot = {
+      muted,
+      deafened,
+      sharing,
+      camera,
+      members: members ? members.split(',') : [],
+      streams: streams ? streams.split(',') : [],
+    }
+    if (lastCall.current) {
+      const cue = callCue(lastCall.current, snapshot)
+      if (cue) playCue(cue)
+    } else if (!deafened && (!outgoing || answered.current)) playCue('join')
+    lastCall.current = snapshot
+  }, [connected, muted, deafened, sharing, camera, members, streams, outgoing])
+  useEffect(() => {
+    if (connected && outgoing && !deafened && !members && !answered.current)
+      return playCue('outgoing', 'ring')
+  }, [connected, outgoing, deafened, members])
   const micSender = local?.getTrackPublication(Track.Source.Microphone)?.audioTrack?.sender
   const speakers =
     connected && room
@@ -933,7 +977,6 @@ export default function Voice({
     }
   }, [toggleMute, toggleDeafen, toggleShare, hidden, shareBusy, panel])
 
-  const remotes = room ? Array.from(room.remoteParticipants.values()) : []
   const people = local ? [local, ...remotes] : []
   const tiles = [
     ...people

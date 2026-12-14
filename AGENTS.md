@@ -18,6 +18,7 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Server and channel quality | [src/ServerSettings.tsx](src/ServerSettings.tsx), [src/ChannelSettings.tsx](src/ChannelSettings.tsx), [src/StreamQualityFields.tsx](src/StreamQualityFields.tsx), [server/customization.mjs](server/customization.mjs) |
 | Voice, video and screen sharing | [src/Voice.tsx](src/Voice.tsx), [src/streamQuality.ts](src/streamQuality.ts), [src/microphone.ts](src/microphone.ts), [src/voicePing.ts](src/voicePing.ts), [src/DeviceTests.tsx](src/DeviceTests.tsx), [server/livekit.mjs](server/livekit.mjs) |
 | Camera and sounds | [src/cameraBackground.ts](src/cameraBackground.ts), [public/camera](public/camera), [src/Soundboard.tsx](src/Soundboard.tsx) |
+| Local event sounds | [src/cues.ts](src/cues.ts), [src/sounds.ts](src/sounds.ts), [tests/cues.test.mjs](tests/cues.test.mjs), [tests/ui/sounds.ts](tests/ui/sounds.ts) |
 | Profiles, frames and member menus | [src/Profile.tsx](src/Profile.tsx), [src/ProfileGallery.tsx](src/ProfileGallery.tsx), [src/ProfileArt.tsx](src/ProfileArt.tsx), [cosmetics](src/cosmetics), [picture cache](src/pictures.ts), [src/AvatarFrame.tsx](src/AvatarFrame.tsx), [src/MemberMenu.tsx](src/MemberMenu.tsx), [src/Appearance.tsx](src/Appearance.tsx) |
 | Messages, attachments and GIFs | [src/Chat.tsx](src/Chat.tsx), [src/useMessageHistory.ts](src/useMessageHistory.ts), [src/transfers.ts](src/transfers.ts), [src/Expressions.tsx](src/Expressions.tsx), [src/expressions](src/expressions), [src/Tenor.tsx](src/Tenor.tsx), [desktop/tenor.cjs](desktop/tenor.cjs) |
 | Electron, tray and capture sources | [desktop/main.cjs](desktop/main.cjs), [desktop/tray.cjs](desktop/tray.cjs), [desktop/preload.cjs](desktop/preload.cjs), [src/env.d.ts](src/env.d.ts) |
@@ -25,6 +26,10 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Installer and in-app updates | [desktop/update.cjs](desktop/update.cjs), [build/installer.nsh](build/installer.nsh), [ops/delta.cjs](ops/delta.cjs), [ops/Update.cs](ops/Update.cs), [ops/release.cjs](ops/release.cjs), [ops/publish.cjs](ops/publish.cjs), [ops/verify-update.cjs](ops/verify-update.cjs) |
 
 ## Working from this folder
+
+### Standing release preference
+
+For completed client changes, the owner authorizes publishing the next tested version to both GitHub Releases and the signed in-app update channel by default. Do not ask the owner to choose the release destination again. Unless the owner gives different instructions, increment the patch version, validate and build on Windows, push the reviewed changes and version tag, publish the GitHub assets and the signed host update, and verify both downloads as described in [operations](ops/README.md#desktop-updates). Leave installation and restart on the owner's PC to the owner. If a server login is needed, let the owner enter credentials directly in the SSH prompt. Never request credentials in chat.
 
 On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lockfile includes the dependencies used by the local server tests. The production server has its own [package lock](server/package-lock.json).
 
@@ -48,6 +53,7 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 - Keep saved cosmetic IDs and palette indexes stable. Uploaded banners take priority over scenes. A blocked DM retains readable history. The server enforces the block.
 - The voice bitrate follows the active call's server. A missing channel rate or stored zero selects the server default. Dedicated channel overrides stay separate. Screen-share defaults are captured when the picker opens. Device choices and system audio stay local.
 - The tray keeps calls and streams running when the window closes. Installing an update restarts the client.
+- Local event sounds use Web Audio on the saved output. LiveKit membership and screen publications drive voice cues. DM presence drives incoming calls. Keep these cues separate from shared soundboard clips, manual mute separate from push-to-talk edges, and native Windows notification audio silent.
 - Keep earlier full installers and block maps in `release/` for differential builds. GitHub uses the full setup. The signed in-app payload in `release/updates/` may have the same filename but different bytes. See [desktop updates](ops/README.md#desktop-updates).
 - Tenor runs in a separate Electron session. An explicit send uploads the chosen GIF as a chat attachment. The local library works independently.
 - The Linux chat service handles HTTPS, WebSockets and SQLite. A separate LiveKit service carries media. The Windows build uses the public host certificate and verification key in `desktop/`. Server configuration and release signing are described in [operations](ops/README.md) and the [build notes](README.md#build-and-operate).

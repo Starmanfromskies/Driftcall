@@ -1,3 +1,9 @@
+# Lucid Windows release 1.0.9 validation
+
+On 14 December 2026 the Windows x64 build passed TypeScript, formatting and 54 standard tests. The local browser fixture used real Web Audio nodes and simulated signaling to check the sound picker, volume, muted direct messages, incoming dismissal, outgoing answer, streams, mic toggles and leaving voice. Tests checked 18 distinct waveforms, peak levels and silent ends. The cues last 0.31 to 1.42 seconds before any ringing interval. Physical headsets, live two-person calls and system audio capture remain unverified for this change.
+
+The 16,657,920-byte signed update reconstructed the 135,268,485-byte setup from 1.0.6, 1.0.7 and 1.0.8. The full installer SHA-256 is `c062bd478083c32abd139dbe69638f477d793d3bcb0b8c5d1cb5a15512167be3`.
+
 # Lucid Windows release 1.0.8 validation
 
 On 14 December 2026, Windows x64 with Node 24.20.0 passed type checking, formatting, all 51 standard tests and the local Chromium suite. The 1000 × 660 fixture showed the four-bar mark, muted dots, simulated speaking animation and reduced motion. A separate hidden Electron window drove the native Windows tray through idle, speaking, muted and disconnected states using generated frames. The tray displayed 24 speaking frames in 1.1 seconds. These checks simulated state changes. They did not measure microphone detection in a live call.

@@ -162,6 +162,20 @@ try {
       await page.getByRole('switch', { name: 'Open at login', checked: true }).waitFor()
     }
     if (label === 'Notifications') {
+      await page.evaluate(async () => {
+        await import('/tests/ui/sounds.ts')
+      })
+      const choices = page.getByLabel('Choose sound')
+      assert.equal(await choices.locator('option').count(), 18)
+      await choices.selectOption('stream')
+      await button('Preview').click()
+      await page.waitForFunction(() => window.__harness.starts.length === 1)
+      const volume = page.getByLabel('Sound volume')
+      await volume.press('Home')
+      assert.ok(await button('Preview').isDisabled())
+      await volume.press('End')
+      assert.equal(await page.evaluate(() => localStorage.getItem('lucid.sounds')), '100')
+      await shot('sounds')
       const mute = page.getByRole('switch', { name: 'Mute #clips' })
       await mute.click()
       assert.equal(await page.evaluate(() => localStorage.getItem('silent:1:12')), 'true')
@@ -321,8 +335,45 @@ try {
   )
   assert.deepEqual([scoped.serverId, scoped.scene, scoped.scope], [1, 'circuit', 'server'])
   console.log('VIP locks and separate global and server drafts passed')
+  await page.goto(url)
+  await $('.dc-row').first().waitFor()
+  await page.evaluate(async () => {
+    await import('/tests/ui/sounds.ts')
+    localStorage.setItem('silent:1:30', 'true')
+    window.__harness.state.users[1].voiceId = 30
+    window.__harness.emit({ type: 'state' })
+  })
+  await button('Join call').waitFor()
+  assert.equal(await page.evaluate(() => window.__harness.starts.length), 0)
+  await page.evaluate(() => {
+    localStorage.removeItem('silent:1:30')
+    window.dispatchEvent(new Event('lucid-alerts'))
+  })
+  await page.waitForFunction(() => window.__harness.starts.some((node) => node.loop))
+  await button('Dismiss').click()
+  await page.waitForFunction(() => window.__harness.ended === 1)
+  await page.evaluate(() => {
+    window.__harness.state.users[1].voiceId = null
+    window.__harness.emit({ type: 'state' })
+  })
+  await $('.rail [title="Friends and direct messages"]').click()
+  await $('.sidebar .person[data-member-id="2"]').click()
+  await button('Start a voice call').click()
+  await page.waitForFunction(() => window.__harness.starts.filter((node) => node.loop).length === 2)
+  await page.evaluate(() => {
+    window.__harness.answer()
+  })
+  await page.waitForFunction(() => window.__harness.ended === 2)
+  await page.evaluate(() => window.__harness.stream(true))
+  await page.getByText('Waiting for stream…').waitFor()
+  await page.evaluate(() => window.__harness.stream(false))
+  await page.getByText('Waiting for stream…').waitFor({ state: 'hidden' })
+  await $('.vc-actions [title="Mute"]').click()
+  await $('.vc-actions [title="Unmute"]').click()
+  await $('.vc-actions [title="Leave voice"]').click()
+  await page.waitForFunction(() => window.__harness.starts.length >= 8)
+  console.log('Call sounds, incoming dismissal and outgoing answer passed')
   if (process.env.DRIFTCALL_SCREENSHOTS) {
-    await button('Close profile').click()
     await page.setViewportSize({ width: 1200, height: 1350 })
     await page.evaluate(async () => {
       await import('/tests/ui/catalog.tsx')
