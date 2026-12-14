@@ -80,10 +80,13 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .launch-center {
-    animation: launch-in 380ms ease-out both;
-    transition:
-      opacity 400ms ease-in,
-      transform 530ms ease-in;
+    animation: launch-in 380ms ease-out backwards;
+    transition: transform 620ms ease-in-out;
+  }
+  .launch-phrase,
+  .launch-progress,
+  .launch-tools {
+    transition: opacity 180ms ease-out;
   }
   .launch-phrase span {
     display: block;
@@ -96,13 +99,11 @@
   .launch[data-phase='ready'] .launch-progress i {
     animation: launch-fill 5s linear both;
   }
-  .launch[data-phase='expanding'] .launch-center,
-  .launch[data-phase='revealing'] .launch-center {
-    animation: none;
-    opacity: 0;
-    transform: scale(1.16);
+  .launch:is([data-phase='expanding'], [data-phase='revealing']) .launch-center {
+    transform: translateY(23px) scale(1.14);
   }
-  .launch:is([data-phase='expanding'], [data-phase='revealing']) .launch-tools {
+  .launch:is([data-phase='expanding'], [data-phase='revealing'])
+    :is(.launch-tools, .launch-phrase, .launch-progress) {
     opacity: 0;
   }
   .launch[data-phase='revealing'] {

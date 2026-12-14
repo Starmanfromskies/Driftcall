@@ -1,3 +1,9 @@
+# Lucid 1.0.13
+
+The 1.0.12 opening animation dropped the logo as expansion started. The corrected transition keeps the mark visible and fades the whole overlay after expansion. A fresh isolated Electron recording measured an opaque logo throughout the resize. The local browser fixture now pauses expansion to assert visibility and measured 5,087 ms from releasing initial history to the expansion request. The server integration suite hit its one-minute timeout during the first concurrent build and recording. All 62 standard tests passed on rerun without changing the timeout.
+
+The 14,307,840-byte signed update reconstructed the 135,273,178-byte installer from 1.0.10, 1.0.11 and 1.0.12. Full SHA-256 is `dc6664c3c270170cce6ffdc01b858c1154109e359d7016f1c70ef6af602b5cc9`.
+
 # Lucid 1.0.12
 
 On 14 December 2026 Windows x64 passed type checking, formatting, 62 standard tests and the local Chromium suite. The UI fixture held the first message request open, checked that the splash stayed in its loading phase and measured 5,118 ms from releasing the response to the resize request. It also checked the rotating line and input lock.

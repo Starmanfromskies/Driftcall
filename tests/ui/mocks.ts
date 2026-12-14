@@ -238,6 +238,7 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
     location.search === '?intro'
       ? async () => {
           ;(window as any).__harness.expanded = performance.now()
+          await new Promise((resolve) => ((window as any).__harness.finishExpansion = resolve))
         }
       : undefined,
   probeNodes: async () => ({ [config.host]: 98, 'media.example.org': 37 }),
