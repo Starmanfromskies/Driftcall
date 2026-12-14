@@ -10,6 +10,15 @@ using System.Security.Cryptography;
 using System.Windows.Forms;
 
 internal static class Update {
+#if LUCID_ADMIN
+    const string Product = "Lucid Admin";
+    const string Prefix = "LucidAdmin";
+    const string Cache = "lucid-admin-updater";
+#else
+    const string Product = "Lucid";
+    const string Prefix = "Driftcall";
+    const string Cache = "driftcall-updater";
+#endif
     static string Hash(byte[] bytes) {
         return BitConverter.ToString(bytes).Replace("-", ":");
     }
@@ -56,7 +65,7 @@ internal static class Update {
 
     static void Download(string host, string version, string pin, int size, Stream output, bool verify) {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-        using (var form = new Form { Text = "Lucid update", Width = 390, Height = 115,
+        using (var form = new Form { Text = Product + " update", Width = 390, Height = 115,
             StartPosition = FormStartPosition.CenterScreen, ControlBox = false }) {
             var bar = new ProgressBar { Dock = DockStyle.Bottom, Maximum = size };
             form.Controls.Add(bar);
@@ -65,7 +74,7 @@ internal static class Update {
             for (int attempt = 0; ; attempt++) {
                 try {
                     int offset = (int)output.Position;
-                    var request = WebRequest.CreateHttp("https://" + host + "/updates/Driftcall-Full-" + version + ".exe");
+                    var request = WebRequest.CreateHttp("https://" + host + "/updates/" + Prefix + "-Full-" + version + ".exe");
                     request.AllowAutoRedirect = false;
                     request.Proxy = null;
                     request.Timeout = request.ReadWriteTimeout = 30000;
@@ -104,7 +113,7 @@ internal static class Update {
         bool verify = args.Length == 2 && args[0] == "--verify";
         bool testFull = args.Length == 1 && args[0] == "--verify-full";
         if (args.Length != 0 && !verify && !testFull) return 2;
-        string file = Path.Combine(Path.GetTempPath(), "Driftcall-Setup-" + Guid.NewGuid() + ".exe");
+        string file = Path.Combine(Path.GetTempPath(), Prefix + "-Setup-" + Guid.NewGuid() + ".exe");
         bool created = false;
         try {
             using (var delta = new BinaryReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("delta")))
@@ -115,7 +124,7 @@ internal static class Update {
                 string version = delta.ReadString(), host = delta.ReadString(), pin = delta.ReadString();
                 string cache = verify ? args[1] : Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "driftcall-updater", "installer.exe");
+                    Cache, "installer.exe");
                 bool rebuilt = false;
                 try {
                     if (!testFull) rebuilt = Rebuild(delta, cache, output, size);
@@ -126,7 +135,7 @@ internal static class Update {
                     if (verify) return 3;
                     if (!testFull && MessageBox.Show("No compatible installer was found in the local cache.\n" +
                         "Download the full " + (size / 1000000.0).ToString("F1") + " MB update instead?",
-                        "Lucid update", MessageBoxButtons.YesNo) != DialogResult.Yes) return 4;
+                        Product + " update", MessageBoxButtons.YesNo) != DialogResult.Yes) return 4;
                     Download(host, version, pin, size, output, testFull);
                 }
                 if (output.Length != size || Hash(output) != expected)
@@ -139,7 +148,7 @@ internal static class Update {
             }
             return 0;
         } catch (Exception e) {
-            if (!verify && !testFull) MessageBox.Show(e.Message + "\nReopen Lucid and retry.", "Lucid update");
+            if (!verify && !testFull) MessageBox.Show(e.Message + "\nReopen " + Product + " and retry.", Product + " update");
             return 1;
         } finally {
             if (created) try { File.Delete(file); } catch (IOException) {} catch (UnauthorizedAccessException) {}

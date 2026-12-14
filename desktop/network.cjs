@@ -16,7 +16,12 @@ function parse(list) {
     const ca = new X509Certificate(cert)
     if (!(require('node:net').isIP(host) ? ca.checkIP(host) : ca.checkHost(host)))
       throw Error('Wrong server certificate')
-    return { host, ca: ca.toString(), pin: ca.fingerprint256, updates: !!updates }
+    // The existing core already distributes the exact certificate. Old nodes lack a URI SAN.
+    const uri = ca.subjectAltName?.split(', ').find((s) => s.startsWith('URI:https://' + host + ':'))
+    const port = uri ? Number(uri.slice(uri.lastIndexOf(':') + 1)) : 443
+    if (!Number.isInteger(port) || (port !== 443 && (port < 18000 || port >= 30000)))
+      throw Error('Invalid gateway port')
+    return { host, port, ca: ca.toString(), pin: ca.fingerprint256, updates: !!updates }
   })
 }
 function init(folder) {
@@ -31,6 +36,7 @@ function request(endpoint, resource, body, token, timeout = 10000) {
     const req = https.request(
       {
         hostname: endpoint.host,
+        port: endpoint.port ?? 443,
         ca: endpoint.ca,
         path: resource,
         method: data ? 'POST' : 'GET',
@@ -78,6 +84,11 @@ function refresh(force = false) {
   return pending
 }
 const lookup = (h) => (h === host ? core : nodes.find((n) => n.host === h))
+function mediaUrl(h) {
+  const endpoint = lookup(h)
+  if (!endpoint) throw Error('Refresh the server list and retry the call.')
+  return 'wss://' + endpoint.host + ((endpoint.port ?? 443) === 443 ? '' : ':' + endpoint.port)
+}
 function origins() {
   const target = nodes.find((n) => n.updates)
   return target ? [target, core] : [core]
@@ -96,4 +107,4 @@ async function probe() {
   )
   return results
 }
-module.exports = { core, init, request, lookup, origins, refresh, probe, parse }
+module.exports = { core, init, request, lookup, mediaUrl, origins, refresh, probe, parse }

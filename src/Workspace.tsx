@@ -501,6 +501,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       const sample = await measure()
       if (n !== joinSeq.current) return
       const { token, host, nodeId = 0 } = await api('voice', { channelId: channel.id, pings: sample })
+      const url = host ? ((await window.drift.mediaUrl?.(host)) ?? 'wss://' + host) : ws
       if (n !== joinSeq.current) return
       setStatus(emptyStatus)
       setSpeakers([])
@@ -513,7 +514,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         !reconnect &&
         !same &&
         !latest.current.state?.users.some((u) => u.id !== me?.id && u.voiceId === channel.id)
-      changeCall({ channel, token, outgoing, url: host ? 'wss://' + host : ws, nodeId })
+      changeCall({ channel, token, outgoing, url, nodeId })
       if (!reconnect) focusCall(true)
       fail('')
     } catch (e) {

@@ -59,11 +59,25 @@ try {
       ],
       log: [],
     }
+    let report,
+      attempt = 0
     window.panel = {
-      status: () => {},
+      status: (fn) => {
+        report = fn
+      },
       run: async (name, body) => {
         if (name === 'info') return { version: '1.0.0', core: 'core.example.org' }
         if (name === 'check') return null
+        if (name === 'createKey') return { filename: 'test_key', publicKey: 'ssh-ed25519 TEST-ONLY' }
+        if (name === 'remote') {
+          report('Checking the SSH host fingerprint')
+          if (!attempt++) throw Error('SSH authentication failed. Try the SSH key guide or a sudo user.')
+          report('Downloading the private Node.js runtime')
+          report('Downloading LiveKit')
+          report('Public TCP 18000 and 7881 · UDP 7882 · local signaling 7880 (keep private)')
+          report('Automatic recovery enabled')
+          return dashboard
+        }
         if (body?.op === 'suspend') users[body.userId - 1].suspended = true
         if (body?.op === 'updates') dashboard.nodes.forEach((n) => (n.updates = n.id === body.nodeId))
         return dashboard
@@ -94,7 +108,23 @@ try {
   await button('Add server').click()
   await page.getByLabel('SSH host').fill('node.example.org')
   await shot('ssh')
-  await button('Cancel').click()
+  await page.getByLabel('Location name').fill('Amsterdam')
+  await page.getByLabel('SSH password').fill('test-only')
+  await button('Continue').click()
+  await button('Confirm').click()
+  await page.getByText('SSH authentication failed.', { exact: false }).waitFor()
+  await page.getByLabel('New key passphrase').fill('testing-key-123')
+  await button('Create key file').click()
+  assert.match(await page.getByLabel('Public key command').inputValue(), /ssh-ed25519 TEST-ONLY/)
+  await shot('key-guide')
+  await button('Continue').click()
+  await button('Confirm').click()
+  await page.getByText('Automatic recovery enabled').waitFor()
+  await page.getByRole('log').getByText('Downloading LiveKit').waitFor()
+  await page.getByRole('log').getByText('Downloading the private Node.js runtime').waitFor()
+  await shot('ports')
+  await button('Done').click()
+  assert.ok(await button('Add server').isEnabled())
   await button('Activity').click()
   await page.getByText('Recent changes').waitFor()
   assert.deepEqual(errors, [])

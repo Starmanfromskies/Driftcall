@@ -1,3 +1,13 @@
+# Lucid Admin 1.0.1 and Lucid 1.0.11
+
+Windows x64 passed both TypeScript checks, all 59 client/server and publishing tests, three admin tests and both local UI fixtures. An HTTPS fixture tested a real certificate with a custom URI port, legacy fallback and rejection of an invalid port or hostname. Loopback SSH tested host validation, denied password login, encrypted Ed25519 login and a distinct sudo prompt. The panel fixture tested the guide and a retry. The packaged scripts and port helper matched source. The client update reconstructed the full installer from 1.0.8, 1.0.9 and 1.0.10.
+
+The signed 832,512-byte admin update rebuilt the 121,965,545-byte full installer using the installed 1.0.0 Windows cache in verification mode. The receiver fixture verified both feeds, rejected modified headers, corrupted payloads, incomplete transfers and downgrades, and preserved the prior manifest on failure.
+
+Under Ubuntu 24.04 on WSL, `python3 -B admin/test_ports.py` selected ports 18002 to 18005 with occupied sockets and exclusions. A pre-existing TCP connection still exchanged data. systemd-analyze verified all four generated unit files with temporary executables. Deployment on the reported host, actual crash recovery there, firewall reachability and a two-network media call still require validation. These checks do not determine the reason for the earlier generic preflight error.
+
+The previous 1.0.10 core was upgraded successfully, with healthy /health and /routes. Both previous signed feeds and public 1.0.10 assets were downloaded and verified. The 1.0.11 client uses that same core contract.
+
 # Lucid Admin 1.0.0 and Lucid 1.0.10 local validation
 
 On 14 December 2026 the Windows x64 builds passed both TypeScript checks, 57 root tests, two SSH tests and both local Chromium fixtures. A temporary HTTPS core, media gateway and simulated LiveKit signaling peer verified shared route selection, remote authorization, revocation after blocking and removal of the preferred host. The owner tests covered ordinary-session denial, non-owner denial, password replacement, suspension, role changes and loss of panel privileges after ownership transfer. The SSH fixture checked rejection before password authentication and byte delivery over a loopback connection. Generated Bash passed syntax checks. The simulated installer upload used a test manifest. The final signed artifacts were verified separately.

@@ -4,7 +4,14 @@ const fs = require('node:fs'),
 const { version } = require('./package.json')
 const name = 'LucidAdmin-Setup-' + version + '.exe'
 const dir = path.resolve(__dirname, '../release/admin')
-const payload = fs.readFileSync(path.join(dir, name))
+const dest = path.join(dir, 'updates')
+fs.mkdirSync(dest, { recursive: true })
+const output = path.join(dest, name)
+const full = path.join(dest, 'LucidAdmin-Full-' + version + '.exe')
+const compact = require('../ops/delta.cjs').buildUpdate(dir, version, output, undefined, true)
+if (compact) fs.copyFileSync(path.join(dir, name), full)
+else fs.rmSync(full, { force: true })
+const payload = fs.readFileSync(output)
 const sha256 = crypto.createHash('sha256').update(payload).digest('hex')
 const key = fs.readFileSync(
   process.env.DRIFTCALL_RELEASE_KEY ||
@@ -16,8 +23,6 @@ const signature = crypto
   .toString('base64')
 const info = { version, sha256, size, signature }
 require('../desktop/update.cjs').verify(info, '0.0.0', true)
-const dest = path.join(dir, 'updates')
-fs.mkdirSync(dest, { recursive: true })
-fs.copyFileSync(path.join(dir, name), path.join(dest, name))
+
 fs.writeFileSync(path.join(dest, 'admin-latest.json'), JSON.stringify(info, null, 2))
-console.log(name, sha256)
+console.log(compact ? 'Differential' : 'Full', name, size, sha256)

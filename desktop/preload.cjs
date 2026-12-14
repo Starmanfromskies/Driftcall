@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('drift', {
     [
       'init',
       'probeNodes',
+      'mediaUrl',
       'session',
       'copy',
       'sources',

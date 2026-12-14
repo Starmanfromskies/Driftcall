@@ -15,11 +15,11 @@ async function download(name, offset = 0) {
     }
   throw problem
 }
-function fetchFile({ host, ca }, name, offset) {
+function fetchFile({ host, ca, port = 443 }, name, offset) {
   const headers = offset ? { Range: 'bytes=' + offset + '-' } : {}
   return new Promise((resolve, reject) => {
     const req = https.get(
-      { hostname: host, path: '/updates/' + name, ca, headers, timeout: 30000 },
+      { hostname: host, port, path: '/updates/' + name, ca, headers, timeout: 30000 },
       (res) => {
         if (res.statusCode === 200 || (offset && res.statusCode === 206)) return resolve(res)
         res.resume()

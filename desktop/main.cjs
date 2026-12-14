@@ -109,7 +109,7 @@ async function start() {
     done({
       cancel:
         !endpoint ||
-        !!url.port ||
+        Number(url.port || 443) !== (endpoint.port ?? 443) ||
         !['https:', 'wss:'].includes(url.protocol) ||
         (endpoint !== network.core && !/^\/rtc(?:\/|$)/.test(url.pathname)),
     })
@@ -202,6 +202,7 @@ async function start() {
     return { ...settings, openAtLogin: login.executableWillLaunchAtLogin ?? login.openAtLogin }
   }
   handle('probeNodes', network.probe)
+  handle('mediaUrl', network.mediaUrl)
   handle('appSettings', currentSettings)
   handle('setAppSettings', (changes) => {
     const next = appSettings.merge(settings, changes)

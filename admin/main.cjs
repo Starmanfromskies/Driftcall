@@ -8,6 +8,7 @@ const net = require(join(root, 'desktop/network.cjs'))
 const updates = require(join(root, 'desktop/update.cjs'))
 app.setName('Lucid Admin')
 app.setAppUserModelId('app.lucid.admin')
+let generatedKey
 let win,
   token = '',
   legacy = false,
@@ -16,6 +17,7 @@ let win,
 const api = (name, body, session = token) => net.request(net.core, '/api/' + name, body, session, 30000)
 const admin = (body) => api('admin', body)
 async function logout() {
+  generatedKey = undefined
   const previous = token
   token = ''
   legacy = false
@@ -66,7 +68,7 @@ async function action(name, b) {
   if (name === 'info') return { version: app.getVersion(), core: net.core.host }
   if (name === 'check') {
     latest = await updates.check(app.getVersion(), true)
-    return latest?.version ?? null
+    return latest ? { version: latest.version, size: latest.size } : null
   }
   if (name === 'install' && latest) {
     const file = await updates.install(
@@ -86,7 +88,27 @@ async function action(name, b) {
   if (name === 'login') return login({ username: b.username, password: b.password })
   if (name === 'logout') return logout()
   if (!token) throw Error('Sign in first.')
+  if (name === 'createKey') {
+    if (typeof b.passphrase !== 'string' || b.passphrase.length < 12)
+      throw Error('Use at least 12 characters for the new key passphrase.')
+    const result = await dialog.showSaveDialog(win, {
+      title: 'Save encrypted SSH private key on this PC',
+      defaultPath: join(app.getPath('home'), '.ssh', 'lucid-media-ed25519'),
+    })
+    if (result.canceled) throw Error('Cancelled')
+    if (fs.existsSync(result.filePath) || fs.existsSync(result.filePath + '.pub'))
+      throw Error('Choose a new file name. Existing keys will be preserved.')
+    const pair = require('ssh2').utils.generateKeyPairSync('ed25519', {
+      passphrase: b.passphrase,
+      cipher: 'aes256-ctr',
+    })
+    fs.writeFileSync(result.filePath, pair.private, { flag: 'wx', mode: 0o600 })
+    fs.writeFileSync(result.filePath + '.pub', pair.public + '\n', { flag: 'wx', mode: 0o644 })
+    generatedKey = result.filePath
+    return { publicKey: pair.public.trim(), filename: require('node:path').basename(result.filePath) }
+  }
   if (name === 'remote') {
+    progress('Checking owner access')
     if (legacy) {
       const state = await api('state', {})
       if (state.me !== state.ownerId || b.mode !== 'upgrade') throw Error('Owner access required.')
@@ -105,7 +127,17 @@ async function action(name, b) {
       release = require('./publish.cjs').prepare(choice.filePaths[0], updates)
     }
     let privateKey
-    if (b.key) {
+    if (b.method === 'paste') {
+      privateKey =
+        String(b.pasted || '')
+          .trim()
+          .replace(/\r/g, '') + '\n'
+      if (privateKey.length > 65536 || !privateKey.startsWith('-----BEGIN '))
+        throw Error('Paste a private key including its BEGIN and END lines.')
+    } else if (b.method === 'generated') {
+      if (!generatedKey) throw Error('Create a key or choose the saved file.')
+      privateKey = fs.readFileSync(generatedKey)
+    } else if (b.method === 'file') {
       const choice = await dialog.showOpenDialog(win, {
         title: 'Choose SSH private key',
         properties: ['openFile'],
@@ -113,12 +145,43 @@ async function action(name, b) {
       if (choice.canceled) throw Error('Cancelled')
       privateKey = fs.readFileSync(choice.filePaths[0])
     }
+    if (privateKey && require('ssh2').utils.parseKey(privateKey, b.password || undefined) instanceof Error)
+      throw Error('Check the SSH private key and its passphrase.')
     const result = await remote.run({ ...b, privateKey }, root, net.core.host, verify, progress, release)
     if (legacy) {
       await logout()
       return { upgraded: true }
     }
-    if (result) await admin(result)
+    if (result) {
+      progress('Registering the media endpoint on the core')
+      try {
+        await admin(result)
+      } catch (e) {
+        throw Error(
+          'Registration failed. ' + e.message + ' If already installed, retry with Register a prepared node.',
+        )
+      }
+      progress('Checking the node heartbeat and public HTTPS port')
+      const [registered] = net.parse([{ host: result.host, cert: result.cert }])
+      let online = false
+      for (let i = 0; i < 8; i++) {
+        const d = await admin({ op: 'dashboard' })
+        if (d.nodes.find((n) => n.host === result.host)?.online) {
+          online = true
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+      }
+      if (!online) progress('Registered. Waiting for the gateway to reach the core. Check outbound HTTPS.')
+      else {
+        const reachable = await net.request(registered, '/health', null, null, 4500).catch(() => null)
+        progress(
+          reachable?.ok
+            ? 'Node online. HTTPS verified from this PC.'
+            : 'Registered. Public HTTPS is unreachable. Check DNS and inbound TCP ' + registered.port + '.',
+        )
+      }
+    } else progress('Signed update uploaded and verified')
   } else if (name === 'manage' && b.op !== 'nodeAdd') {
     await admin(b)
     if (b.op === 'logout' && b.userId === b.self) {

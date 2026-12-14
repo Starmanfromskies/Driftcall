@@ -51,12 +51,13 @@ function makeDelta(target, bases, version, { host, pin }) {
   return Buffer.concat(parts)
 }
 
-function buildUpdate(dir, version, destination, server = require('../desktop/host.json')) {
-  const source = path.join(dir, 'Driftcall-Setup-' + version + '.exe')
+function buildUpdate(dir, version, destination, server = require('../desktop/host.json'), admin = false) {
+  const prefix = admin ? 'LucidAdmin-Setup-' : 'Driftcall-Setup-'
+  const source = path.join(dir, prefix + version + '.exe')
   const target = installer(source)
   const earlier = fs
     .readdirSync(dir)
-    .filter((name) => /^Driftcall-Setup-\d+\.\d+\.\d+\.exe$/.test(name))
+    .filter((name) => name.startsWith(prefix) && /^\d+\.\d+\.\d+\.exe$/.test(name.slice(prefix.length)))
     .filter((name) => name.localeCompare(path.basename(source), 'en', { numeric: true }) < 0)
     .filter((name) => fs.existsSync(path.join(dir, name + '.blockmap')))
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
@@ -86,7 +87,8 @@ function buildUpdate(dir, version, destination, server = require('../desktop/hos
         '/target:winexe',
         '/optimize+',
         '/platform:x64',
-        '/win32icon:build/icon.ico',
+        ...(admin ? ['/define:LUCID_ADMIN'] : []),
+        '/win32icon:' + path.resolve(__dirname, '../build/icon.ico'),
         '/out:' + destination,
         '/resource:' + resource + ',delta',
         path.join(__dirname, 'Update.cs'),

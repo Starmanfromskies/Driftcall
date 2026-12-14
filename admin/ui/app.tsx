@@ -1,3 +1,4 @@
+import { Connection } from './Connection'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, type FormEvent } from 'react'
 import {
@@ -151,9 +152,8 @@ function App() {
     [modal, open] = useState(''),
     [error, fail] = useState(''),
     [busy, wait] = useState(''),
-    [update, offer] = useState(''),
-    [notice, tell] = useState(''),
-    [mode, choose] = useState('install')
+    [update, offer] = useState<{ version: string; size: number }>(),
+    [notice, tell] = useState('')
   const [confirm, ask] = useState<{ title: string; body: Data; name: string }>()
   async function run(name: string, body?: Data, background = false) {
     if (busy) return
@@ -165,7 +165,7 @@ function App() {
     try {
       const reply = await bridge.run(name, body)
       if (name === 'check') {
-        offer(reply ?? '')
+        offer(reply ?? undefined)
         if (!reply && !background) tell('Up to date.')
         return
       }
@@ -192,7 +192,10 @@ function App() {
     }
   }
   useEffect(() => {
-    bridge.status(wait)
+    bridge.status((value) => {
+      if (/^Downloading \d+%$/.test(value)) wait(value)
+      else window.dispatchEvent(new CustomEvent('lucid-progress', { detail: value }))
+    })
     void bridge.run('info').then(about)
     void run('check', undefined, true)
   }, [])
@@ -229,7 +232,12 @@ function App() {
       onClick={() =>
         update
           ? ask({
-              title: 'Install version ' + update + ' and restart Lucid Admin?',
+              title:
+                'Download ' +
+                bytes(update.size) +
+                ' for version ' +
+                update.version +
+                ' and restart Lucid Admin?',
               name: 'install',
               body: {},
             })
@@ -237,7 +245,7 @@ function App() {
       }
     >
       {update ? <Download /> : <RefreshCw />}
-      {update ? 'Install ' + update : 'Version ' + info.version}
+      {update ? 'Install ' + update.version + ' · ' + bytes(update.size) : 'Version ' + info.version}
     </button>
   )
   const users = data?.users ?? [],
@@ -795,8 +803,23 @@ function App() {
       )}
       {overlay && (
         <div className="overlay">
-          <section role="dialog" aria-modal="true" key={modal}>
-            {confirm ? (
+          <section role="dialog" aria-modal="true" key={modal} className={ssh ? 'ssh' : ''}>
+            {ssh ? (
+              <Connection
+                boot={boot}
+                publishing={publishing}
+                initial={
+                  boot ? info.core : publishing ? (nodes.find((n) => n.id === chosen)?.host ?? info.core) : ''
+                }
+                close={() => (boot ? run('logout') : open(''))}
+                complete={(value) => {
+                  load(value?.upgraded ? undefined : value)
+                  open('')
+                  fail('')
+                  tell(value?.upgraded ? 'Core updated. Sign in again.' : '')
+                }}
+              />
+            ) : confirm ? (
               <>
                 <h2>{confirm.title}</h2>
                 {status}
@@ -823,20 +846,6 @@ function App() {
               <form
                 onSubmit={(e) => {
                   const f = fields(e)
-                  if (ssh) {
-                    ask({
-                      title: boot
-                        ? 'Back up data and restart the chat service? Active users will briefly disconnect.'
-                        : publishing
-                          ? 'Choose and publish a signed update on ' + f.host + '?'
-                          : mode === 'attach'
-                            ? 'Register this prepared host?'
-                            : 'Install Lucid on ' + f.host + ' and enable services?',
-                      name: 'remote',
-                      body: { ...f, mode: boot ? 'upgrade' : publishing ? 'publish' : mode },
-                    })
-                    return
-                  }
                   if (modal === 'New account') change('create', { ...f, serverId: Number(f.serverId) })
                   if (modal === 'New community') change('community', { ...f, userId: Number(f.userId) })
                   if (modal === 'Rename server') change('nodeRename', { ...f, nodeId: chosen })
@@ -849,55 +858,7 @@ function App() {
                 }}
               >
                 <h2>{boot ? 'Upgrade the Lucid core' : modal}</h2>
-                {ssh ? (
-                  <>
-                    <p>
-                      {boot
-                        ? 'This host needs the administration service. The upgrade saves a private snapshot and restarts chat. Sign in again afterwards.'
-                        : publishing
-                          ? 'Select latest.json for Lucid or admin-latest.json for the panel in the next step. The signed payload is checked before upload. This SSH account needs write access to /opt/driftcall/updates.'
-                          : 'Ubuntu 24.04 x64 · Root or passwordless sudo. Allow TCP 443 and 7881, UDP 7882. SSH credentials stay on this PC during setup.'}
-                    </p>
-                    {!boot && !publishing && (
-                      <>
-                        <label>
-                          Setup
-                          <select value={mode} onChange={(e) => choose(e.target.value)}>
-                            <option value="install">Install on a fresh machine</option>
-                            <option value="attach">Register a prepared node</option>
-                          </select>
-                        </label>
-                        <Input name="name" label="Location name" hint="Frankfurt" />
-                        <Input
-                          name="endpoint"
-                          label="Public domain or IPv4 (optional)"
-                          optional
-                          hint="Defaults to SSH host"
-                        />
-                      </>
-                    )}
-                    <div className="pair">
-                      <Input
-                        label="SSH host"
-                        name="host"
-                        value={
-                          boot
-                            ? info.core
-                            : publishing
-                              ? (nodes.find((n) => n.id === chosen)?.host ?? info.core)
-                              : ''
-                        }
-                      />
-                      <Input label="Port" name="port" type="number" value="22" />
-                    </div>
-                    <Input label="SSH user" name="username" value="root" />
-                    <Input type="password" label="Password or key passphrase" name="password" optional />
-                    <label className="check">
-                      <input name="key" type="checkbox" />
-                      Choose an SSH private key
-                    </label>
-                  </>
-                ) : modal === 'New account' ? (
+                {modal === 'New account' ? (
                   <>
                     <Input name="username" label="Username" />
                     <Input type="password" name="password" label="Initial password · 8+ characters" />
@@ -932,7 +893,7 @@ function App() {
                     Cancel
                   </button>
                   <button className="primary" disabled={!!busy}>
-                    {ssh ? 'Continue' : 'Save'}
+                    Save
                   </button>
                 </div>
               </form>

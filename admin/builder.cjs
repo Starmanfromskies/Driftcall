@@ -14,6 +14,7 @@ module.exports = {
     'remote.cjs',
     'publish.cjs',
     '*.sh',
+    'ports.py',
     'package.json',
     {
       from: '../desktop',

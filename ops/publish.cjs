@@ -19,6 +19,14 @@ if (version !== '--upload-only') {
   if (version !== require('../package.json').version) npm(['version', version, '--no-git-tag-version'])
   npm(['run', 'release:windows'])
 }
+const publisher = require('./publisher.cjs')
+if (!process.env.DRIFTCALL_DEPLOY_USER && publisher.configured()) {
+  publisher.publish(false).catch((err) => {
+    console.error(err.message)
+    process.exitCode = 1
+  })
+  return
+}
 const dir = 'release/updates'
 const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'latest.json')))
 require('../desktop/update.cjs').verify(manifest, '0.0.0')

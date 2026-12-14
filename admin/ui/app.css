@@ -515,3 +515,108 @@ progress {
   background: #ffffff24;
   border-radius: 10px;
 }
+.overlay section.ssh {
+  width: min(980px, 95vw);
+  padding: 24px 28px;
+}
+.connection h2,
+.connection h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.connection h2 svg,
+.connection h3 svg {
+  color: var(--lime);
+  width: 20px;
+}
+.connectionBody,
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.connectionBody {
+  grid-template-columns: 1.04fr 1fr;
+  gap: 28px;
+  margin-top: 22px;
+}
+.connection form[hidden] {
+  display: none;
+}
+.connection form {
+  align-self: start;
+  gap: 14px;
+}
+.connection h3 {
+  margin: 0 0 14px;
+}
+.connection textarea {
+  font:
+    12px/1.5 Consolas,
+    monospace;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  resize: vertical;
+  min-width: 0;
+  background: #131519;
+  padding: 8px;
+  width: 100%;
+}
+.connection .secret {
+  -webkit-text-security: disc;
+}
+.journal {
+  border-left: 1px solid var(--border);
+  padding-left: 22px;
+  min-width: 0;
+}
+.events {
+  background: #131519;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  min-height: 110px;
+  max-height: 450px;
+  overflow: auto;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.events > div {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 8px;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.events time {
+  font:
+    12px/1.7 Consolas,
+    monospace;
+  color: #959ca7;
+}
+.events > div:last-child span {
+  color: var(--lime);
+}
+.connection .guide,
+.connection .decision {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.connection .guide {
+  margin-top: 15px;
+}
+.journal:has(.guide button[aria-expanded='true']) .events {
+  max-height: 115px;
+}
+.connection .decision .row {
+  justify-content: flex-start;
+}
+.connection .decision {
+  align-self: start;
+}
+.connection .guide p {
+  line-height: 1.5;
+}

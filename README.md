@@ -1,6 +1,6 @@
 # Lucid (project name driftcall)
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.10 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.11 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 [Download Lucid for Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 
@@ -8,7 +8,7 @@ The four Clearwave bars beside a member's name move when you hear them speaking 
 
 ## Lucid Admin and call routing
 
-Install the separate **Lucid Admin** Windows app and sign in with the account that owns the first community. Accounts controls access, names, sessions, memberships, boosts and VIP. Communities manages invites and channels. Servers shows health, traffic, memory, disk and active rooms. Use Add server to provision a new Ubuntu media host over SSH. See [deployment and rollback](ops/README.md#lucid-admin-and-call-servers) before upgrading an existing core.
+Install the separate **Lucid Admin** Windows app and sign in with the account that owns the first community. Accounts controls access, names, sessions, memberships, boosts and VIP. Communities manages invites and channels. Servers shows health, traffic, memory, disk and active rooms. Lucid Admin 1.0.1 adds automatic port selection, service recovery, an SSH key guide and a live installation log in **Servers → Add server**. Use Lucid 1.0.11 or newer for media gateways using a custom port. See [deployment and rollback](ops/README.md#lucid-admin-and-call-servers) before upgrading an existing core.
 
 Under **Server settings → Call server**, owners and admins can prefer a location or choose Automatic. The listed milliseconds measure HTTPS reachability from this PC. During a call, the dock measures the actual media connection. Direct calls use both participants’ recent results to pick the reachable location with the lowest worst latency. Without a recent report from the other person, Lucid starts on the core. Members join a group call on its existing host.
 

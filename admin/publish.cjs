@@ -12,10 +12,10 @@ function prepare(path, updates) {
   const info = JSON.parse(manifest)
   if (!updates.verify(info, '0.0.0', admin)) throw Error('Invalid release.')
   const asset = (admin ? 'LucidAdmin' : 'Driftcall') + '-Setup-' + info.version + '.exe'
-  const full = 'Driftcall-Full-' + info.version + '.exe'
+  const full = (admin ? 'LucidAdmin-Full-' : 'Driftcall-Full-') + info.version + '.exe'
   const dir = dirname(path)
   const names = [asset]
-  if (!admin && existsSync(join(dir, full))) names.push(full)
+  if (existsSync(join(dir, full))) names.push(full)
   const files = names.map((name) => {
     const file = join(dir, name)
     const bytes = readFileSync(file)
@@ -30,7 +30,7 @@ async function publish(ssh, release, progress) {
   const { files, filename, manifest } = release
   const command = [
     'set -eu',
-    'cd /opt/driftcall/updates',
+    'if [ -f /opt/lucid-media/media-endpoint ]; then cd /opt/lucid-media/updates; else cd /opt/driftcall/updates; fi',
     'd=$(mktemp -d .stage-XXXXXXXX)',
     'cd "$d"',
     ...files.flatMap((f) => [
