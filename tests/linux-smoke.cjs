@@ -10,7 +10,13 @@ app.commandLine.appendSwitch('password-store', 'basic')
 global.fetch = async (url) => {
   assert.match(String(url), /^https:\/\/api\.github\.com\/repos\/Starmanfromskies\/Lucid\/releases\?/)
   return Response.json([
-    { tag_name: 'v99.0.0', assets: [{ name: 'Lucid-99.0.0-linux-amd64.deb', size: 123 }] },
+    {
+      tag_name: 'v99.0.0',
+      assets: [
+        { name: 'Lucid-99.0.0-linux-update.json' },
+        { name: 'Lucid-99.0.0-linux-amd64.deb', size: 123 },
+      ],
+    },
   ])
 }
 function fail(error) {
@@ -41,7 +47,10 @@ async function check() {
     console.log('Renderer reached Lucid health endpoint')
   }
   assert.equal(await run('!!document.querySelector(".auth input[name=username]")'), true)
-  assert.equal(await run('document.querySelector(".titlebar .update")?.innerText'), 'Download 99.0.0')
+  assert.match(
+    await run('document.querySelector(".titlebar .update")?.innerText'),
+    /^Install 99\.0\.0 & restart/,
+  )
   assert.equal(await run('window.drift.appSettings().then(s=>s.closeToTray)'), false)
   const file = join(temp, 'autostart/lucid-desktop.desktop')
   await run('window.drift.setAppSettings({openAtLogin:true,startHidden:true})')
@@ -60,7 +69,7 @@ async function check() {
       (await win.webContents.capturePage()).toPNG(),
     )
   console.log(
-    'Linux launch, sign-in screen, release link, keyring fallback, game observer and XDG autostart passed',
+    'Linux launch, sign-in screen, update prompt, keyring fallback, game observer and XDG autostart passed',
   )
   app.exit(0)
 }

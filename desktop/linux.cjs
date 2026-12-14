@@ -57,7 +57,8 @@ function autostart(config, executable) {
 }
 
 // Never fetch or execute a Windows installer on Linux. Only display newer
-// releases with a Linux artifact. The browser opens a fixed GitHub URL.
+// releases with a Linux artifact. Verify the signed package before installation.
+const updater = require('./linux-update.cjs')
 function newerRelease(releases, current) {
   const local = current.split('.').map(Number)
   for (const item of releases) {
@@ -84,7 +85,17 @@ async function check(version) {
     signal: AbortSignal.timeout(12000),
   })
   if (!response.ok) throw Error('Could not check Linux releases.')
-  return newerRelease(await response.json(), version)
+  const releases = await response.json()
+  const format = updater.formats[process.env.APPIMAGE ? 0 : 1]
+  return newerRelease(
+    releases.map((r) => ({
+      ...r,
+      assets: r.assets.some((a) => a.name === updater.name(r.tag_name.slice(1), 'update.json'))
+        ? r.assets.filter((a) => a.name === updater.name(r.tag_name.slice(1), format))
+        : [],
+    })),
+    version,
+  )
 }
 
 function canSaveSession(storage) {
@@ -93,4 +104,5 @@ function canSaveSession(storage) {
     storage.isEncryptionAvailable()
   )
 }
-module.exports = { autostart, loginEntry, newerRelease, check, canSaveSession }
+const install = updater.install
+module.exports = { install, autostart, loginEntry, newerRelease, check, canSaveSession }

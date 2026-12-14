@@ -72,7 +72,7 @@ function request(endpoint, resource, body, token, timeout = 10000) {
 }
 let edge,
   checking,
-  session,
+  misses = 0,
   listener,
   notify = () => {},
   sample = {},
@@ -119,7 +119,7 @@ function refresh(force = false) {
 function status() {
   return { via: edge?.host, ms: sample[edge?.host ?? host], reachable: verified }
 }
-async function choose(force = false, avoid) {
+async function choose(force = false, avoid, retry = false) {
   if (checking) return checking
   if (!force && verified && Date.now() - checked < 15000) return sample
   checking = (async () => {
@@ -133,7 +133,17 @@ async function choose(force = false, avoid) {
       tested.add(key)
       const start = performance.now()
       try {
-        const health = await request(n, '/health', null, null, 2400)
+        let health
+        try {
+          health = await request(n, '/health', null, null, 2400)
+        } catch (error) {
+          // A configured HTTPS proxy may reach a gateway even when the
+          // direct TLS handshake resets. Keep the gateway CA and NO_PROXY.
+          if (n === core || !(process.env.HTTPS_PROXY || process.env.https_proxy)) throw error
+          n = { ...n, agent: new https.Agent({ proxyEnv: process.env, keepAlive: false }) }
+          health = await request(n, '/health', null, null, 3500)
+          if (health.relay !== true) return
+        }
         const ms = Math.max(1, Math.round(performance.now() - start))
         if (health.ok || health.relay) readings[n.host] = ms
         if (n === core ? health.ok : health.relay === true)
@@ -150,6 +160,8 @@ async function choose(force = false, avoid) {
       (o) => !o.edge || !last || nodes.some((n) => n.pin === o.edge.pin && n.host === o.host),
     )
     const sorted = transport.rank(permitted, verified ? (edge?.host ?? host) : undefined)
+    const current = edge?.host ?? host
+    if (verified) sorted.sort((a, b) => Number(b.host === current) - Number(a.host === current))
     if (avoid) sorted.sort((a, b) => Number(a.host === avoid) - Number(b.host === avoid))
     let selected
     for (const candidate of sorted.slice(0, 4)) {
@@ -174,23 +186,15 @@ async function choose(force = false, avoid) {
       selected = candidate
       break
     }
-    const old = edge
-    if (selected) edge = selected.edge
-    verified = !!selected
+    const allowed = !edge || !last || nodes.some((n) => n.host === edge.host && n.pin === edge.pin)
+    misses = transport.misses(verified && allowed, current, selected?.host, misses, retry ? current : avoid)
+    if (!misses || misses >= 3) {
+      if (selected || !allowed) edge = selected?.edge
+      verified = !!selected
+      misses = 0
+    }
     checked = Date.now()
     sample = readings
-    if (session && (initial || old?.pin !== edge?.pin)) {
-      await session.setProxy(
-        edge
-          ? {
-              mode: 'fixed_servers',
-              proxyRules: '127.0.0.1:' + listener.address().port,
-              proxyBypassRules: nodes.map((n) => n.host).join(';'),
-            }
-          : { mode: 'direct' },
-      )
-      if (!initial) await session.closeAllConnections()
-    }
     notify(status())
     return sample
   })().finally(() => {
@@ -199,16 +203,30 @@ async function choose(force = false, avoid) {
   return checking
 }
 async function boot(ses, changed) {
-  session = ses
   notify = changed
   listener = await transport.bridge(core, async () => {
+    const original = edge
+    const dial = (target) => (target ? transport.tunnel(target) : transport.direct(core))
     try {
-      return await transport.tunnel(edge)
-    } catch {
-      await choose(true, edge?.host)
-      if (!edge || !verified) throw Error('Reconnect')
-      return transport.tunnel(edge)
+      return await dial(original)
+    } catch (error) {
+      // CONNECT has not succeeded yet, so no client bytes have been sent.
+      if (edge === original) await choose(true, original?.host ?? host)
+      if (edge === original || !verified) throw error
+      return dial(edge)
     }
+  })
+  // Install once. Chromium keeps its pools, chat WSS and media signalling
+  // intact while only new core sockets consult the latest route.
+  const pac =
+    'function FindProxyForURL(url,host){return host===' +
+    JSON.stringify(host) +
+    '?"PROXY 127.0.0.1:' +
+    listener.address().port +
+    '":"DIRECT"}'
+  await ses.setProxy({
+    mode: 'pac_script',
+    pacScript: 'data:application/x-ns-proxy-autoconfig;base64,' + Buffer.from(pac).toString('base64'),
   })
   await choose(true)
   const timer = setInterval(() => choose().catch(() => {}), 30000)

@@ -30,7 +30,7 @@ function tunnel(edge, timeout = 4200) {
       hostname: edge.host,
       port: edge.port,
       ca: edge.ca,
-      agent: false,
+      agent: edge.agent ?? false,
       path: '/relay',
       headers: { Connection: 'Upgrade', Upgrade: 'lucid-tls' },
     })
@@ -119,4 +119,19 @@ function rank(samples, current) {
   const cost = (s) => s.ms + (s.edge ? 12 : 0) - (s.host === current ? 20 : 0)
   return samples.filter((s) => Number.isFinite(s.ms) && s.ms > 0).sort((a, b) => cost(a) - cost(b))
 }
-module.exports = { signedDirectory, agent, tunnel, bridge, rank }
+function direct(core) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(core.port || 443, core.host)
+    socket.on('error', reject)
+    socket.setTimeout(4200, () => socket.destroy(Error('Core timeout')))
+    socket.once('connect', () => {
+      socket.setTimeout(0)
+      resolve(socket)
+    })
+  })
+}
+function misses(active, current, selected, count, failed) {
+  if (!active || current === selected || failed === current) return 0
+  return count + 1
+}
+module.exports = { direct, misses, signedDirectory, agent, tunnel, bridge, rank }

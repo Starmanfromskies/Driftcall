@@ -632,12 +632,10 @@ try {
     call.setInCall(true)
   })
   await button('Check for updates', $('.st-page')).click()
-  await button('Download for Linux').click()
-  await page.waitForFunction(
-    () => window.__harness.opened === 'https://github.com/Starmanfromskies/Lucid/releases/tag/v9.0.0',
-  )
-  assert.equal(await button('End call and install').count(), 0)
-  console.log('Linux settings and release link without interrupting an active call passed')
+  await button('Install and restart', $('.st-page')).click()
+  await button('End call and install').waitFor()
+  await button('Cancel').click()
+  console.log('Linux in-call update confirmation passed')
   assert.deepEqual(errors, [])
 } catch (error) {
   console.error(error)

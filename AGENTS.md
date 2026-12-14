@@ -52,7 +52,11 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 - Lucid 1.0.21 and Admin 1.0.2 add pre-login relay selection in [desktop/network.cjs](desktop/network.cjs), [the TLS transport](desktop/transport.cjs), [the ingress handler](server/relay.mjs) and [the restricted TURN service](server/turn/main.go). Read [rollout and tests](ops/README.md#relay-rollout) first. Preserve the core TLS pin and the new signature over the public directory. The mirror workflow writes only public host information to the separate lucid-routes branch.
 - Before building Admin, run `bash admin/build-turn.sh` from the root on a Linux host with Go 1.24+ and the pinned module files. Keep the two generated Admin inputs local. Deploy the core first. Existing Admin-managed gateways need one explicit upgrade. New installations include relay support. Avoid starting simultaneous upgrades.
 
+For every desktop version include both Linux x64 packages, their SHA256SUMS file and the matching signed Linux update JSON on GitHub. Run `npm run sign:linux` after copying the built packages into release/ on the signing workstation. Verify both signatures and digests before publishing. See [Linux updates](desktop/linux-update.cjs) and [Linux packaging](README.md#build-and-test-on-linux).
+
 ## Behavior worth preserving
+
+- Lucid 1.0.22 sets a single core-only PAC proxy on startup. Change the destination of new CONNECT sockets without flushing active chat or LiveKit sessions. Scheduled probes require three consecutive misses to abandon a verified path. A failed dial can reroute before delivering any client bytes. A configured HTTPS_PROXY can carry gateway TLS after a direct handshake failure. Preserve both certificate checks and NO_PROXY.
 
 - Linux x64 uses `npm run build:linux` on a Linux host with its own dependencies. [Linux packaging and validation](README.md#linux-x64) covers the AppImage, Debian package, SHA-256 file and Xvfb tests. Publish these to the same GitHub release as Windows. Keep Linux out of the signed Windows executable feed. `desktop/linux.cjs` handles GitHub checks, XDG startup and keyring selection. `desktop/linux-games.cjs` reads same-user executable links and Steam manifests. Keep the Linux desktop entry and WM_CLASS lowercase `lucid`.
 

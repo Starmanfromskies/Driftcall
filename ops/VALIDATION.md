@@ -1,3 +1,9 @@
+# Lucid 1.0.22
+
+- Windows and Ubuntu 24.04 under WSL each passed 80 Node tests with one platform skip. The browser suite passed including the Linux in-call install prompt. Packaged audio smoke checks passed 40 rows on each platform. Linux packaged launch and update prompt passed. Windows reconstructed the installer from 1.0.19 through 1.0.21.
+- Both Linux artifacts passed SHA-256 and Ed25519 validation. A temporary AppImage was replaced with the signed release. The Debian path matched the package listing. The system authorization, dpkg invocation and restart were simulated. Test actual upgrades on a graphical Linux desktop with the next release.
+- The Electron route test kept an existing direct WebSocket open while establishing another through the gateway using the configured HTTPS proxy. The gateway's direct TLS connection still reset on this network. STUN responded over TCP and UDP. The temporary second listener was removed. Local bridge tests kept three simultaneous streams alive across a backend change. Multi-party calls, live screen sharing and physical link loss remain field checks.
+
 # Lucid 1.0.21 and Admin 1.0.2
 
 - Windows and Ubuntu 24.04 under WSL2 each passed 77 Node tests with one platform skip. Admin passed three tests including SSH setup script checks. Both browser suites passed. An isolated core and gateway handled login, session state, messages both ways, authenticated WebSocket events and LiveKit signaling inside a pinned TLS tunnel. A modified or expired mirror failed verification.

@@ -1,6 +1,6 @@
 {
   "name": "driftcall",
-  "version": "1.0.21",
+  "version": "1.0.22",
   "private": true,
   "homepage": "https://github.com/Starmanfromskies/Lucid",
   "desktopName": "lucid.desktop",
@@ -17,6 +17,7 @@
     "format:check": "prettier --check src server desktop ops tests vite.config.mjs",
     "build": "node node_modules/electron/install.js && npm run typecheck && vite build && electron-builder --win nsis --x64 --publish never",
     "build:linux": "node node_modules/electron/install.js && npm run typecheck && vite build && electron-builder --linux AppImage deb --x64 --publish never",
+    "sign:linux": "node ops/sign-linux.cjs",
     "release:windows": "npm run build && node ops/release.cjs",
     "publish:admin": "node ops/publisher.cjs admin",
     "publish:windows": "node ops/publish.cjs"

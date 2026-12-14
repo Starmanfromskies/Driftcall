@@ -12,19 +12,28 @@ test('route preference allows small jitter, drops lost links and picks a lower l
   assert.equal(transport.rank([near, { ...direct, ms: 48 }], 'core')[0].host, 'core')
   assert.equal(transport.rank([near, unstable], 'unstable')[0].host, 'near')
 })
+test('route misses reset on recovery and allow immediate failover on socket failure', () => {
+  const misses = transport.misses
+  assert.equal(misses(true, 'core', 'relay', 0), 1)
+  assert.equal(misses(true, 'core', undefined, 1), 2)
+  assert.equal(misses(true, 'core', 'core', 2), 0)
+  assert.equal(misses(true, 'core', 'relay', 2), 3)
+  assert.equal(misses(true, 'core', 'relay', 1, 'core'), 0)
+})
 test('browser bridge serves only the core and carries data in both directions', async (t) => {
   const echo = createServer((s) => s.pipe(s)).listen(0, '127.0.0.1')
   await once(echo, 'listening')
-  let hits = 0
+  let hits = 0,
+    backend = echo
   const bridge = await transport.bridge({ host: 'core.test' }, async () => {
     hits++
-    const s = connect(echo.address().port, '127.0.0.1')
+    const s = connect(backend.address().port, '127.0.0.1')
     await once(s, 'connect')
     return s
   })
   t.after(() => {
     bridge.close()
-    echo.close()
+    if (echo.listening) echo.close()
   })
   const open = async (path) => {
     const r = request({ hostname: '127.0.0.1', port: bridge.address().port, path, method: 'CONNECT' })
@@ -38,5 +47,18 @@ test('browser bridge serves only the core and carries data in both directions', 
   client.write('test bytes')
   assert.equal(String((await once(client, 'data'))[0]), 'test bytes')
   assert.equal(hits, 1)
-  client.destroy()
+  const voice = await open('core.test:443')
+  const stream = await open('core.test:443')
+  echo.close()
+  // Existing sessions outlive the old listener. New connections use a different backend.
+  const next = createServer((s) => s.on('data', (data) => s.write('next ' + data))).listen(0, '127.0.0.1')
+  await once(next, 'listening')
+  t.after(() => next.close())
+  backend = next
+  const fresh = await open('core.test:443')
+  for (const socket of [client, voice, stream, fresh]) {
+    socket.write('alive')
+    assert.equal(String((await once(socket, 'data'))[0]), socket === fresh ? 'next alive' : 'alive')
+    socket.destroy()
+  }
 })

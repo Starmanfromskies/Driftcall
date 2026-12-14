@@ -368,7 +368,7 @@ async function start() {
   })
   handle('route', async (retry) => {
     await routing
-    if (retry) await network.choose(true, network.status().via || network.core.host)
+    if (retry) await network.choose(true, undefined, true)
     return network.status()
   })
   handle('init', async () => {
@@ -464,15 +464,18 @@ async function start() {
     selection = { source, audio: !linux && audio }
   })
   handle('check', async () => {
-    if (linux) return linux.check(app.getVersion())
-    latest = await updates.check(app.getVersion())
+    latest = await (linux || updates).check(app.getVersion())
     return latest ? { version: latest.version, size: latest.size } : null
   })
   handle('upgrade', async () => {
-    if (linux) throw Error('Download Linux packages from GitHub Releases.')
     if (updating || !latest) throw Error('Check for updates again.')
     updating = true
     try {
+      if (linux) {
+        await linux.install(latest, (n) => win.webContents.send('progress', n))
+        app.quit()
+        return
+      }
       const file = await updates.install(latest, app.getPath('temp'), (n) =>
         win.webContents.send('progress', n),
       )

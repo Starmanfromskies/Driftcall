@@ -368,6 +368,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         if (stopped || s !== current) return
         const event = JSON.parse(e.data)
         if (event.type === 'ready') {
+          if (attempt) void refresh()
           attempt = 0
           wire(true)
           setStarted(true)

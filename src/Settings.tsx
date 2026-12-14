@@ -1103,11 +1103,7 @@ function AboutSection() {
         {available ? (
           <Row
             title={'Lucid ' + available.version + ' is ready'}
-            detail={
-              linux
-                ? 'Download the Linux package from GitHub Releases.'
-                : megabytes(available.size) + ' download. Installing restarts Lucid.'
-            }
+            detail={megabytes(available.size) + ' download. Installing restarts Lucid.'}
           >
             <button
               type="button"
@@ -1116,11 +1112,7 @@ function AboutSection() {
               onClick={() => (installEndsCall() ? setConfirming(true) : void installUpdate())}
             >
               <Download size={15} />
-              {linux
-                ? 'Download for Linux'
-                : downloading
-                  ? 'Installing… ' + progress + '%'
-                  : 'Install and restart'}
+              {downloading ? 'Installing… ' + progress + '%' : 'Install and restart'}
             </button>
           </Row>
         ) : (
@@ -1134,7 +1126,7 @@ function AboutSection() {
             }
             detail={
               linux
-                ? 'Lucid checks GitHub Releases for new Linux packages.'
+                ? 'Lucid verifies Linux packages before installation. Debian may ask for authorization.'
                 : 'Lucid looks for signed updates each time it starts.'
             }
           >
