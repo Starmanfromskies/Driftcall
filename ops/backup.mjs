@@ -29,7 +29,11 @@ export async function snapshot({ db, dir, keep = 14, now = new Date() }) {
     // the chat service keeps writing meanwhile, and the copy reflects one moment.
     const source = new DatabaseSync(db, { readOnly: true })
     try {
-      await backup(source, partial, { rate: -1 })
+      // Node 24.23 requires a positive rate. Pin the WAL snapshot while counting
+      // its pages so writes after this read cannot change the size of the copy.
+      source.exec('BEGIN')
+      const { page_count } = source.prepare('PRAGMA page_count').get()
+      await backup(source, partial, { rate: Math.max(1, page_count) })
     } finally {
       source.close()
     }
