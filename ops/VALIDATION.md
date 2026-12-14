@@ -6,6 +6,10 @@ The signed 832,512-byte admin update rebuilt the 121,965,545-byte full installer
 
 Under Ubuntu 24.04 on WSL, `python3 -B admin/test_ports.py` selected ports 18002 to 18005 with occupied sockets and exclusions. A pre-existing TCP connection still exchanged data. systemd-analyze verified all four generated unit files with temporary executables. Deployment on the reported host, actual crash recovery there, firewall reachability and a two-network media call still require validation. These checks do not determine the reason for the earlier generic preflight error.
 
+A temporary Ubuntu user service with the same restart and timer policy restarted after process exit. After a manual stop it came back on the next timer tick, measured at 32 seconds. This check used a persistent unit definition for the duration of the test. A transient service created with --collect was unloaded on stop and could not be restarted by name. All temporary units were cleaned up.
+
+The Windows publisher uploaded both signed feeds with the restricted key. Both live manifests, the two full installers, both compact payloads and all three GitHub v1.0.11 assets were downloaded and verified. The Admin fallback executable also passed --verify-full. The installed Admin version reached 1.0.1 and the new local installer cache matched the full SHA-256. GitHub CI passed on retry after an intermittent Vite WebSocket connection error. The fixture now disables Vite's WebSocket server and client and passed two local runs with external connections still blocked.
+
 The previous 1.0.10 core was upgraded successfully, with healthy /health and /routes. Both previous signed feeds and public 1.0.10 assets were downloaded and verified. The 1.0.11 client uses that same core contract.
 
 # Lucid Admin 1.0.0 and Lucid 1.0.10 local validation

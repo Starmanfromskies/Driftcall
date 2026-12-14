@@ -13,7 +13,7 @@ const executablePath = [
 if (!executablePath) throw Error('Set DRIFTCALL_BROWSER to your Chromium executable.')
 const browser = await chromium.launch({ executablePath, headless: true })
 const server = await createServer({
-  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+  server: { host: '127.0.0.1', port: 0, hmr: false, ws: false, watch: null },
   logLevel: 'error',
 })
 try {
