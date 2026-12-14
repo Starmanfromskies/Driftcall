@@ -178,7 +178,10 @@ export function createStore(config, events) {
     const now = Date.now()
     let record = failures.get(key)
     if (!record || record.until <= now) {
-      if (failures.size >= 10000) for (const [k, r] of failures) if (r.until <= now) failures.delete(k)
+      if (failures.size >= 10000) {
+        for (const [k, r] of failures) if (r.until <= now) failures.delete(k)
+        while (failures.size >= 10000) failures.delete(failures.keys().next().value)
+      }
       failures.set(key, (record = { count: 0, until: now + FAILURE_WINDOW }))
     }
     if (record.count >= MAX_FAILURES) {
@@ -228,6 +231,12 @@ export function createStore(config, events) {
     let userId
     if (registration) {
       const invite = text(body.invite, 256)
+      const firstCheck = !get('SELECT id FROM servers LIMIT 1')
+      requireValue(
+        firstCheck ? invite === config.INVITE : get('SELECT id FROM servers WHERE invite=?', invite),
+        'Invalid invite code.',
+      )
+      requireValue(!get('SELECT id FROM users WHERE username=?', username), 'Username already in use.', 409)
       const salt = random(16)
       const hash = await hashPassword(password, salt, 64)
       userId = transaction(() => {
@@ -592,16 +601,24 @@ export function createStore(config, events) {
     switch (action) {
       case 'admin':
         return control.admin(session, body)
-      case 'logout':
+      case 'logout': {
         run('DELETE FROM sessions WHERE hash=?', session.hash)
+        const remaining = get('SELECT 1 FROM sessions WHERE userId=? AND expires>?', me, Date.now())
         events.logout(session.hash)
+        if (!remaining) {
+          const voiceId = events.presence(me).voice?.voiceId
+          if (voiceId) events.kick(me, [voiceId])
+        }
         return
+      }
       case 'logoutAll': {
         const hashes = transaction(() => {
           const rows = all('SELECT hash FROM sessions WHERE userId=?', me)
           run('DELETE FROM sessions WHERE userId=?', me)
           return rows
         })
+        const voiceId = events.presence(me).voice?.voiceId
+        if (voiceId) events.kick(me, [voiceId])
         for (const { hash } of hashes) events.logout(hash)
         return
       }

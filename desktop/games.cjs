@@ -157,7 +157,13 @@ function observe(custom, emit) {
     '}',
   ].join('\n')
   const p = spawn(
-    path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    path.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    ),
     ['-NoProfile', '-NonInteractive', '-Command', script],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
   )
@@ -172,7 +178,9 @@ function observe(custom, emit) {
         dirs = catalog({
           steam: obj.steam,
           gog: (obj.gog || []).map((g) => ({ path: g.path, name: g.gameName })),
-          epic: path.join(process.env.ProgramData, 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests'),
+          epic: process.env.ProgramData
+            ? path.join(process.env.ProgramData, 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')
+            : '',
         })
     } catch {}
   })

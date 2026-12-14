@@ -11,13 +11,28 @@ export function micOptions(prefs: Capture) {
   }
 }
 
-// Chromium can resolve applyConstraints while keeping the old filter. Never
-// send a system-suppressed stream through a second neural suppression pass.
+// Chromium can resolve applyConstraints while keeping the old filter, or drop
+// echo cancellation across device switches. Never send a system-suppressed
+// stream through a second neural suppression pass, and reacquire if AEC turned off.
 export async function syncMicMode(track: LocalAudioTrack, prefs: Capture) {
-  const actual = track.getSourceTrackSettings().noiseSuppression
+  const actual = track.getSourceTrackSettings()
   const wanted = prefs.noiseMode === 'system'
-  if (actual === undefined || actual === wanted) return
-  await track.restartTrack({ ...micOptions(prefs), noiseSuppression: { exact: wanted } })
+  const wrongNoise = actual.noiseSuppression !== undefined && actual.noiseSuppression !== wanted
+  const missingEcho = actual.echoCancellation === false
+  if (!wrongNoise && !missingEcho) return
+  const next = {
+    ...micOptions(prefs),
+    ...(wrongNoise ? { noiseSuppression: { exact: wanted } } : {}),
+  }
+  if (missingEcho) {
+    try {
+      await track.restartTrack({ ...next, echoCancellation: { exact: true } })
+      return
+    } catch {
+      // Fall back if the capture device rejects an exact echoCancellation constraint.
+    }
+  }
+  await track.restartTrack(next)
 }
 
 // LiveKit owns the capture track and AudioContext, including re-acquisition

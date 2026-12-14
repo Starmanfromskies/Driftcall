@@ -31,12 +31,15 @@ app.setName('Lucid')
 if (linux) app.enableSandbox()
 // Keep the existing account, preferences, Chromium storage and single-instance lock.
 const profile = path.join(app.getPath('appData'), linux ? 'lucid' : 'Driftcall')
-fs.mkdirSync(profile, { recursive: true })
+fs.mkdirSync(profile, { recursive: true, ...(linux ? { mode: 0o700 } : {}) })
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.on('window-all-closed', () => app.quit())
 if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? appId : appId + '.dev')
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
+// Route Chromium's AEC through the audio service so Web Audio playback
+// (webAudioMix, Soundboard and cues) is cancelled on open microphones.
+app.commandLine.appendSwitch('enable-features', 'ChromeWideEchoCancellation')
 let win,
   splash,
   tray,
@@ -99,13 +102,20 @@ function updateTray(state = {}) {
   if (key === lastMenuKey) return
   lastMenuKey = key
   // Keep call and capture timers responsive even in the tray.
-  if (!win.webContents.isDestroyed() && win.webContents.getBackgroundThrottling() === !!inCall)
+  if (
+    win &&
+    !win.isDestroyed() &&
+    !win.webContents.isDestroyed() &&
+    win.webContents.getBackgroundThrottling() === !!inCall
+  )
     win.webContents.setBackgroundThrottling(!inCall)
 
   const send = (action) => () => {
     if (action === 'settings' || action === 'show-call') showWindow()
-    win.webContents.send('tray-action', action)
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send('tray-action', action)
   }
+  if (!tray || tray.isDestroyed()) return
   const { items, tooltip } = trayMenu(state, menuIcons, showWindow, send, () => app.quit())
   tray.setToolTip(tooltip)
   tray.setContextMenu(Menu.buildFromTemplate(items))
@@ -133,7 +143,12 @@ async function start() {
     .catch(() => {})
   // Limit the renderer's dynamic connect-src to pinned Lucid hosts.
   ses.webRequest.onBeforeRequest((details, done) => {
-    const url = new URL(details.url)
+    let url
+    try {
+      url = new URL(details.url)
+    } catch {
+      return done({ cancel: true })
+    }
     if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return done({})
     const endpoint = network.lookup(url.hostname)
     done({
@@ -394,8 +409,17 @@ async function start() {
   })
   handle('copy', (text) => clipboard.writeText(text))
   function refreshTrayArt() {
-    if (!trayArt || tray.isDestroyed()) return
+    if (!trayArt || !tray || tray.isDestroyed()) return
     const { frames, muted, idle, menu } = trayArt
+    if (
+      !Array.isArray(frames) ||
+      !frames.length ||
+      frames.length > 60 ||
+      typeof muted !== 'string' ||
+      typeof idle !== 'string' ||
+      frames.some((data) => typeof data !== 'string')
+    )
+      return
     const size = Math.round(16 * screen.getPrimaryDisplay().scaleFactor)
     const raster = (data, width = size) =>
       nativeImage.createFromDataURL(data).resize({ width, height: width, quality: 'best' })
@@ -471,14 +495,15 @@ async function start() {
     if (updating || !latest) throw Error('Check for updates again.')
     updating = true
     try {
+      const sendProgress = (n) => {
+        if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('progress', n)
+      }
       if (linux) {
-        await linux.install(latest, (n) => win.webContents.send('progress', n))
+        await linux.install(latest, sendProgress)
         app.quit()
         return
       }
-      const file = await updates.install(latest, app.getPath('temp'), (n) =>
-        win.webContents.send('progress', n),
-      )
+      const file = await updates.install(latest, app.getPath('temp'), sendProgress)
       // The compact updater and NSIS show their own progress and prompts, so keep them visible.
       const child = spawn(file, [], { detached: true, stdio: 'ignore', windowsHide: false })
       await new Promise((resolve, reject) => {

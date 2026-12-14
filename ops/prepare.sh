@@ -11,7 +11,12 @@ usage() {
   exit 2
 }
 [ $# -ge 1 ] || usage
+test "$(id -u)" = 0
 IP="$1"
+if ! [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || ! awk -F. '($1<=255 && $2<=255 && $3<=255 && $4<=255){exit 0}{exit 1}' <<<"$IP"; then
+  echo "The first argument must be an IPv4 address." >&2
+  exit 2
+fi
 shift
 deploy_key=''
 firewall=0

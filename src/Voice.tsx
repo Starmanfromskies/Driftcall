@@ -111,6 +111,7 @@ function Sound({
   const ref = useRef<HTMLAudioElement>(null)
   useEffect(() => {
     const audio = ref.current!
+    audio.muted = true
     track.setWebAudioPlugins(enhance(context, enhancement))
     track.attach(audio)
     return () => {
@@ -127,7 +128,7 @@ function Sound({
         if (e.name === 'NotAllowedError') blocked('Click to enable voice playback.')
       })
     }
-  }, [track, volume, muted, blocked])
+  }, [track, volume, muted, blocked, enhancement])
   useEffect(() => {
     let active = true
     const audio = ref.current!
@@ -686,6 +687,13 @@ export default function Voice({
     // Defer the network operation through React's development mount/unmount pass.
     const start = window.setTimeout(async () => {
       try {
+        const sink = getPreferences().output
+        const sinkContext = audioContext as AudioContext & { setSinkId?: (id: string) => Promise<void> }
+        if (!disposed && sink && sinkContext.setSinkId)
+          await sinkContext.setSinkId(sink).catch(() => {
+            if (!disposed) setProblem('Selected speakers unavailable.')
+          })
+        if (disposed) return
         const ice = turn ? 'turn:' + turn.host + ':' + turn.port : undefined
         await client.connect(
           url,
@@ -705,7 +713,6 @@ export default function Voice({
               }
             : undefined,
         )
-        const sink = getPreferences().output
         if (!disposed && sink)
           await client
             .switchActiveDevice('audiooutput', sink)
@@ -806,6 +813,11 @@ export default function Voice({
         }
         pendingMic.current = track as LocalAudioTrack
         try {
+          await syncMicMode(track as LocalAudioTrack, prefs)
+          if (cancelled || room.state !== ConnectionState.Connected) {
+            track.stop()
+            return
+          }
           await setInputVolume(track as LocalAudioTrack, prefs.inputVolume, prefs)
           if (cancelled || room.state !== ConnectionState.Connected) {
             track.stop()
@@ -841,7 +853,8 @@ export default function Voice({
     if (next.output !== old.output) await room.switchActiveDevice('audiooutput', next.output)
     if (mic && next.input !== old.input)
       await room.switchActiveDevice('audioinput', next.input || 'default', !!next.input)
-    if (mic && next.noiseMode !== old.noiseMode && !mic.isMuted) await syncMicMode(mic, next)
+    if (mic && (next.noiseMode !== old.noiseMode || next.input !== old.input) && !mic.isMuted)
+      await syncMicMode(mic, next)
     if (mic && (next.inputVolume !== old.inputVolume || next.noiseMode !== old.noiseMode))
       await setInputVolume(mic, next.inputVolume, next)
     if (webcam && old.camera !== next.camera) await webcam.setDeviceId(next.camera || 'default')
@@ -949,7 +962,7 @@ export default function Voice({
         true,
         {
           resolution: { width, height, frameRate: fps },
-          audio: systemAudio,
+          audio: systemAudio ? { restrictOwnAudio: true } : false,
           systemAudio: systemAudio ? 'include' : 'exclude',
           contentHint: options.priority === 'motion' ? 'motion' : 'detail',
         },

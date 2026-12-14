@@ -1,7 +1,7 @@
 import { Clearwave } from './Clearwave'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState } from 'react'
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Route, Minus, Square, X, ArrowRight, Download, RefreshCw, Eye, EyeOff } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './app.css'
@@ -354,4 +354,25 @@ export function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<Launch>{!bridge.waitForScreen && <App />}</Launch>)
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="loading">
+        Something went wrong in Lucid.
+        <button className="primary" onClick={() => location.reload()}>
+          Reload
+        </button>
+      </div>
+    )
+  }
+}
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <Launch>{!bridge.waitForScreen && <App />}</Launch>
+  </ErrorBoundary>,
+)

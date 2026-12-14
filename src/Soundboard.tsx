@@ -143,10 +143,10 @@ export default function Soundboard({
       }
     }
     try {
-      if (mix.current.output)
-        await (ctx as AudioContext & { setSinkId: (id: string) => Promise<void> }).setSinkId(
-          mix.current.output,
-        )
+      const sinkCtx = ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> }
+      if (mix.current.output && sinkCtx.setSinkId) await sinkCtx.setSinkId(mix.current.output)
+      if (active.get(id)?.ctx !== ctx) return
+      if (ctx.state === 'suspended') await ctx.resume()
       if (active.get(id)?.ctx !== ctx) return
       const source = ctx.createBufferSource()
       source.buffer = audioBuffer(ctx, bytes)

@@ -153,7 +153,7 @@ export function start(config) {
       for (const ws of wss.clients) {
         if (ws.session?.userId === uid && channelIds.includes(ws.voice?.voiceId)) {
           ws.voice = null
-          ws.send(JSON.stringify({ type: 'disconnected' }))
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'disconnected' }))
         }
       }
       store.fleet.moderate(uid, channelIds)
@@ -219,19 +219,27 @@ export function start(config) {
       const channelId = event?.channelId
       if (event?.type === 'game') {
         const name = typeof event.name === 'string' ? event.name.trim().slice(0, 100) : ''
-        if (name && (/[\x00-\x1f\\/]/.test(name) || (ws.game && Date.now() - ws.game.since < 3000))) return
+        if (name && /[\x00-\x1f\\/]/.test(name)) return
         if (name === (ws.game?.name ?? '')) return
+        const now = Date.now()
+        if (name && ws.lastGame && now - ws.lastGame < 3000) return
+        ws.lastGame = now
         ws.game = name
           ? {
               name,
-              since: Date.now(),
+              since: now,
               total: Number.isSafeInteger(event.total) ? Math.max(0, Math.min(event.total, 3153600000)) : 0,
             }
           : undefined
         changed()
         return
       }
-      if (event?.type === 'pings' && event.pings) {
+      if (
+        event?.type === 'pings' &&
+        event.pings &&
+        typeof event.pings === 'object' &&
+        !Array.isArray(event.pings)
+      ) {
         ws.pings = event.pings
         ws.measured = Date.now()
         return

@@ -31,11 +31,16 @@ module.exports = async function download(messageId, destination, token, progress
     throw Error('Could not download the attachment.')
   }
   const size = Number(stream.headers['content-length'])
+  if (!Number.isSafeInteger(size) || size <= 0) {
+    stream.resume()
+    throw Error('Invalid attachment size.')
+  }
   let count = 0,
     last = -1
   try {
     stream.on('data', (chunk) => {
       count += chunk.length
+      if (count > size) return stream.destroy(Error('Unexpected download size.'))
       const n = Math.floor((100 * count) / size)
       if (n !== last) {
         last = n

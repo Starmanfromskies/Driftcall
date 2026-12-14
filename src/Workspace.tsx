@@ -366,7 +366,12 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       }
       s.onmessage = (e) => {
         if (stopped || s !== current) return
-        const event = JSON.parse(e.data)
+        let event
+        try {
+          event = JSON.parse(e.data)
+        } catch {
+          return
+        }
         if (event.type === 'ready') {
           if (attempt) void refresh()
           attempt = 0
@@ -546,6 +551,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     return () => window.removeEventListener('drift-profile', show)
   }, [state, server?.id, watch, callServer?.id])
   function leave() {
+    const { status, call } = latest.current
     if (status.connected && !status.deafened) playCue('leave')
     setMenu(undefined)
     if (call?.channel.type === 'dm') ignore((ids) => [...ids, call.channel.id])
@@ -598,7 +604,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         channel.type === 'dm' &&
         !reconnect &&
         !same &&
-        !latest.current.state?.users.some((u) => u.id !== me?.id && u.voiceId === channel.id)
+        !latest.current.state?.users.some(
+          (u) => u.id !== latest.current.state?.me && u.voiceId === channel.id,
+        )
       changeCall({
         channel,
         token,
@@ -620,8 +628,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     }
   }
   function reconnect() {
-    const { call } = latest.current
-    if (call) void join(liveChannel?.id === call.channel.id ? liveChannel : call.channel, true)
+    const { call, state } = latest.current
+    if (!call) return
+    const fresh = state?.servers.flatMap((s) => s.channels).find((c) => c.id === call.channel.id)
+    void join(fresh ?? call.channel, true)
   }
   function navigate(sid: number, cid?: number) {
     setMenu(undefined)

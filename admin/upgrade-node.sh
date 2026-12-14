@@ -62,7 +62,13 @@ install -m 0644 server/*.mjs "$base/server/"
 install -m 0755 lucid-turn "$base/lucid-turn"
 install -m 0600 turn.env "$base/turn.env"
 install -m 0644 lucid-turn.service "$unit"
-if [ "$prior" = 0 ]; then printf '\nTURN_PORT=%s\n' "$turn" >>"$base/service.env"; fi
+if [ "$prior" = 0 ]; then
+  printf '\nTURN_PORT=%s\n' "$turn" >>"$base/service.env"
+  recover=/etc/systemd/system/lucid-recover.service
+  if [ -f "$recover" ] && ! grep -Fq 'lucid-turn.service' "$recover"; then
+    sed -i 's/lucid-gateway\.service$/lucid-gateway.service lucid-turn.service/' "$recover"
+  fi
+fi
 systemctl daemon-reload
 systemctl enable lucid-turn.service
 systemctl restart lucid-turn.service

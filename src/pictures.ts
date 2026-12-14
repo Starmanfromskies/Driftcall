@@ -235,7 +235,8 @@ export function usePicture(id?: string) {
   }, [id, local])
   if (!id) return undefined
   if (local) return id
-  return loaded?.id === id ? loaded.url : peek(id)
+  void loaded
+  return peek(id)
 }
 
 export async function uploadPicture(data: string) {
