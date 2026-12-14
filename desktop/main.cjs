@@ -21,7 +21,7 @@ const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
 const { trayAnimator } = require('./tray.cjs')
-const { host, pin } = require('./host.json')
+const network=require('./network.cjs')
 app.setName('Lucid')
 // Keep the existing account, preferences, Chromium storage and single-instance lock.
 const profile = path.join(app.getPath('appData'), 'Driftcall')
@@ -100,11 +100,21 @@ async function start() {
   settings = appSettings.load(settingsFile)
   const ses = session.defaultSession
   await ses.setProxy({ mode: 'direct' })
+  network.init(folder)
+  // Limit the renderer's dynamic connect-src to pinned Lucid hosts.
+  ses.webRequest.onBeforeRequest((details,done)=>{
+    const url=new URL(details.url)
+    if(!['http:','https:','ws:','wss:'].includes(url.protocol))return done({})
+    const endpoint=network.lookup(url.hostname)
+    done({cancel:!endpoint||!!url.port||!['https:','wss:'].includes(url.protocol)||
+      (endpoint!==network.core&&!/^\/rtc(?:\/|$)/.test(url.pathname))})
+  })
   ses.setCertificateVerifyProc(({ hostname, certificate }, done) => {
-    if (hostname !== host) return done(-3)
+    const endpoint=network.lookup(hostname)
+    if (!endpoint) return done(-2)
     try {
       const cert = new crypto.X509Certificate(certificate.data)
-      return done(cert.fingerprint256 === pin ? 0 : -2)
+      return done(cert.fingerprint256 === endpoint.pin ? 0 : -2)
     } catch {
       return done(-2)
     }
@@ -186,6 +196,7 @@ async function start() {
     const login = app.getLoginItemSettings({ path: file, args })
     return { ...settings, openAtLogin: login.executableWillLaunchAtLogin ?? login.openAtLogin }
   }
+  handle('probeNodes',network.probe)
   handle('appSettings', currentSettings)
   handle('setAppSettings', (changes) => {
     const next = appSettings.merge(settings, changes)

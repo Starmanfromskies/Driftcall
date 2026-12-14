@@ -15,7 +15,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react'
-import type { Server, StreamQuality, User } from './model'
+import type { MediaNode,Server, StreamQuality, User } from './model'
 import { StreamQualityFields } from './StreamQualityFields'
 import { sameStream, streamPresets } from './streamQuality'
 import { localStreamQuality } from './Voice'
@@ -55,6 +55,9 @@ type Props = {
   me: number
   // Users with this server's profile overrides applied.
   users: User[]
+  nodes?:MediaNode[]
+  pings:Record<number,number>
+  refreshPings:()=>void
   ping: number | null
   busy: boolean
   error: string
@@ -70,7 +73,7 @@ export default function ServerSettings({
   owner,
   me,
   users,
-  ping,
+  ping,nodes,pings,refreshPings,
   busy,
   error,
   save,
@@ -113,6 +116,7 @@ export default function ServerSettings({
   }
   const [local] = useState(localStreamQuality)
   const [name, rename] = useState<string>()
+  const [region,setRegion]=useState<number>()
   const [rate, setRate] = useState<number>()
   const [share, setShare] = useState<StreamQuality | null>()
   const [all, setAll] = useState(false)
@@ -124,6 +128,7 @@ export default function ServerSettings({
   const custom = rooms.filter((c) => c.usesServerBitrate === false)
   const applyAll = all && custom.length > 0
   const changes: Record<string, unknown> = {}
+  if(region!==undefined&&region!==(server.nodeId??-1))changes.nodeId=region
   if (name !== undefined && name.trim() !== server.name) changes.name = name.trim()
   if (bitrate !== baseline.audioBitrate) changes.audioBitrate = bitrate
   if (!sameStream(stream, baseline.stream)) changes.stream = stream
@@ -188,6 +193,19 @@ export default function ServerSettings({
                 voice {rooms.length === 1 ? 'channel' : 'channels'}
               </span>
             </div>
+            {nodes?.length&&<section aria-label="Call server">
+              <div className="sq-heading"><Signal/><h3>Call server</h3>
+                <label className="sq-rate">Location
+                  <select aria-label="Call server" value={region??server.nodeId??-1} onChange={e=>setRegion(Number(e.target.value))}>
+                    <option value={-1}>Automatic</option>
+                    {nodes.map(n=><option key={n.id} value={n.id}>{n.name} · {!n.online?'Offline':pings[n.id]?pings[n.id]+' ms':'Unreachable'}</option>)}
+                  </select>
+                </label>
+              </div>
+              <p>New calls use the preferred server when reachable. Live rooms stay together. Latency is measured from this PC.</p>
+              <div className="sq-nodes">{nodes.map(n=><span key={n.id}>{n.name} <strong>{!n.online?'Offline':pings[n.id]?pings[n.id]+' ms':'—'}</strong></span>)}
+              <button type="button" className="secondary" onClick={refreshPings}>Refresh</button></div>
+            </section>}
             <section aria-label="Voice quality">
               <div className="sq-heading">
                 <AudioLines />

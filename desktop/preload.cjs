@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('drift', {
   ...Object.fromEntries(
     [
       'init',
+      'probeNodes',
       'session',
       'copy',
       'sources',

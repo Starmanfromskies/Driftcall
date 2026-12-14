@@ -42,7 +42,9 @@ export type StreamQuality = {
   mbps: number
   priority: 'motion' | 'detail'
 }
+export type MediaNode={id:number;name:string;host?:string;online:boolean}
 export type Server = {
+  nodeId?:number
   protected?: boolean
   id: number
   name: string
@@ -53,6 +55,7 @@ export type Server = {
   quality?: { audioBitrate: number; stream: StreamQuality | null }
 }
 export type State = {
+  nodes?:MediaNode[]
   me: number
   ownerId: number
   canShare: boolean

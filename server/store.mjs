@@ -1,3 +1,5 @@
+import { fleet as createFleet } from './fleet.mjs'
+import { administration } from './admin.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -193,7 +195,11 @@ export function createStore(config, events) {
     return !!user && timingSafeEqual(user.hash, hash)
   }
 
-  async function login(body, registration) {
+  const context={db,get,run,all,transaction,events,looks,id,text,random,requireValue,api,member,createServer,failures,config}
+  const fleet=createFleet(context)
+  const control=administration({...context,fleet})
+  const suspended=uid=>get('SELECT 1 FROM suspended WHERE userId=?',uid)
+  async function login(body, registration, panel=false) {
     const username = text(body.username, 32, 2)
     requireValue(/^[a-zA-Z0-9._-]+$/.test(username), 'Use letters A–Z, numbers, a dot, dash or underscore.')
     const { password } = body
@@ -235,11 +241,14 @@ export function createStore(config, events) {
         401,
       )
       succeeded()
+      requireValue(!suspended(user.id),'Account suspended.',403)
+      if(panel)requireValue(user.id===control.owner(),'Only the current Lucid owner can sign in.',403)
       userId = user.id
     }
     const token = random()
     run('DELETE FROM sessions WHERE expires<=?', Date.now())
-    run('INSERT INTO sessions VALUES(?,?,?)', digest(token), userId, Date.now() + 90 * 86400000)
+    run('INSERT INTO sessions VALUES(?,?,?)', digest(token), userId, Date.now() + (panel?8*3600000:90*86400000))
+    if(panel)run('INSERT INTO admin_sessions VALUES(?)',digest(token))
     return { token }
   }
 
@@ -274,7 +283,7 @@ export function createStore(config, events) {
   // Media signaling for a direct call also stops while either side blocks the other.
   function voiceAccess(uid, cid) {
     const c = access(uid, cid)
-    if (c && c.type !== 'text' && !blockedChannel(c)) return c
+    if (c && c.type !== 'text' && !blockedChannel(c)&&!suspended(uid)) return c
   }
   const voiceChannels = (sid) =>
     all("SELECT id FROM channels WHERE type='voice' AND serverId=?", sid).map((c) => c.id)
@@ -306,6 +315,7 @@ export function createStore(config, events) {
     for (const server of servers) {
       if (server.id === firstServer) server.protected = true
       const quality = get('SELECT audioBitrate,stream FROM server_quality WHERE serverId=?', server.id)
+      server.nodeId=fleet.route(server.id)
       server.quality = {
         audioBitrate: quality?.audioBitrate ?? 64,
         stream: JSON.parse(quality?.stream ?? 'null'),
@@ -355,7 +365,7 @@ export function createStore(config, events) {
         ...(visible && voice),
       }
     })
-    return looks.decorate(me, { me, users, servers, dms, friends, incoming, outgoing, blocked: blocks })
+    return looks.decorate(me, { me, users, servers, dms, friends, incoming, outgoing, blocked: blocks, nodes:fleet.publicNodes() })
   }
 
   // One reaction query per page. Within a message the order matches the
@@ -540,6 +550,7 @@ export function createStore(config, events) {
     const { userId: me } = session
     let result = {}
     switch (action) {
+      case 'admin':return control.admin(session,body)
       case 'logout':
         run('DELETE FROM sessions WHERE hash=?', session.hash)
         events.logout(session.hash)
@@ -609,6 +620,7 @@ export function createStore(config, events) {
         const sid = id(body.serverId)
         admin(me, sid)
         transaction(() => {
+          if(body.nodeId!==undefined)fleet.setRoute(sid,body.nodeId)
           if (body.name !== undefined) run('UPDATE servers SET name=? WHERE id=?', text(body.name), sid)
           if (body.audioBitrate !== undefined || body.stream !== undefined)
             run('INSERT OR IGNORE INTO server_quality(serverId) VALUES(?)', sid)
@@ -709,7 +721,7 @@ export function createStore(config, events) {
         const sid = id(body.serverId),
           uid = id(body.userId)
         requireValue(member(me, sid) === 'owner', 'Only the server owner can transfer ownership.', 403)
-        requireValue(uid !== me && member(uid, sid), 'Choose a member of this server.')
+        requireValue(uid !== me && !suspended(uid) && member(uid, sid), 'Choose a member of this server.')
         transaction(() => {
           run("UPDATE members SET role='owner' WHERE serverId=? AND userId=?", sid, uid)
           run("UPDATE members SET role='admin' WHERE serverId=? AND userId=?", sid, me)
@@ -827,13 +839,14 @@ export function createStore(config, events) {
         requireValue(c.type !== 'text', 'Select a voice channel.')
         requireValue(!blockedChannel(c), 'You cannot call this user.', 403)
         const { displayName } = get('SELECT displayName FROM users WHERE id=?', me)
-        const token = new AccessToken(config.LK_KEY, config.LK_SECRET, {
+        const route=fleet.select(me,c,body.pings)
+        const token = new AccessToken(route.lk, route.secret, {
           identity: String(me),
           name: displayName,
           ttl: '5m',
         })
         token.addGrant({ roomJoin: true, room: `channel-${c.id}`, canPublish: true, canSubscribe: true })
-        return { token: await token.toJwt() }
+        return { token: await token.toJwt(),host:route.host,nodeId:route.node }
       }
       default:
         throw new RequestError('Unknown action.', 404)
@@ -851,6 +864,7 @@ export function createStore(config, events) {
     return { size: file.size, path: join(storage, file.storageKey) }
   }
   return {
+    fleet,
     login,
     authenticate,
     api,
@@ -861,6 +875,6 @@ export function createStore(config, events) {
     reserveUpload,
     download,
     send,
-    close: () => db.close(),
+    close: () => {fleet.close();db.close()},
   }
 }

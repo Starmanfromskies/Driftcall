@@ -309,3 +309,4 @@
   flex-shrink: 0;
   padding: 5px 8px;
 }
+.sq-nodes{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px}.sq-nodes strong{color:var(--green)} .sq-nodes button{margin-left:auto} .sq-dialog .sq-rate select{max-width:245px}

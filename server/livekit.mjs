@@ -38,7 +38,7 @@ export function livekit(config, store) {
       if (!token || params.getAll('access_token').length !== 1) throw Error()
       const claims = await verify.verify(token)
       const channelId = Number(/^channel-(\d+)$/.exec(claims.video?.room)?.[1])
-      if (!claims.video?.roomJoin || !channelId || !store.voiceAccess(Number(claims.sub), channelId))
+      if (!claims.video?.roomJoin || !channelId || !(await store.voiceAccess(Number(claims.sub), channelId)))
         throw Error()
     } catch {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')

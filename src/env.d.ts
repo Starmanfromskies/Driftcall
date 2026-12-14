@@ -21,6 +21,7 @@ interface Window {
     download(id: number, name: string, token: string): Promise<void>
     transferProgress(cb: (id: number, percent: number) => void): () => void
     open(url: string): Promise<void>
+    probeNodes?():Promise<Record<string,number>>
     init(): Promise<{ version: string; token: string; invite: string }>
     session(token: string): Promise<void>
     copy(text: string): Promise<void>
