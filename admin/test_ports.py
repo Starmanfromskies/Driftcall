@@ -23,6 +23,7 @@ class InstallerTests(unittest.TestCase):
             peer.settimeout(2)
             chosen = select_ports([443, 18001])
             self.assertEqual(len(set(chosen)), 4)
+            self.assertNotIn(select_ports(chosen, True)[0], chosen)
             self.assertTrue(all(18002 <= port < 30000 for port in chosen))
             before.sendall(b"still connected")
             self.assertEqual(peer.recv(100), b"still connected")

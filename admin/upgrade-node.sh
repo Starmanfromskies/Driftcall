@@ -1,0 +1,81 @@
+# Upgrade only Admin-managed nodes. Keep the existing LiveKit process and keys.
+set -euo pipefail
+stage=preflight
+trap 'echo "Failed at $stage" >&2' ERR
+echo LUCID_STEP preflight >&2
+test "$(id -u)" = 0
+test "$(uname -m)" = x86_64
+exec 8>/run/lucid-media-install.lock
+flock -n 8
+base=/opt/lucid-media
+unit=/etc/systemd/system/lucid-turn.service
+test "$(cat "$base/media-endpoint")" = "$endpoint"
+grep -Fxq "CORE=$core" "$base/service.env"
+cmp "$base/core.crt" core.crt
+cmp "$base/server/package-lock.json" server/package-lock.json
+for file in server/*.mjs; do "$base/runtime/bin/node" --check "$file"; done
+read -r gateway signaling tcp udp < "$base/ports"
+ip=$(getent ahostsv4 "$endpoint" | awk 'NR==1 {print $1}')
+test -n "$ip"
+turn=$(sed -n 's/^TURN_PORT=//p' "$base/service.env")
+prior=0
+if [ -z "$turn" ]; then
+  test ! -e "$unit" && test ! -L "$unit" || exit 1
+  test "$(systemctl show lucid-turn.service -p LoadState --value)" = not-found
+  test ! -e "$base/lucid-turn"
+  test ! -e "$base/turn.env"
+  turn=$(python3 ports.py --relay "$sshport" "$gateway" "$signaling" "$tcp" "$udp")
+else
+  test -f "$unit"
+  grep -Fxq "ExecStart=$base/lucid-turn" "$unit"
+  prior=1
+fi
+stage_turn "$base/service.env" "$base/runtime/bin/node"
+stage=backup
+echo LUCID_STEP backup >&2
+save=$(mktemp -d /var/backups/lucid-relay-XXXXXXXX)
+cp -a "$base/server" "$base/service.env" "$save/"
+if [ "$prior" = 1 ]; then cp -a "$unit" "$base/lucid-turn" "$base/turn.env" "$save/"; fi
+rollback(){
+  trap - ERR HUP INT TERM
+  set +e
+  echo "Failed at $stage" >&2
+  systemctl stop lucid-turn.service
+  cp -a "$save/server/." "$base/server/"
+  cp -a "$save/service.env" "$base/"
+  if [ "$prior" = 1 ]; then
+    cp -a "$save/lucid-turn" "$save/turn.env" "$base/"
+    cp -a "$save/lucid-turn.service" "$unit"
+  else
+    systemctl disable lucid-turn.service
+    rm -f -- "$unit" "$base/lucid-turn" "$base/turn.env" "$base/server/relay.mjs"
+  fi
+  systemctl daemon-reload
+  if [ "$prior" = 1 ]; then systemctl start lucid-turn.service; fi
+  systemctl restart lucid-gateway.service
+  exit 1
+}
+trap rollback ERR HUP INT TERM
+stage=upgrade
+echo LUCID_STEP upgrade >&2
+install -m 0644 server/*.mjs "$base/server/"
+install -m 0755 lucid-turn "$base/lucid-turn"
+install -m 0600 turn.env "$base/turn.env"
+install -m 0644 lucid-turn.service "$unit"
+if [ "$prior" = 0 ]; then printf '\nTURN_PORT=%s\n' "$turn" >>"$base/service.env"; fi
+systemctl daemon-reload
+systemctl enable lucid-turn.service
+systemctl restart lucid-turn.service
+systemctl restart lucid-gateway.service
+stage=health
+echo LUCID_STEP health >&2
+ok=0
+for attempt in {1..20}; do
+  if systemctl is-active --quiet lucid-turn.service &&
+     curl --noproxy '*' -fsS --max-time 2 --cacert "$base/tls.crt" --connect-to "$endpoint:$gateway:127.0.0.1:$gateway" "https://$endpoint:$gateway/health" 2>/dev/null | grep -q '"turn":true'; then ok=1;break;fi
+  sleep 1
+done
+test "$ok" = 1
+trap - ERR HUP INT TERM
+echo "Backup $save"
+echo "LUCID_RELAY_OK $turn"

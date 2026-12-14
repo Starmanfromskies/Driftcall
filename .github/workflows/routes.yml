@@ -1,0 +1,31 @@
+name: Mirror signed Lucid routes
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: write
+concurrency: lucid-public-directory
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate core signature and publish a directory-only branch
+        run: |
+          set -euo pipefail
+          node ops/mirror-routes.cjs "$RUNNER_TEMP/routes.json"
+          test -f "$RUNNER_TEMP/routes.json" || exit 0
+          ref=refs/heads/lucid-routes
+          tree=$(printf '100644 blob %s\troutes.json\n' "$(git hash-object -w "$RUNNER_TEMP/routes.json")" | git mktree)
+          args=()
+          if git ls-remote --exit-code origin "$ref" >/dev/null; then
+            git fetch --no-tags origin "$ref"
+            if [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$tree" ]; then exit 0; fi
+            args=(-p FETCH_HEAD)
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          id=$(git commit-tree "$tree" "${args[@]}" -m 'Refresh signed public routes')
+          git push origin "$id:$ref"

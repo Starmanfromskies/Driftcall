@@ -114,7 +114,7 @@ async function action(name, b) {
       if (state.me !== state.ownerId || b.mode !== 'upgrade') throw Error('Owner access required.')
     } else {
       await admin({ op: 'dashboard' })
-      if (b.mode === 'upgrade') throw Error('Core already supports administration.')
+      if (b.mode === 'gateway' && !b.endpoint) throw Error('Select a registered server.')
     }
     let release
     if (b.mode === 'publish') {
@@ -148,7 +148,7 @@ async function action(name, b) {
     if (privateKey && require('ssh2').utils.parseKey(privateKey, b.password || undefined) instanceof Error)
       throw Error('Check the SSH private key and its passphrase.')
     const result = await remote.run({ ...b, privateKey }, root, net.core.host, verify, progress, release)
-    if (legacy) {
+    if (legacy || b.mode === 'upgrade') {
       await logout()
       return { upgraded: true }
     }
@@ -181,7 +181,10 @@ async function action(name, b) {
             : 'Registered. Public HTTPS is unreachable. Check DNS and inbound TCP ' + registered.port + '.',
         )
       }
-    } else progress('Signed update uploaded and verified')
+    } else
+      progress(
+        b.mode === 'gateway' ? 'Media relay upgraded and verified.' : 'Signed update uploaded and verified',
+      )
   } else if (name === 'manage' && b.op !== 'nodeAdd') {
     await admin(b)
     if (b.op === 'logout' && b.userId === b.self) {

@@ -79,6 +79,8 @@ type Props = {
   onStatus: (status: VoiceStatus) => void
   onPing: (ms: number | null) => void
   // Fetches a fresh LiveKit token for this channel. The join token expires after five minutes.
+  turn?: VoiceRelay
+  onRouteFailure?: () => void
   onReconnect?: () => void
   hidden: boolean
 }
@@ -538,6 +540,8 @@ export default function Voice({
   onStatus,
   onPing,
   onReconnect,
+  turn,
+  onRouteFailure,
   hidden,
 }: Props) {
   const [room, setRoom] = useState<Room>()
@@ -682,7 +686,25 @@ export default function Voice({
     // Defer the network operation through React's development mount/unmount pass.
     const start = window.setTimeout(async () => {
       try {
-        await client.connect(url, token)
+        const ice = turn ? 'turn:' + turn.host + ':' + turn.port : undefined
+        await client.connect(
+          url,
+          token,
+          turn
+            ? {
+                rtcConfig: {
+                  iceTransportPolicy: 'relay',
+                  iceServers: [
+                    {
+                      urls: [ice + '?transport=udp', ice + '?transport=tcp'],
+                      username: turn.username,
+                      credential: turn.credential,
+                    },
+                  ],
+                },
+              }
+            : undefined,
+        )
         const sink = getPreferences().output
         if (!disposed && sink)
           await client
@@ -696,6 +718,7 @@ export default function Voice({
         if (!disposed) {
           setConnection(ConnectionState.Disconnected)
           setProblem('Could not join voice. ' + message(e))
+          onRouteFailure?.()
         }
       }
     }, 0)
@@ -1029,6 +1052,14 @@ export default function Voice({
         <Volume2 size={19} />
         <strong title={topic || channelName}>{channelName}</strong>
         {connected && <span className="vc-help">{people.length} in voice</span>}
+        {turn && !disconnected && (
+          <span
+            className="lucid-route"
+            title={'Voice, camera and screen sharing via ' + turn.host + ' to the Iran media server'}
+          >
+            Media via {turn.host} → Iran
+          </span>
+        )}
         {topic && (
           <span className="vc-topic" title={topic}>
             {topic}

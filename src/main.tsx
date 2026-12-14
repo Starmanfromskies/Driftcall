@@ -2,7 +2,7 @@ import { Clearwave } from './Clearwave'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
-import { Minus, Square, X, ArrowRight, Download, RefreshCw, Eye, EyeOff } from 'lucide-react'
+import { Route, Minus, Square, X, ArrowRight, Download, RefreshCw, Eye, EyeOff } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './app.css'
 import './settings.css'
@@ -249,6 +249,31 @@ function TitleUpdate() {
     </>
   )
 }
+function RouteStatus() {
+  const [path, setPath] = useState<LucidRoute>()
+  useEffect(() => {
+    void bridge
+      .route?.()
+      .then(setPath)
+      .catch(() => {})
+    return bridge.onRoute?.(setPath)
+  }, [])
+  if (!path?.via || !path.reachable) return null
+  return (
+    <span
+      className="lucid-route"
+      role="status"
+      title={
+        'Account, chats and files are forwarded through ' +
+        path.via +
+        ' to Iran. Your connection stays encrypted to the core. Latency is measured to the gateway.'
+      }
+    >
+      <Route size={13} />
+      Relayed via {path.via} → Iran{path.ms ? ' · ' + path.ms + ' ms' : ''}
+    </span>
+  )
+}
 export function App() {
   const [token, session] = useState(''),
     [version, setVersion] = useState(''),
@@ -294,6 +319,7 @@ export function App() {
         <Clearwave size={19} />
         Lucid
         <span className="stretch" />
+        <RouteStatus />
         <TitleUpdate />
         {['min', 'max', 'close'].map((a, i) => (
           <button

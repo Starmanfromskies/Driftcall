@@ -1,6 +1,7 @@
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
 import { unlink, stat } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { ingress } from './relay.mjs'
+import { randomUUID, sign } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
@@ -261,6 +262,23 @@ export function start(config) {
     })
   })
 
+  const signingKey = readFileSync(config.TLS_KEY)
+  let cached
+  function directory() {
+    const { nodes } = store.fleet.directory()
+    const issued = Math.floor(Date.now() / 86400000) * 86400000
+    const raw = JSON.stringify({ issued, nodes })
+    if (cached?.raw !== raw)
+      cached = {
+        raw,
+        value: {
+          issued,
+          nodes,
+          signature: sign('sha256', Buffer.from('lucid-routes-v1\n' + raw), signingKey).toString('base64'),
+        },
+      }
+    return cached.value
+  }
   const server = createServer(
     {
       cert: readFileSync(config.TLS_CERT),
@@ -279,7 +297,7 @@ export function start(config) {
         if (req.method === 'OPTIONS') return res.writeHead(204).end()
         if (req.method === 'GET' || req.method === 'HEAD') {
           if (path === '/health') return json(res, { ok: true })
-          if (path === '/routes') return json(res, store.fleet.directory())
+          if (path === '/routes') return json(res, directory())
           const update = /^\/updates\/((?:admin-)?latest\.json|[A-Za-z0-9._-]+\.exe)$/.exec(path)
           if (update) return await serveUpdate(req, res, config.UPDATES, update[1])
           if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
@@ -287,7 +305,7 @@ export function start(config) {
         const action = /^\/api\/([a-zA-Z]+)$/.exec(path)?.[1]
         if (!action || req.method !== 'POST') throw new RequestError('Unknown route.', 404)
         if (action === 'register' || action === 'login' || action === 'adminLogin') {
-          const ip = req.socket.remoteAddress
+          const ip = relay.address(req.socket)
           let record = attempts.get(ip)
           if (!record || record.until <= Date.now()) {
             record = { count: 0, until: Date.now() + 60000 }
@@ -351,7 +369,7 @@ export function start(config) {
           await pipeline(createReadStream(file.path), res)
           return
         }
-        return json(res, await store.api(session, action, body))
+        return json(res, await store.api(session, action, body, relay.node(req.socket)))
       } catch (error) {
         if (res.headersSent) return res.destroy()
         if (error instanceof RequestError) json(res, { error: error.message }, error.status)
@@ -362,9 +380,11 @@ export function start(config) {
       }
     },
   )
+  const relay = ingress(server, store.fleet)
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy())
     const path = req.url.split('?')[0]
+    if (req.url === '/ingress') return relay.accept(req, socket, head)
     if (path === '/node') {
       const secret = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization)?.[1]
       if (!secret) return socket.destroy()

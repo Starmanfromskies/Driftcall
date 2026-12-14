@@ -21,6 +21,9 @@ import { randomBytes, createHash } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 import { TokenVerifier } from 'livekit-server-sdk'
 import { start } from './index.mjs'
+import { X509Certificate } from 'node:crypto'
+import transport from '../desktop/transport.cjs'
+import desktopNetwork from '../desktop/network.cjs'
 import { startNode } from './node.mjs'
 import { bestRoute } from './fleet.mjs'
 
@@ -1005,7 +1008,18 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
         lk = 'DC' + random().slice(0, 20),
         secret = random()
       await admin('nodeAdd', { host, lk, secret, name: 'Test node', cert: ca.toString() })
+      const turn = createServer()
+      for (let port = 19721; port < 19750; port++) {
+        turn.listen(port, host)
+        try {
+          await once(turn, 'listening')
+          break
+        } catch (e) {
+          if (!['EADDRINUSE', 'EACCES'].includes(e.code)) throw e
+        }
+      }
       const node = startNode({
+        TURN_PORT: turn.address().port,
         ...config,
         CORE: host + ':' + app.address().port,
         CORE_CERT: config.TLS_CERT,
@@ -1023,6 +1037,24 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
         const routes = await fetch('/routes')
         assert.equal(JSON.parse(routes).nodes[0].updates, 1)
         assert.ok(!routes.includes(secret) && !JSON.stringify(nodes).includes(secret))
+        const core = { host, port: app.address().port, ca, pin: new X509Certificate(ca).fingerprint256 }
+        const edge = { host, port: node.address().port, ca }
+        const agent = transport.agent(core, edge)
+        const through = (name, data, token) =>
+          desktopNetwork.request({ ...core, agent }, '/api/' + name, data, token, 4000)
+        const directory = JSON.parse(routes)
+        assert.equal(transport.signedDirectory(directory, ca)[0].host, host)
+        assert.throws(() => transport.signedDirectory({ ...directory, nodes: [] }, ca))
+        assert.throws(() => transport.signedDirectory(directory, ca, Date.now() + 8 * 86400000))
+        await eventually(async () => (await desktopNetwork.request(edge, '/health')).relay, 'gateway relay')
+        const { token: relayed } = await through('login', { username: 'kai', password })
+        assert.equal((await through('state', {}, relayed)).me, k)
+        const viaWs = new WebSocket('wss://' + host + ':' + core.port + '/ws', { agent, ca })
+        sockets.push(viaWs)
+        await once(viaWs, 'open')
+        const welcome = waitEvent(viaWs, 'ready')
+        viaWs.send(JSON.stringify({ type: 'auth', token: relayed }))
+        await welcome
         const client = call((await anon('login', { username: 'kai', password })).token)
         const peer = await connect((await anon('login', { username: 'kai', password })).token)
         sockets.push(peer)
@@ -1045,6 +1077,31 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
         remote.send('call')
         assert.equal(String((await echo)[0]), 'call')
         remote.close()
+        const got = waitEvent(viaWs, 'messages')
+        await ada('send', { channelId, text: 'direct to edge' })
+        await got
+        const answer = waitEvent(peer, 'messages')
+        await through('send', { channelId, text: 'edge to direct' }, relayed)
+        await answer
+        await eventually(async () => (await ada('state')).nodes[1]?.turn, 'TURN readiness')
+        const joined = await through(
+          'voice',
+          { channelId, smart: true, pings: { 0: 14, [nodeId]: 24 }, alternate: true },
+          relayed,
+        )
+        assert.equal(joined.nodeId, 0)
+        assert.equal(joined.turn?.port, turn.address().port)
+        assert.equal((await ada('voice', { channelId, smart: true, pings: { 0: 18 } })).nodeId, 0)
+        const viaRtc = new WebSocket(
+          'wss://' + host + ':' + core.port + '/rtc?access_token=' + joined.token,
+          { ca, agent },
+        )
+        sockets.push(viaRtc)
+        await once(viaRtc, 'open')
+        const received = once(viaRtc, 'message')
+        viaRtc.send('relayed signaling')
+        assert.equal(String((await received)[0]), 'relayed signaling')
+        viaRtc.close()
         await admin('updates', { nodeId: 0 })
         await admin('nodeRemove', { nodeId }, 400)
         await ada('block', { userId: k, block: true })
@@ -1057,6 +1114,7 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
         assert.equal((await ada('state')).nodes.length, 1)
       } finally {
         for (const s of sockets) s.terminate()
+        turn.close()
         node.close()
         await once(node, 'close')
       }

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { WebSocket } from 'ws'
 import { livekit } from './livekit.mjs'
 import { serveUpdate } from './index.mjs'
+import { edgeTransport } from './relay.mjs'
 import { usage } from './fleet.mjs'
 
 export function startNode(config) {
@@ -33,6 +34,9 @@ export function startNode(config) {
       })
     },
   })
+  let connected = false,
+    turn = 0
+  const relay = edgeTransport(config, () => connected && ws?.readyState === 1)
   function link() {
     const socket = (ws = new WebSocket('wss://' + config.CORE + '/node', {
       ca: readFileSync(config.CORE_CERT),
@@ -42,19 +46,29 @@ export function startNode(config) {
     }))
     let last = Date.now(),
       timer
-    function report() {
+    function check(port) {
+      return new Promise((resolve) => {
+        const probe = connect(Number(port), '127.0.0.1')
+        const finish = (ok) => {
+          probe.destroy()
+          resolve(ok)
+        }
+        probe
+          .setTimeout(1800, () => finish(false))
+          .once('error', () => finish(false))
+          .once('connect', () => finish(true))
+      })
+    }
+    async function report() {
       if (last < Date.now() - 25000) return socket.terminate()
-      const probe = connect(Number(config.LK_PORT || 7880), '127.0.0.1')
-      const send = (ok) => {
-        probe.destroy()
-        if (socket.readyState === 1)
-          socket.send(JSON.stringify({ type: 'report', ready: ok, stats: usage(config.UPDATES) }))
-        ready = ok
-      }
-      probe
-        .setTimeout(2000, () => send(false))
-        .once('error', () => send(false))
-        .once('connect', () => send(true))
+      const [ok, forward] = await Promise.all([
+        check(config.LK_PORT || 7880),
+        config.TURN_PORT && check(config.TURN_PORT),
+      ])
+      if (socket.readyState !== 1 || ws !== socket) return
+      turn = forward ? Number(config.TURN_PORT) : 0
+      ready = ok
+      socket.send(JSON.stringify({ type: 'report', ready, relay: 1, turn, stats: usage(config.UPDATES) }))
     }
     socket.on('open', () => {
       report()
@@ -63,8 +77,10 @@ export function startNode(config) {
     socket.on('message', (raw) => {
       try {
         const m = JSON.parse(raw)
-        if (m.type === 'ack') last = Date.now()
-        else if (m.type === 'kick') rtc.kick(m.uid, [m.cid])
+        if (m.type === 'ack') {
+          last = Date.now()
+          connected = m.relay === 1
+        } else if (m.type === 'kick') rtc.kick(m.uid, [m.cid])
         else if (m.type === 'close') rtc.closeRoom(m.cid)
         else pending.get(m.request)?.(m.allowed === true)
       } catch {
@@ -75,6 +91,8 @@ export function startNode(config) {
     socket.on('close', () => {
       clearInterval(timer)
       ready = false
+      connected = false
+      relay.stop()
       for (const finish of pending.values()) finish(false)
       if (!closed) retry = setTimeout(link, 4000)
     })
@@ -87,7 +105,10 @@ export function startNode(config) {
       res.setHeader('Cache-Control', 'no-store')
       try {
         if (['GET', 'HEAD'].includes(req.method)) {
-          if (path === '/health') return res.writeHead(ready ? 200 : 503).end(JSON.stringify({ ok: ready }))
+          if (path === '/health')
+            return res
+              .writeHead(ready || connected ? 200 : 503)
+              .end(JSON.stringify({ ok: ready, relay: connected, turn: connected && !!turn }))
           if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
           const update = /^\/updates\/((?:admin-)?latest\.json|[A-Za-z0-9._-]+\.exe)$/.exec(path)
           if (update) return await serveUpdate(req, res, config.UPDATES, update[1])
@@ -100,12 +121,14 @@ export function startNode(config) {
   )
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy())
+    if (req.url === '/relay') return relay.forward(req, socket, head)
     if (/^\/rtc(?:\/v1)?$/.test(req.url.split('?')[0]))
       rtc.upgrade(req, socket, head).catch(() => socket.destroy())
     else socket.destroy()
   })
   server.on('close', () => {
     closed = true
+    relay.stop()
     clearTimeout(retry)
     ws?.terminate()
   })

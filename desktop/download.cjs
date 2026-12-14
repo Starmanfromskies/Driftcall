@@ -13,6 +13,7 @@ module.exports = async function download(messageId, destination, token, progress
     const req = request(
       {
         hostname: host,
+        agent: require('./network.cjs').routed().agent,
         ca,
         path: '/api/download',
         method: 'POST',

@@ -163,6 +163,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       outgoing: boolean
       url: string
       nodeId: number
+      turn?: VoiceRelay
+      retried: boolean
     }>(),
     [watch, focusCall] = useState(false)
   const micControl = useState(false)
@@ -423,6 +425,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         wire(false)
         if (e.code === 4001) logout()
         else {
+          if (attempt === 1) void window.drift.route?.(true).catch(() => {})
           timer = window.setTimeout(start, backoff(attempt))
           attempt = Math.min(attempt + 1, 6)
         }
@@ -554,7 +557,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   }
   // Joining the live channel again only focuses it while connected. A dropped call, or an
   // explicit reconnect, fetches a fresh token; the new token remounts Voice.
-  async function join(channel: Channel, reconnect = false) {
+  async function join(channel: Channel, reconnect = false, alternate = false) {
     const n = ++joinSeq.current
     const { call, status } = latest.current
     const same = call?.channel.id === channel.id
@@ -567,7 +570,24 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     try {
       const sample = await measure()
       if (n !== joinSeq.current) return
-      const { token, host, nodeId = 0 } = await api('voice', { channelId: channel.id, pings: sample })
+      const avoid =
+        alternate && call?.turn
+          ? latest.current.state?.nodes?.find((x) => x.host === call.turn?.host)?.id
+          : undefined
+      const {
+        token,
+        host,
+        nodeId = 0,
+        turn,
+      } = await api('voice', { channelId: channel.id, pings: sample, smart: true, alternate, avoid })
+      if (
+        turn &&
+        (!latest.current.state?.nodes?.some((x) => x.host === turn.host) ||
+          !Number.isInteger(turn.port) ||
+          turn.port < 18000 ||
+          turn.port >= 30000)
+      )
+        throw Error('Refresh the server list to use this voice route.')
       const url = host ? ((await window.drift.mediaUrl?.(host)) ?? 'wss://' + host) : ws
       if (n !== joinSeq.current) return
       setStatus(emptyStatus)
@@ -578,7 +598,15 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         !reconnect &&
         !same &&
         !latest.current.state?.users.some((u) => u.id !== me?.id && u.voiceId === channel.id)
-      changeCall({ channel, token, outgoing, url, nodeId })
+      changeCall({
+        channel,
+        token,
+        outgoing: alternate ? !!call?.outgoing : outgoing,
+        url,
+        nodeId,
+        turn,
+        retried: alternate,
+      })
       if (!reconnect) focusCall(true)
       fail('')
     } catch (e) {
@@ -983,7 +1011,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                 <span
                   className="dock-ping"
                   title={
-                    (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server') +
+                    (call.turn
+                      ? 'Voice and streams relayed via ' + call.turn.host + ' → Iran'
+                      : (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server')) +
                     ' · Round-trip time'
                   }
                 >
@@ -1085,6 +1115,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             onVolume={volumeFor}
             users={usersForServer(state, callServer)}
             url={call.url}
+            turn={call.turn}
+            onRouteFailure={
+              call.retried
+                ? undefined
+                : () => {
+                    if (latest.current.call?.token === call.token) void join(call.channel, true, true)
+                  }
+            }
             token={call.token}
             channelName={liveChannel?.name ?? call.channel.name}
             outgoing={call.outgoing}

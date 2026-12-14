@@ -78,6 +78,25 @@ button svg {
   -webkit-app-region: drag;
   border-bottom: 1px solid #ffffff0b;
 }
+.lucid-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(42vw, 390px);
+  white-space: nowrap;
+  overflow: hidden;
+  border: 1px solid #b5f36926;
+  border-radius: 20px;
+  background: #b5f3690a;
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 550;
+  padding: 3px 9px;
+  -webkit-app-region: no-drag;
+}
+.lucid-route svg {
+  flex-shrink: 0;
+}
 .titlebar > svg {
   color: var(--green);
 }

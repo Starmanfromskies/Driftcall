@@ -3,6 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { X509Certificate } = require('node:crypto')
 const { host, pin } = require('./host.json')
+const transport = require('./transport.cjs')
 const core = { host, pin, ca: fs.readFileSync(path.join(__dirname, 'server.crt')) }
 let nodes = [],
   cache,
@@ -38,6 +39,7 @@ function request(endpoint, resource, body, token, timeout = 10000) {
         hostname: endpoint.host,
         port: endpoint.port ?? 443,
         ca: endpoint.ca,
+        agent: endpoint.agent ?? false,
         path: resource,
         method: data ? 'POST' : 'GET',
         signal: AbortSignal.timeout(timeout),
@@ -68,20 +70,149 @@ function request(endpoint, resource, body, token, timeout = 10000) {
     req.end(data)
   })
 }
+let edge,
+  checking,
+  session,
+  listener,
+  notify = () => {},
+  sample = {},
+  checked = 0,
+  verified = false
+function routed() {
+  return edge ? { ...core, agent: transport.agent(core, edge) } : core
+}
+function remember(list) {
+  nodes = parse(list)
+  last = Date.now()
+  if (cache)
+    try {
+      fs.writeFileSync(cache, JSON.stringify(list))
+    } catch {}
+}
+async function discover() {
+  try {
+    const res = await request(routed(), '/routes', null, null, 2400)
+    remember(res.nodes)
+    return
+  } catch {}
+  // Only consult the public mirror if the authoritative path is unavailable.
+  // A mirror cannot introduce a host without a fresh core signature.
+  try {
+    const res = await request(
+      { host: 'raw.githubusercontent.com' },
+      '/Starmanfromskies/Lucid/lucid-routes/routes.json',
+      null,
+      null,
+      3000,
+    )
+    remember(transport.signedDirectory(res, core.ca))
+  } catch {}
+}
 function refresh(force = false) {
   if (pending) return pending
   if (!force && Date.now() - last < 20000) return Promise.resolve()
-  pending = request(core, '/routes', null, null, 4500)
-    .then(({ nodes: list }) => {
-      nodes = parse(list)
-      last = Date.now()
-      if (cache) fs.writeFileSync(cache, JSON.stringify(list))
-    })
-    .catch(() => {})
-    .finally(() => {
-      pending = null
-    })
+  pending = discover().finally(() => {
+    pending = null
+  })
   return pending
+}
+function status() {
+  return { via: edge?.host, ms: sample[edge?.host ?? host], reachable: verified }
+}
+async function choose(force = false, avoid) {
+  if (checking) return checking
+  if (!force && verified && Date.now() - checked < 15000) return sample
+  checking = (async () => {
+    const initial = !checked
+    const readings = {}
+    const tested = new Set()
+    const options = []
+    async function measure(n) {
+      const key = n.host + '|' + n.pin
+      if (tested.has(key)) return
+      tested.add(key)
+      const start = performance.now()
+      try {
+        const health = await request(n, '/health', null, null, 2400)
+        const ms = Math.max(1, Math.round(performance.now() - start))
+        if (health.ok || health.relay) readings[n.host] = ms
+        if (n === core ? health.ok : health.relay === true)
+          options.push({ host: n.host, ms, edge: n === core ? undefined : n })
+      } catch {}
+    }
+    const seeds = initial && !nodes.length ? parse(require('./seeds.json')) : []
+    const discovery = refresh()
+    await Promise.all([measure(core), ...[...nodes, ...seeds].map(measure)])
+    // A cached gateway can bootstrap without waiting on the mirror.
+    if (!options.length || options.some((o) => !o.edge) || !initial) await discovery
+    await Promise.all(nodes.map(measure))
+    const permitted = options.filter(
+      (o) => !o.edge || !last || nodes.some((n) => n.pin === o.edge.pin && n.host === o.host),
+    )
+    const sorted = transport.rank(permitted, verified ? (edge?.host ?? host) : undefined)
+    if (avoid) sorted.sort((a, b) => Number(a.host === avoid) - Number(b.host === avoid))
+    let selected
+    for (const candidate of sorted.slice(0, 4)) {
+      if (candidate.edge) {
+        // A responding gateway alone is insufficient. Verify the inner TLS
+        // handshake and a complete request to the authoritative service.
+        try {
+          const dir = await request(
+            { ...core, agent: transport.agent(core, candidate.edge) },
+            '/routes',
+            null,
+            null,
+            4600,
+          )
+          if (!dir.nodes.some((n) => n.host === candidate.host && n.cert.trim() === candidate.edge.ca.trim()))
+            continue
+          remember(dir.nodes)
+        } catch {
+          continue
+        }
+      }
+      selected = candidate
+      break
+    }
+    const old = edge
+    if (selected) edge = selected.edge
+    verified = !!selected
+    checked = Date.now()
+    sample = readings
+    if (session && (initial || old?.pin !== edge?.pin)) {
+      await session.setProxy(
+        edge
+          ? {
+              mode: 'fixed_servers',
+              proxyRules: '127.0.0.1:' + listener.address().port,
+              proxyBypassRules: nodes.map((n) => n.host).join(';'),
+            }
+          : { mode: 'direct' },
+      )
+      if (!initial) await session.closeAllConnections()
+    }
+    notify(status())
+    return sample
+  })().finally(() => {
+    checking = null
+  })
+  return checking
+}
+async function boot(ses, changed) {
+  session = ses
+  notify = changed
+  listener = await transport.bridge(core, async () => {
+    try {
+      return await transport.tunnel(edge)
+    } catch {
+      await choose(true, edge?.host)
+      if (!edge || !verified) throw Error('Reconnect')
+      return transport.tunnel(edge)
+    }
+  })
+  await choose(true)
+  const timer = setInterval(() => choose().catch(() => {}), 30000)
+  timer.unref()
 }
 const lookup = (h) => (h === host ? core : nodes.find((n) => n.host === h))
 function mediaUrl(h) {
@@ -91,20 +222,23 @@ function mediaUrl(h) {
 }
 function origins() {
   const target = nodes.find((n) => n.updates)
-  return target ? [target, core] : [core]
+  return target ? [target, routed()] : [routed()]
 }
 async function probe() {
-  await refresh(true)
-  const results = {}
-  await Promise.all(
-    [core, ...nodes].map(async (n) => {
-      try {
-        const start = performance.now()
-        const valid = await request(n, '/health', null, null, 3200)
-        if (valid.ok) results[n.host] = Math.max(1, Math.round(performance.now() - start))
-      } catch {}
-    }),
-  )
-  return results
+  return choose()
 }
-module.exports = { core, init, request, lookup, mediaUrl, origins, refresh, probe, parse }
+module.exports = {
+  core,
+  init,
+  request,
+  lookup,
+  mediaUrl,
+  origins,
+  refresh,
+  probe,
+  parse,
+  boot,
+  choose,
+  routed,
+  status,
+}

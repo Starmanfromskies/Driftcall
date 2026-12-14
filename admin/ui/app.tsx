@@ -59,6 +59,9 @@ type Machine = {
   name: string
   online: boolean
   calls: number
+  relay?: boolean
+  turn?: boolean
+  connections?: number
   updates: boolean
   enabled: number
   stats?: {
@@ -541,6 +544,11 @@ function App() {
         <div className="row badges">
           {!n.id && <em>Chat core</em>}
           {n.updates && <em>Update origin</em>}
+          {!!n.id && n.relay && (
+            <em>
+              {n.turn ? 'Chat + media relay' : 'Chat relay'} · {n.connections ?? 0} links
+            </em>
+          )}
           <small>{n.calls} active rooms</small>
         </div>
         {s ? (
@@ -570,6 +578,14 @@ function App() {
             }}
           >
             Publish update
+          </button>
+          <button
+            onClick={() => {
+              pick(n.id)
+              add(n.id ? 'Upgrade relay' : 'Upgrade core')
+            }}
+          >
+            {n.id ? 'Upgrade relay' : 'Upgrade core'}
           </button>
           {!n.updates && n.online && (
             <button
@@ -622,7 +638,9 @@ function App() {
   const boot = !!data?.legacy
   const form = modal || boot
   const publishing = modal === 'Publish update'
-  const ssh = modal === 'Add server' || boot || publishing
+  const gateway = modal === 'Upgrade relay'
+  const upgrade = boot || modal === 'Upgrade core'
+  const ssh = modal === 'Add server' || upgrade || publishing || gateway
   const overlay = confirm || form
   return (
     <>
@@ -806,10 +824,15 @@ function App() {
           <section role="dialog" aria-modal="true" key={modal} className={ssh ? 'ssh' : ''}>
             {ssh ? (
               <Connection
-                boot={boot}
+                boot={upgrade}
+                gateway={gateway}
                 publishing={publishing}
                 initial={
-                  boot ? info.core : publishing ? (nodes.find((n) => n.id === chosen)?.host ?? info.core) : ''
+                  upgrade
+                    ? info.core
+                    : publishing || gateway
+                      ? (nodes.find((n) => n.id === chosen)?.host ?? info.core)
+                      : ''
                 }
                 close={() => (boot ? run('logout') : open(''))}
                 complete={(value) => {

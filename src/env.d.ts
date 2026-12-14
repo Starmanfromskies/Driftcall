@@ -4,6 +4,8 @@ type TenorEvent = { id: string } & (
   | { status: 'preview'; bytes: Uint8Array<ArrayBuffer>; name: string; link: string }
   | { status: 'failed' | 'error'; message: string }
 )
+type LucidRoute = { via?: string; ms?: number; reachable: boolean }
+type VoiceRelay = { host: string; port: number; username: string; credential: string }
 type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
 interface Window {
   drift: {
@@ -26,6 +28,8 @@ interface Window {
     transferProgress(cb: (id: number, percent: number) => void): () => void
     open(url: string): Promise<void>
     mediaUrl?(host: string): Promise<string>
+    route?(retry?: boolean): Promise<LucidRoute>
+    onRoute?(cb: (value: LucidRoute) => void): () => void
     probeNodes?(): Promise<Record<string, number>>
     init(): Promise<{ version: string; token: string; invite: string }>
     session(token: string): Promise<void>

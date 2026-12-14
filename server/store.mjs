@@ -586,7 +586,7 @@ export function createStore(config, events) {
   }
 
   const lastVoiceAction = new Map()
-  async function api(session, action, body) {
+  async function api(session, action, body, via) {
     const { userId: me } = session
     let result = {}
     switch (action) {
@@ -921,14 +921,19 @@ export function createStore(config, events) {
         requireValue(c.type !== 'text', 'Select a voice channel.')
         requireValue(!blockedChannel(c), 'You cannot call this user.', 403)
         const { displayName } = get('SELECT displayName FROM users WHERE id=?', me)
-        const route = fleet.select(me, c, body.pings)
+        const route = fleet.select(
+          me,
+          c,
+          body.pings,
+          body.smart === true ? { via, alternate: body.alternate === true, avoid: body.avoid } : undefined,
+        )
         const token = new AccessToken(route.lk, route.secret, {
           identity: String(me),
           name: displayName,
           ttl: '5m',
         })
         token.addGrant({ roomJoin: true, room: `channel-${c.id}`, canPublish: true, canSubscribe: true })
-        return { token: await token.toJwt(), host: route.host, nodeId: route.node }
+        return { token: await token.toJwt(), host: route.host, nodeId: route.node, turn: route.turn }
       }
       default:
         throw new RequestError('Unknown action.', 404)

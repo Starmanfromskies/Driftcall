@@ -1,3 +1,4 @@
+import { turnAccess } from './relay.mjs'
 import { X509Certificate } from 'node:crypto'
 import { readFileSync, statfsSync } from 'node:fs'
 import { freemem, totalmem, uptime, loadavg, cpus } from 'node:os'
@@ -57,6 +58,8 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
       ...all('SELECT id,name,host,enabled FROM nodes').map((n) => ({
         ...n,
         online: !!peers.get(n.id)?.ready,
+        relay: !!peers.get(n.id)?.relay,
+        turn: !!peers.get(n.id)?.turn,
       })),
     ]
   }
@@ -71,13 +74,14 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
     if (!row) return socket.close(4003)
     const nid = row.id
     peers.get(nid)?.socket.terminate()
-    const peer = { socket, seen: Date.now(), ready: false }
+    const peer = { socket, seen: Date.now(), ready: false, links: new Set() }
     peers.set(nid, peer)
     const timer = setInterval(() => {
       if (Date.now() - peer.seen > 30000) socket.terminate()
     }, 10000)
     socket.on('close', () => {
       clearInterval(timer)
+      for (const s of peer.links) s.destroy()
       if (peers.get(nid) === peer) {
         peers.delete(nid)
         events.changed()
@@ -96,11 +100,15 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
               Number.isFinite(m.stats[k]) ? m.stats[k] : null,
             ]),
           )
-          if (ready !== peer.ready) {
+          const relay = m.relay === 1
+          const turn = relay && Number.isInteger(m.turn) && m.turn >= 18000 && m.turn < 30000 ? m.turn : 0
+          if (ready !== peer.ready || relay !== peer.relay || turn !== peer.turn) {
+            peer.relay = relay
+            peer.turn = turn
             peer.ready = ready
             events.changed()
           }
-          socket.send(JSON.stringify({ type: 'ack' }))
+          socket.send(JSON.stringify({ type: 'ack', relay: 1 }))
         } else if (m.type === 'access' && Number.isSafeInteger(m.uid) && Number.isSafeInteger(m.cid)) {
           socket.send(JSON.stringify({ request: m.request, allowed: !!access(m.uid, m.cid, nid) }))
         }
@@ -108,6 +116,14 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
         socket.close(1007)
       }
     })
+  }
+  function acceptRelay(secret, socket) {
+    const row = get('SELECT id FROM nodes WHERE secret=? AND enabled=1', secret)
+    const peer = row && peers.get(row.id)
+    if (!peer?.relay || peer.socket.readyState !== 1 || peer.links.size >= 4096) return
+    peer.links.add(socket)
+    socket.once('close', () => peer.links.delete(socket))
+    return row.id
   }
   function command(nid, data) {
     const socket = peers.get(nid)?.socket
@@ -118,23 +134,51 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
       const room = rooms.get(cid)
       if (room?.node) command(room.node, { type: uid ? 'kick' : 'close', uid, cid })
       if (!uid) rooms.delete(cid)
-      else room?.members.delete(uid)
+      else {
+        room?.members.delete(uid)
+        room?.gateways.delete(uid)
+      }
     }
   }
   function active(cid) {
     const room = rooms.get(cid)
     if (!room) return
     for (const [uid, until] of room.members)
-      if (until < Date.now() && !events.inRoom?.(uid, cid)) room.members.delete(uid)
+      if (until < Date.now() && !events.inRoom?.(uid, cid)) {
+        room.members.delete(uid)
+        room.gateways.delete(uid)
+      }
     if (room.members.size) return room
     rooms.delete(cid)
   }
   const route = (sid) => get('SELECT nodeId FROM routes WHERE serverId=?', sid)?.nodeId ?? -1
-  function select(uid, c, pings) {
+  function select(uid, c, pings, smart) {
     const existing = active(c.id)
     const candidates = publicNodes().filter((n) => n.online)
     let target
-    if (existing) {
+    // Modern calls default to one shared SFU. Each participant can enter through
+    // a different gateway without dividing the room into isolated conferences.
+    const edges = smart && publicNodes().filter((n) => n.turn && n.id !== smart.avoid)
+    const via =
+      edges &&
+      (edges.find((n) => n.id === smart.via) ||
+        (smart.alternate || !Number.isFinite(pings?.[0]) ? bestRoute(edges, [pings], -1) : null))
+    const preferred = c.serverId ? route(c.serverId) : -1
+    const pinned = candidates.find((n) => n.id === preferred && Number.isFinite(pings?.[n.id]))
+    if (
+      smart &&
+      (!existing ||
+        existing.node === 0 ||
+        !candidates.some((n) => n.id === existing.node && Number.isFinite(pings?.[n.id])) ||
+        smart.alternate)
+    ) {
+      target = !existing && !smart.alternate && pinned ? pinned : core
+      if (existing && existing.node !== target.id) {
+        const old = existing.node
+        existing.node = target.id
+        events.moveCall(c.id, old, target.id)
+      }
+    } else if (existing) {
       target = candidates.find((n) => n.id === existing.node)
       const reachable = target && (!target.id || Number.isFinite(pings?.[target.id]))
       if (!reachable && c.type === 'dm' && pings) {
@@ -153,13 +197,23 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
       target = bestRoute(candidates, samples, c.serverId ? route(c.serverId) : -1)
       check(target, 'No common call server is reachable. Check the connection and retry.', 503)
     } else target = core
-    const room = existing ?? { node: target.id, members: new Map() }
+    const room = existing ?? { node: target.id, members: new Map(), gateways: new Map() }
     room.members.set(uid, Date.now() + 30000)
+    if (via && !target.id) room.gateways.set(uid, via.id)
+    else room.gateways.delete(uid)
     rooms.set(c.id, room)
     const keys = target.id
       ? get('SELECT lk,secret FROM nodes WHERE id=?', target.id)
       : { lk: config.LK_KEY, secret: config.LK_SECRET }
-    return { ...keys, node: target.id, host: target.host }
+    const turn =
+      !target.id && via
+        ? turnAccess(
+            { ...get('SELECT host,secret FROM nodes WHERE id=?', via.id), port: peers.get(via.id).turn },
+            uid,
+            c.id,
+          )
+        : undefined
+    return { ...keys, node: target.id, host: target.host, turn }
   }
   function allowed(uid, cid, nid) {
     const room = active(cid)
@@ -167,7 +221,10 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
   }
   function release(uid, cid, nid) {
     const room = rooms.get(cid)
-    if (room?.node === nid) room?.members.delete(uid)
+    if (room && room.node === nid) {
+      room.members.delete(uid)
+      room.gateways.delete(uid)
+    }
   }
   function assigned(cid) {
     return rooms.get(cid)?.node
@@ -214,7 +271,13 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
     } else if (action === 'nodeRename') run('UPDATE nodes SET name=? WHERE id=?', text(b.name), nid)
     else if (action === 'nodeToggle' || action === 'nodeRemove') {
       check(!row.updates, 'Switch the update origin first.')
-      check(![...rooms.keys()].some((cid) => active(cid)?.node === nid), 'Calls are still using this server.')
+      check(
+        ![...rooms.keys()].some((cid) => {
+          const r = active(cid)
+          return r && (r.node === nid || [...r.gateways.values()].includes(nid))
+        }),
+        'Calls are still using this server.',
+      )
       if (action === 'nodeRemove') run('DELETE FROM nodes WHERE id=?', nid)
       else run('UPDATE nodes SET enabled=NOT enabled WHERE id=?', nid)
       run('DELETE FROM routes WHERE nodeId=?', nid)
@@ -229,6 +292,7 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
       updates: n.id
         ? !!get('SELECT updates FROM nodes WHERE id=?', n.id).updates
         : !get('SELECT 1 FROM nodes WHERE updates=1'),
+      connections: peers.get(n.id)?.links.size ?? 0,
       calls: [...rooms.values()].filter((r) => r.node === n.id).length,
     }))
   }
@@ -240,6 +304,7 @@ export function fleet({ db, get, run, all, events, requireValue: check, config, 
     command,
     moderate,
     attach,
+    acceptRelay,
     manage,
     report,
     route,

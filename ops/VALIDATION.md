@@ -1,3 +1,9 @@
+# Lucid 1.0.21 and Admin 1.0.2
+
+- Windows and Ubuntu 24.04 under WSL2 each passed 77 Node tests with one platform skip. Admin passed three tests including SSH setup script checks. Both browser suites passed. An isolated core and gateway handled login, session state, messages both ways, authenticated WebSocket events and LiveKit signaling inside a pinned TLS tunnel. A modified or expired mirror failed verification.
+- The restricted Pion TURN tests passed UDP and TCP and rejected a different destination port. Linux Electron and LiveKit 1.14.0 exchanged synthetic audio and a moving canvas through a direct participant and a forced relay participant on the same host. WebRTC confirmed relay over UDP and then TCP. The first run measured 22,063 and 23,465 received audio bytes and 2,088 and 2,474 received video bytes. The forced TCP run measured 22,063 and 23,465 audio bytes and 2,094 and 2,498 video bytes. Teardown logged data channel closure after disconnect.
+- Built both Linux formats and both Windows installers. The Linux packaged smoke test reached the core health endpoint. Windows differential verification covered Lucid 1.0.18–1.0.20 and Admin 1.0.0–1.0.1. Cross-country, VPN, physical device, public TURN firewall and live service failover checks require production deployment and real networks.
+
 # Lucid 1.0.20
 
 - Built the Linux x64 desktop client on Ubuntu 24.04 under WSL2 with Node 24, Electron 45.7.0 and the lockfile. Mounted the AppImage and ran the unpacked Debian payload as an ordinary user in isolated Xvfb sessions. Both produced a 1260 × 824 window with WM_CLASS `lucid` and both second launches exited successfully. The desktop entries match that class. Both application archives matched the tested linux-unpacked ASAR byte for byte.

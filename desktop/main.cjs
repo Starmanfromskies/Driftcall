@@ -125,8 +125,12 @@ async function start() {
   // Not every Linux desktop exposes a tray. Hiding on close is opt-in there.
   if (linux && !fs.existsSync(settingsFile)) settings.closeToTray = false
   const ses = session.defaultSession
-  await ses.setProxy({ mode: 'direct' })
   network.init(folder)
+  const routing = network
+    .boot(ses, (value) => {
+      if (win && !win.isDestroyed()) win.webContents.send('route-change', value)
+    })
+    .catch(() => {})
   // Limit the renderer's dynamic connect-src to pinned Lucid hosts.
   ses.webRequest.onBeforeRequest((details, done) => {
     const url = new URL(details.url)
@@ -362,7 +366,13 @@ async function start() {
     }
     return currentSettings()
   })
-  handle('init', () => {
+  handle('route', async (retry) => {
+    await routing
+    if (retry) await network.choose(true, network.status().via || network.core.host)
+    return network.status()
+  })
+  handle('init', async () => {
+    await routing
     let invite = '',
       token = ''
     try {

@@ -15,11 +15,11 @@ def occupied():
     return used
 
 
-def select_ports(exclude=()):
+def select_ports(exclude=(), relay=False):
     used = occupied().union(exclude)
     ports = []
     with ExitStack() as held:
-        for first in (443, 7880, 7881, 7882):
+        for first in ((18000,) if relay else (443, 7880, 7881, 7882)):
             for port in (first, *range(18000, 30000)):
                 if port in used:
                     continue
@@ -40,4 +40,5 @@ def select_ports(exclude=()):
 
 
 if __name__ == "__main__":
-    print(*select_ports(map(int, sys.argv[1:])))
+    relay = sys.argv[1:2] == ["--relay"]
+    print(*select_ports(map(int, sys.argv[2 if relay else 1:]), relay))

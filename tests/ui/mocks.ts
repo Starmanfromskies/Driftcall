@@ -236,6 +236,10 @@ class FakeSocket extends EventTarget {
 ;(window as any).WebSocket = FakeSocket
 let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
 ;(window as any).drift = {
+  route: async () =>
+    location.search === '?linux'
+      ? { via: 'gateway.example.org', reachable: true, ms: 31 }
+      : { reachable: true },
   platform: location.search === '?linux' ? 'linux' : 'win32',
   expand:
     location.search === '?intro'

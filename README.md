@@ -1,6 +1,6 @@
 # Lucid (project name driftcall)
 
-An English desktop app for Windows and Linux x64. Version 1.0.20 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English desktop app for Windows and Linux x64. Version 1.0.21 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 [Download Lucid for Linux or Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 
@@ -32,9 +32,11 @@ Upload those three Linux files to the matching GitHub version tag. For rollback,
 
 ## Lucid Admin and call routing
 
-Install the separate **Lucid Admin** Windows app and sign in with the account that owns the first community. Accounts controls access, names, sessions, memberships, boosts and VIP. Communities manages invites and channels. Servers shows health, traffic, memory, disk and active rooms. Lucid Admin 1.0.1 adds automatic port selection, service recovery, an SSH key guide and a live installation log in **Servers → Add server**. Use Lucid 1.0.11 or newer for media gateways using a custom port. See [deployment and rollback](ops/README.md#lucid-admin-and-call-servers) before upgrading an existing core.
+Install the separate **Lucid Admin** Windows app and sign in with the account that owns the first community. Accounts controls access, names, sessions, memberships, boosts and VIP. Communities manages invites and channels. Servers shows health, traffic, memory, disk and active rooms. Lucid Admin 1.0.2 includes automatic port selection, service recovery, an SSH key guide and a live installation log in **Servers → Add server**. Use Lucid 1.0.11 or newer for media gateways using a custom port. See [deployment and rollback](ops/README.md#lucid-admin-and-call-servers) before upgrading an existing core.
 
-Under **Server settings → Call server**, owners and admins can prefer a location or choose Automatic. The listed milliseconds measure HTTPS reachability from this PC. During a call, the dock measures the actual media connection. Direct calls use both participants’ recent results to pick the reachable location with the lowest worst latency. Without a recent report from the other person, Lucid starts on the core. Members join a group call on its existing host.
+Under **Server settings → Call server**, owners and admins can prefer a location or choose Automatic. The listed milliseconds measure HTTPS reachability from this PC. During a call, the dock measures the actual media connection. Lucid 1.0.21 tests the direct path and registered gateways before sign-in. It prefers a responsive low-latency path and keeps the current one through small changes. This works with VPNs without collecting location or detecting VPN software. When relaying, the title bar identifies the gateway and the Iran core. The voice header identifies relayed media separately.
+
+Automatic calls on the upgraded service use a shared core room. Participants can use different relays for voice, video and streams. A reachable manually selected call server can still host the room. Install the core and gateway updates before relying on relays. See [rollout and tests](ops/README.md#relay-rollout).
 
 ## Join a group
 

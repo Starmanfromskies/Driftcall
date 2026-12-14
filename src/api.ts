@@ -32,12 +32,26 @@ export async function api<T = any>(action: string, payload: any = {}): Promise<T
         : unreachable,
     )
   }
-  const res = await fetch(host + '/api/' + action, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(30000),
-  }).catch(failed)
+  const request = () =>
+    fetch(host + '/api/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000),
+    })
+  const res = await request().catch(async (error) => {
+    if (!window.drift.route) return failed(error)
+    const next = await window.drift.route(true).catch(() => null)
+    // Only replay reads. A transport failure can come after the core
+    // committed a send, account registration or another write.
+    if (
+      !next?.reachable ||
+      before !== token ||
+      !['state', 'history', 'messages', 'picture', 'login'].includes(action)
+    )
+      return failed(error)
+    return request().catch(failed)
+  })
   const body = await res.text().catch(failed)
   let data: any
   try {

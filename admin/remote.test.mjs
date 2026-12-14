@@ -14,7 +14,7 @@ test('host validation and generated Bash syntax for every mode', () => {
   for (const bad of ['x.test;exit', '10.1.1.1:22', 'https://foo.org', '-o', 'bad test', 'x.test\nwhoami'])
     assert.throws(() => remote.validate(bad))
   const git = 'C:/Program Files/Git/bin/bash.exe'
-  for (const mode of ['install', 'upgrade', 'attach']) {
+  for (const mode of ['install', 'upgrade', 'attach', 'gateway']) {
     const input = remote.script(root, 'voice.example.org', '127.0.0.1', mode)
     execFileSync(existsSync(git) ? git : 'bash', ['-n'], { input })
     if (mode === 'install') {

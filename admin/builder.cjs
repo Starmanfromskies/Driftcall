@@ -15,11 +15,21 @@ module.exports = {
     'publish.cjs',
     '*.sh',
     'ports.py',
+    'lucid-turn.gz',
+    'turn-notices.txt',
     'package.json',
     {
       from: '../desktop',
       to: 'desktop',
-      filter: ['server.crt', 'host.json', 'network.cjs', 'update.cjs', 'icon.png'],
+      filter: [
+        'server.crt',
+        'host.json',
+        'network.cjs',
+        'transport.cjs',
+        'seeds.json',
+        'update.cjs',
+        'icon.png',
+      ],
     },
     { from: '../server', to: 'server', filter: ['*.mjs', '!*.test.mjs', 'package*.json'] },
     {

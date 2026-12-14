@@ -34,7 +34,7 @@ exec 8>/run/lucid-media-install.lock
 flock -n 8 || fail busy
 base=/opt/lucid-media
 units=/etc/systemd/system
-services=(lucid-gateway.service lucid-livekit.service lucid-recover.service lucid-recover.timer)
+services=(lucid-turn.service lucid-gateway.service lucid-livekit.service lucid-recover.service lucid-recover.timer)
 [ ! -e "$base" ] && [ ! -L "$base" ] || fail existing
 for unit in "${services[@]}"; do
   [ ! -e "$units/$unit" ] && [ ! -L "$units/$unit" ] || fail conflict
@@ -67,6 +67,7 @@ install -d -m 0755 bundle/updates
 step ports
 chosen=$(python3 ports.py "$sshport") || fail ports
 read -r gateway signaling tcp udp <<<"$chosen"
+turn=$(python3 ports.py --relay "$sshport" "$gateway" "$signaling" "$tcp" "$udp") || fail ports
 echo "LUCID_PORTS $gateway $signaling $tcp $udp" >&2
 step certificate
 san="DNS:$endpoint"
@@ -78,6 +79,7 @@ key="DC$(openssl rand -hex 10)"
 secret=$(openssl rand -hex 32)
 cat >bundle/service.env <<EOF
 PORT=$gateway
+TURN_PORT=$turn
 LK_PORT=$signaling
 TLS_CERT=$base/tls.crt
 CORE=$core
@@ -103,6 +105,9 @@ logging:
   level: warn
 EOF
 chmod 0600 bundle/tls.key bundle/service.env bundle/livekit.yaml
+stage_turn bundle/service.env bundle/runtime/bin/node
+install -m 0755 lucid-turn bundle/lucid-turn
+install -m 0600 turn.env bundle/turn.env
 step units
 cat >lucid-gateway.service <<EOF
 [Unit]
@@ -149,7 +154,7 @@ cat >lucid-recover.service <<'EOF'
 Description=Restore stopped Lucid media services
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemctl --no-block start lucid-livekit.service lucid-gateway.service
+ExecStart=/usr/bin/systemctl --no-block start lucid-livekit.service lucid-gateway.service lucid-turn.service
 EOF
 cat >lucid-recover.timer <<'EOF'
 [Unit]
@@ -171,7 +176,7 @@ rollback_node(){
   if [ "$code" -ne 0 ]; then
     set +e
     if [ "$activated" -eq 1 ]; then
-      systemctl disable --now lucid-recover.timer lucid-gateway.service lucid-livekit.service
+      systemctl disable --now lucid-turn.service lucid-recover.timer lucid-gateway.service lucid-livekit.service
     fi
     for target in "${created[@]}"; do unlink "$target"; done
     systemctl daemon-reload
@@ -191,11 +196,11 @@ for unit in "${services[@]}"; do
 done
 systemctl daemon-reload
 activated=1
-systemctl enable --now lucid-livekit.service lucid-gateway.service lucid-recover.timer
+systemctl enable --now lucid-turn.service lucid-livekit.service lucid-gateway.service lucid-recover.timer
 step health
 healthy=0
 for attempt in {1..15}; do
-  if systemctl is-active --quiet lucid-livekit && systemctl is-active --quiet lucid-gateway &&
+  if systemctl is-active --quiet lucid-turn && systemctl is-active --quiet lucid-livekit && systemctl is-active --quiet lucid-gateway &&
     systemctl is-active --quiet lucid-recover.timer &&
     curl --noproxy '*' -sS --max-time 2 --cacert "$base/tls.crt" --connect-to "$endpoint:$gateway:127.0.0.1:$gateway" "https://$endpoint:$gateway/health" | grep -q '"ok"' &&
     python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1",int(sys.argv[1])),1).close()' "$signaling"; then

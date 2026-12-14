@@ -72,6 +72,8 @@ function reporter(send) {
       send(stages[code])
     }
     if (marker === 'LUCID_ERROR' && Object.hasOwn(problems, code)) reason = problems[code]
+    if (/^LUCID_TURN (1[89]\d{3}|2\d{4})$/.test(s))
+      send('Media relay · allow TCP and UDP ' + code + ' and outbound UDP 7882 to Core')
     const match = /^LUCID_PORTS (\d{1,5}) (\d{1,5}) (\d{1,5}) (\d{1,5})$/.exec(s)
     if (match)
       send(
@@ -128,6 +130,7 @@ function script(root, host, core, mode, sshPort = 22) {
     'server/fleet.mjs',
     'server/admin.mjs',
     'server/node.mjs',
+    'server/relay.mjs',
     'server/customization.mjs',
     'server/livekit.mjs',
     'server/store.mjs',
@@ -153,14 +156,29 @@ function script(root, host, core, mode, sshPort = 22) {
     'core=' + core,
     'sshport=' + sshPort,
   ]
-  if (mode === 'install')
+  if (mode === 'install' || mode === 'gateway') {
+    const binary = readFileSync(join(__dirname, 'lucid-turn.gz'))
+    const hash = createHash('sha256').update(binary).digest('hex')
+    commands.push(
+      "base64 -d >turn.gz <<'LUCID_BINARY'",
+      binary
+        .toString('base64')
+        .match(/.{1,4096}/g)
+        .join('\n'),
+      'LUCID_BINARY',
+      "echo '" + hash + "  turn.gz' | sha256sum -c -",
+      'gzip -dc turn.gz >lucid-turn',
+      readFileSync(join(__dirname, 'turn.sh'), 'utf8').replaceAll('\r', ''),
+    )
     commands.push(
       "printf '%s' '" +
         readFileSync(join(__dirname, 'ports.py')).toString('base64') +
         "' | base64 -d > ports.py",
     )
+  }
   if (mode !== 'attach') {
-    const name = mode === 'upgrade' ? 'upgrade.sh' : 'prepare-node.sh'
+    const name =
+      mode === 'upgrade' ? 'upgrade.sh' : mode === 'gateway' ? 'upgrade-node.sh' : 'prepare-node.sh'
     commands.push(
       ...staging,
       '(',
@@ -168,7 +186,7 @@ function script(root, host, core, mode, sshPort = 22) {
       ') </dev/null',
     )
   }
-  if (mode !== 'upgrade')
+  if (mode !== 'upgrade' && mode !== 'gateway')
     commands.push(
       'echo LUCID_STEP registration >&2',
       'base=/opt/lucid-media',
@@ -187,7 +205,7 @@ async function run(options, root, core, verify, onStage, release) {
   const endpoint = validate((options.endpoint || host).trim().toLowerCase())
   const port = Number(options.port)
   if (
-    !['upgrade', 'install', 'attach', 'publish'].includes(mode) ||
+    !['upgrade', 'install', 'attach', 'publish', 'gateway'].includes(mode) ||
     !Number.isInteger(port) ||
     port < 1 ||
     port > 65535 ||
@@ -280,7 +298,7 @@ async function run(options, root, core, verify, onStage, release) {
         stream.on('error', () => reject(Error('Connection interrupted.')))
         stream.on('close', (code) => {
           if (code !== 0) return reject(Error(report.error(errors)))
-          if (mode === 'upgrade') return resolve()
+          if (mode === 'upgrade' || mode === 'gateway') return resolve()
           const result = output.split('LUCID_RESULT\n').at(-1)
           const lk = /LK_KEY=(DC[a-f0-9]{20})/.exec(result)?.[1],
             secret = /LK_SECRET=([a-f0-9]{64})/.exec(result)?.[1]

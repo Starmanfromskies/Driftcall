@@ -34,6 +34,6 @@ install -o root -g root -m 0644 server/*.mjs /opt/driftcall/server/
 systemctl start driftcall
 stage=health
 echo "LUCID_STEP health" >&2
-curl --retry 8 --retry-connrefused --retry-delay 1 --max-time 8 -fsS --cacert core.crt --resolve "$core:443:127.0.0.1" "https://$core/routes" | grep -q '"nodes"'
+curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 1 --max-time 8 -fsS --cacert core.crt --resolve "$core:443:127.0.0.1" "https://$core/routes" | grep -q '"signature"'
 trap - ERR HUP INT TERM
 echo "Backup $save"

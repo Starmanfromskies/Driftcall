@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('drift', {
     [
       'init',
       'probeNodes',
+      'route',
       'mediaUrl',
       'session',
       'copy',
@@ -43,6 +44,11 @@ contextBridge.exposeInMainWorld('drift', {
   },
   chooseGame: invoke('chooseGame'),
   trackGames: (custom) => ipc.send('game-watch', custom),
+  onRoute: (cb) => {
+    const listener = (_, value) => cb(value)
+    ipc.on('route-change', listener)
+    return () => ipc.off('route-change', listener)
+  },
   onGame: (cb) => {
     const handler = (_, name) => cb(name)
     ipc.on('game-title', handler)

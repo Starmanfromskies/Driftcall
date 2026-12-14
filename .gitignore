@@ -8,3 +8,5 @@ release/
 *.log
 *.db*
 *.local.*
+admin/lucid-turn.gz
+admin/turn-notices.txt

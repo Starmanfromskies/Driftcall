@@ -1,6 +1,6 @@
 {
   "name": "driftcall",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "private": true,
   "homepage": "https://github.com/Starmanfromskies/Lucid",
   "desktopName": "lucid.desktop",
@@ -70,8 +70,17 @@
     "deb": {
       "packageName": "lucid-desktop",
       "depends": [
-        "libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils",
-        "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libgbm1", "libxkbcommon0",
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libxkbcommon0",
         "libasound2t64 | libasound2"
       ],
       "maintainer": "Lucid <Starmanfromskies@users.noreply.github.com>"

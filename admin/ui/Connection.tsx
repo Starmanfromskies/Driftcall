@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, KeyRound, Radio, Terminal, Copy } from 'lucide-react'
 type Props = {
+  gateway?: boolean
   boot: boolean
   publishing: boolean
   initial: string
@@ -10,7 +11,7 @@ type Props = {
 function reason(e: unknown) {
   return (e as Error).message.split('Error: ').at(-1) ?? 'Operation failed.'
 }
-export function Connection({ boot, publishing, initial, close, complete }: Props) {
+export function Connection({ gateway, boot, publishing, initial, close, complete }: Props) {
   const [user, setUser] = useState('root'),
     [method, setMethod] = useState('password'),
     [showGuide, guide] = useState(false)
@@ -25,9 +26,9 @@ export function Connection({ boot, publishing, initial, close, complete }: Props
   const feed = useRef<HTMLDivElement>(null)
   const [result, setResult] = useState<any>(),
     [copied, mark] = useState(false)
-  const [mode, choose] = useState(boot ? 'upgrade' : publishing ? 'publish' : 'install')
+  const [mode, choose] = useState(gateway ? 'gateway' : boot ? 'upgrade' : publishing ? 'publish' : 'install')
   const [target, setTarget] = useState('')
-  const media = !boot && !publishing
+  const media = !boot && !publishing && !gateway
   const editing = phase === 'edit'
   const running = phase === 'running'
   const command = key
@@ -72,7 +73,12 @@ export function Connection({ boot, publishing, initial, close, complete }: Props
     logRows([])
     setPhase('running')
     try {
-      const data = await window.panel.run('remote', { ...b, mode, method })
+      const data = await window.panel.run('remote', {
+        ...b,
+        mode,
+        method,
+        ...(gateway ? { endpoint: initial } : {}),
+      })
       form.current?.reset()
       if (pass.current) pass.current.value = ''
       setResult(data)
@@ -101,16 +107,26 @@ export function Connection({ boot, publishing, initial, close, complete }: Props
     <div className="connection">
       <h2>
         <Radio />
-        {boot ? 'Upgrade the Lucid core' : publishing ? 'Publish update' : 'Add server'}
+        {gateway
+          ? 'Upgrade relay'
+          : boot
+            ? 'Upgrade the Lucid core'
+            : publishing
+              ? 'Publish update'
+              : 'Add server'}
       </h2>
       <div className="connectionBody">
         <form ref={form} onSubmit={submit} hidden={!editing} autoComplete="off">
           <p>
-            {boot
-              ? 'The upgrade backs up the core and briefly restarts chat.'
-              : publishing
-                ? 'Choose latest.json or admin-latest.json after confirmation. The account needs write access to the updates directory.'
-                : 'Ubuntu or Debian x64 · systemd 249+. Setup checks local ports and leaves existing services and firewall rules unchanged.'}
+            {gateway
+              ? 'Upgrade the gateway on ' +
+                initial +
+                '. Active connections through this gateway will reconnect. The existing LiveKit process stays running.'
+              : boot
+                ? 'The upgrade backs up the core and briefly restarts chat.'
+                : publishing
+                  ? 'Choose latest.json or admin-latest.json after confirmation. The account needs write access to the updates directory.'
+                  : 'Ubuntu or Debian x64 · systemd 249+. Setup checks local ports and leaves existing services and firewall rules unchanged.'}
           </p>
           {media && (
             <>
@@ -223,15 +239,17 @@ export function Connection({ boot, publishing, initial, close, complete }: Props
             {phase === 'confirm' && (
               <>
                 <p>
-                  {boot
-                    ? 'Back up data and restart the chat service? Active users will briefly disconnect.'
-                    : publishing
-                      ? 'Select and publish a signed update on ' + target + '?'
-                      : mode === 'attach'
-                        ? 'Register the prepared installation on ' + target + '?'
-                        : 'Install Lucid on ' +
-                          target +
-                          ' with automatic port selection and recovery? Existing services will be left alone.'}
+                  {gateway
+                    ? 'Back up and restart the gateway and media relay on ' + target + '?'
+                    : boot
+                      ? 'Back up data and restart the chat service? Active users will briefly disconnect.'
+                      : publishing
+                        ? 'Select and publish a signed update on ' + target + '?'
+                        : mode === 'attach'
+                          ? 'Register the prepared installation on ' + target + '?'
+                          : 'Install Lucid on ' +
+                            target +
+                            ' with automatic port selection and recovery? Existing services will be left alone.'}
                 </p>
                 <div className="row">
                   <button onClick={() => setPhase('edit')}>Back</button>
@@ -245,7 +263,7 @@ export function Connection({ boot, publishing, initial, close, complete }: Props
             {phase === 'done' && (
               <>
                 <p>
-                  {media
+                  {media || gateway
                     ? 'Check the reported public ports in the host and provider firewalls. Keep local signaling private.'
                     : 'Review the activity log before closing.'}
                 </p>

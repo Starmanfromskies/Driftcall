@@ -620,6 +620,7 @@ try {
     }
   }
   await page.goto(url + '?linux')
+  await page.getByText('Relayed via gateway.example.org → Iran · 31 ms').waitFor()
   await button('Settings').click()
   await $('.st-tab').filter({ hasText: 'Linux' }).click()
   await page.getByText('Start Lucid when you sign in to Linux.').waitFor()
