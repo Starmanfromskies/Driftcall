@@ -141,18 +141,24 @@ function detect(files, dirs, custom = {}, paths = path) {
 function observe(custom, emit) {
   if (process.platform === 'linux') return require('./linux-games.cjs').observe(custom, emit)
   // A single idle worker avoids starting a shell on every sample. No command lines or window titles.
+  // Enumerate directly via .NET Process with explicit Dispose() to avoid PowerShell pipeline overhead and handle leaks.
   const script = [
     "$ErrorActionPreference='SilentlyContinue'",
     '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)',
-    '$n=0',
-    'while(Get-Process -Id ' + process.pid + '){',
+    '$n=0;$last=""',
+    'while($true){',
+    'try{[void][Diagnostics.Process]::GetProcessById(' + process.pid + ')}catch{break}',
     'if($n%50 -eq 0){',
     "$steam=(Get-ItemProperty 'HKCU:\\Software\\Valve\\Steam').SteamPath",
     "$gog=@(Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\GOG.com\\Games'|Get-ItemProperty|Select-Object path,gameName)",
     '[Console]::WriteLine((@{steam=$steam;gog=$gog}|ConvertTo-Json -Compress -Depth 4))',
     '}',
-    "$files=@(Get-Process|Where-Object {$_.MainWindowHandle -ne 0}|ForEach-Object {if($_.Path){$_.Path}else{$_.ProcessName+'.exe'}})",
-    '[Console]::WriteLine((@{files=$files}|ConvertTo-Json -Compress))',
+    '$list=[Collections.Generic.List[string]]::new()',
+    'foreach($pr in [Diagnostics.Process]::GetProcesses()){',
+    'try{if($pr.MainWindowHandle -ne [IntPtr]::Zero){$fp=$null;try{$fp=$pr.MainModule.FileName}catch{};if($fp){$list.Add($fp)}else{$list.Add($pr.ProcessName+".exe")}}}finally{$pr.Dispose()}',
+    '}',
+    '$list.Sort();$sig=[string]::Join("|",$list)',
+    'if($sig -ne $last -or $n -eq 0){$last=$sig;[Console]::WriteLine((@{files=@($list)}|ConvertTo-Json -Compress))}',
     '$n++;Start-Sleep -Seconds 12',
     '}',
   ].join('\n')

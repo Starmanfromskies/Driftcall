@@ -163,6 +163,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       nameStyle: 24,
       effect: 24,
       scene: 24,
+      entranceSound: 48,
     })) {
       if (body[k] === undefined) continue
       const value = text(body[k], max, 0)
@@ -269,5 +270,18 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       run('INSERT INTO boosts(serverId,userId) VALUES(?,?)', sid, me)
     }
   }
-  return { decorate, upload, picture, update, grant, pass, boost }
+  function entranceSound(uid, serverId = 0) {
+    if (serverId) {
+      const serverLook = JSON.parse(
+        get('SELECT data FROM profiles WHERE userId=? AND serverId=?', uid, serverId)?.data || '{}',
+      )
+      if (typeof serverLook.entranceSound === 'string' && serverLook.entranceSound)
+        return serverLook.entranceSound
+    }
+    const globalLook = JSON.parse(
+      get('SELECT data FROM profiles WHERE userId=? AND serverId=0', uid)?.data || '{}',
+    )
+    return typeof globalLook.entranceSound === 'string' ? globalLook.entranceSound : ''
+  }
+  return { decorate, upload, picture, update, grant, pass, boost, entranceSound }
 }

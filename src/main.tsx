@@ -26,6 +26,7 @@ function Art() {
       <div className="wordmark">
         <Clearwave size={42} />
         lucid
+        <span className="beta-badge">Beta</span>
       </div>
       <div className="headline">
         Your people.
@@ -83,7 +84,7 @@ function Auth({ invite, login }: { invite: string; login: (token: string) => Pro
             {newUser
               ? invite
                 ? 'Set up your profile to start your first server.'
-                : 'Enter the invite code your friend shared with you.'
+                : 'Open beta — create a free account to start talking and streaming.'
               : 'Sign in to pick up where you left off.'}
           </p>
           <label>
@@ -118,22 +119,14 @@ function Auth({ invite, login }: { invite: string; login: (token: string) => Pro
               </button>
             </div>
           </label>
-          {newUser &&
-            (invite ? (
-              <input type="hidden" name="invite" value={invite} />
-            ) : (
-              <label>
-                Invite code
-                <input name="invite" placeholder="Paste your code" autoComplete="off" required />
-              </label>
-            ))}
+          {newUser && invite && <input type="hidden" name="invite" value={invite} />}
           {error && <p role="alert">{error}</p>}
           <button disabled={busy} className="primary">
             {busy ? 'Connecting…' : newUser ? 'Create account' : 'Sign in'}
             <ArrowRight size={18} />
           </button>
           <div className="swap">
-            {newUser ? 'Already have an account?' : 'Got an invite?'}{' '}
+            {newUser ? 'Already have an account?' : 'New to Lucid?'}{' '}
             <button
               type="button"
               disabled={busy}
@@ -183,7 +176,7 @@ function TitleUpdate() {
         onClick={() => checkForUpdates()}
       >
         <RefreshCw size={12} />
-        {message || 'v' + version}
+        {message || 'v' + version + ' Beta'}
       </button>
     )
   return (
@@ -316,6 +309,7 @@ export function App() {
       <header className="titlebar">
         <Clearwave size={19} />
         Lucid
+        <span className="beta-badge">Beta</span>
         <span className="stretch" />
         <RouteStatus />
         <TitleUpdate />

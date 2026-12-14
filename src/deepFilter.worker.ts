@@ -11,7 +11,9 @@ self.onmessage = async ({ data: { port, url } }: MessageEvent<{ port: MessagePor
     port.onmessage = ({ data: { id, frame } }) => {
       try {
         const samples = filter.process(frame)
-        port.postMessage({ id, samples }, [samples.buffer])
+        const transfers: Transferable[] = [samples.buffer]
+        if (frame?.buffer && frame.buffer !== samples.buffer) transfers.push(frame.buffer)
+        port.postMessage({ id, samples, recycle: frame }, transfers)
       } catch {
         const copy = new Float32Array(frame)
         port.postMessage({ id, samples: copy }, [copy.buffer])

@@ -1,8 +1,19 @@
 import { Activity, useGames } from './activity'
 import { Clearwave } from './Clearwave'
 import { useLaunchReady } from './Launch'
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import {
+  AudioLines,
   Ban,
   Check,
   Copy,
@@ -41,7 +52,9 @@ import { Boosts, useAppearance } from './Appearance'
 import core from '../desktop/host.json'
 import { api, ws } from './api'
 import { setInCall } from './callState'
-import { playCue, stopSounds } from './sounds'
+import { playCue, soundVolume, stopSounds } from './sounds'
+import { findBuiltinSound } from './soundLibrary'
+import { playBuiltinSound, shouldPlayEntrance } from './soundPlayer'
 import type { Channel, Panel, Server, State, Status, User } from './model'
 
 // Servers older than 1.0.7 answer new actions with this message.
@@ -67,7 +80,7 @@ function usersForServer(state: State, server?: Server) {
   })
 }
 
-function Person({
+const Person = memo(function Person({
   user,
   children,
   click,
@@ -115,7 +128,7 @@ function Person({
       {children}
     </button>
   )
-}
+})
 function Badge({ n }: { n: number }) {
   return n ? <span className="badge">{n}</span> : null
 }
@@ -175,6 +188,15 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     [pending, connecting] = useState(false)
   const status = call ? voiceStatus : deafened ? silentStatus : emptyStatus
   const [ping, setPing] = useState<number | null>(null)
+  const updatePing = useCallback((ms: number | null) => {
+    setPing((prev) => (prev === ms ? prev : ms))
+  }, [])
+  const [entranceToast, setEntranceToast] = useState('')
+  useEffect(() => {
+    if (!entranceToast) return
+    const timer = window.setTimeout(() => setEntranceToast(''), 3200)
+    return () => window.clearTimeout(timer)
+  }, [entranceToast])
   const [speakers, setSpeakers] = useState<string[]>([])
   // Each request remounts the settings page on the requested section.
   const [settings, setSettings] = useState<{ section: SettingsSection; n: number }>()
@@ -301,8 +323,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       }),
     [call, status.sharing, deafened],
   )
-  const latest = useRef({ state, active, watch, call, status })
-  latest.current = { state, active, watch, call, status }
+  const latest = useRef({ state, active, watch, call, status, volumes })
+  latest.current = { state, active, watch, call, status, volumes }
   function send(data: unknown) {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
   }
@@ -405,7 +427,32 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )
           reconnect()
         if (event.type === 'state') void refresh()
-        const { state, active, watch, status } = latest.current
+        const { state, active, watch, status, volumes: mixVolumes } = latest.current
+        if (
+          event.type === 'entrance' &&
+          typeof event.soundId === 'string' &&
+          event.userId !== state?.me &&
+          !status.deafened &&
+          !state?.blocked?.includes(event.userId) &&
+          soundVolume() > 0 &&
+          shouldPlayEntrance(event.userId)
+        ) {
+          const sound = findBuiltinSound(event.soundId)
+          if (sound) {
+            const userVol = (mixVolumes[String(event.userId)] ?? 100) / 100
+            const vol = (soundVolume() / 100) * userVol
+            if (vol > 0) {
+              void playBuiltinSound(sound.id, vol).catch(() => {})
+              const srv = state?.servers.find((s) => s.id === event.serverId)
+              const memberLook = srv?.members.find((m) => m.userId === event.userId)?.look
+              const who =
+                memberLook?.displayName ||
+                state?.users.find((u) => u.id === event.userId)?.displayName ||
+                'A member'
+              setEntranceToast(who + (srv ? ' entered ' + srv.name : ' entered') + ' · ' + sound.name)
+            }
+          }
+        }
         if (event.type === 'messages' && event.action === 'send' && event.userId !== state?.me) {
           if (watch || event.channelId !== active?.id)
             unread((n) => ({ ...n, [event.channelId]: (n[event.channelId] || 0) + 1 }))
@@ -655,6 +702,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     invalid('')
     mark(false)
   }
+  const serverUsers = useMemo(() => (state ? usersForServer(state, server) : []), [state, server])
+  const callUsers = useMemo(() => (state ? usersForServer(state, callServer) : []), [state, callServer])
   useLaunchReady(!!error || (!!me && (!active || watch)))
   if (!state || !me)
     return (
@@ -670,7 +719,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )}
       </div>
     )
-  const st = { ...state, users: usersForServer(state, server) },
+  const st = { ...state, users: serverUsers },
     self = st.users.find((u) => u.id === me.id)!
   const profileRoom = state.servers.find((s) => s.id === profileServerId)
   const subjectId = panel === 'profile' ? self.id : person
@@ -1077,6 +1126,12 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         </div>
       </aside>
       <div className="body">
+        {entranceToast && (
+          <div className="strip entrance-strip" role="status">
+            <AudioLines size={16} />
+            {entranceToast}
+          </div>
+        )}
         {invitation && invited && invitedServer && (
           <div className="strip" role="status">
             {st.users.find((u) => u.id === invitation.userId)?.displayName} invited you to{' '}
@@ -1124,7 +1179,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             toggleMembers={server ? () => showMembers(!members) : undefined}
             volumes={volumes}
             onVolume={volumeFor}
-            users={usersForServer(state, callServer)}
+            users={callUsers}
             url={call.url}
             turn={call.turn}
             onRouteFailure={
@@ -1143,7 +1198,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             onSpeakers={setSpeakers}
             onLeave={leave}
             onStatus={setStatus}
-            onPing={setPing}
+            onPing={updatePing}
             onReconnect={reconnect}
             hidden={!watch}
           />
@@ -1510,8 +1565,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
               {panel === 'invite' && server && (
                 <>
                   <p>
-                    Share this code with friends you want in <b>{server.name}</b>. They can use it when they
-                    create an account or join a server.
+                    Share this code with friends you want in <b>{server.name}</b>. They can use it to join
+                    this server.
                   </p>
                   <input readOnly value={server.invite} onClick={(e) => e.currentTarget.select()} />
                   <button className="primary">

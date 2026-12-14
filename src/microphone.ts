@@ -39,19 +39,69 @@ export async function syncMicMode(track: LocalAudioTrack, prefs: Capture) {
 // after changing inputs. Only the gain graph and its output belong to us.
 class InputGain {
   readonly name = 'Lucid voice processing'
-  private graph?: { output: AudioNode; close(): void }
+  private graph?: { output: AudioNode; hasGate: boolean; setThreshold(n: number): void; close(): void }
   readonly settings: import('./audioEngine').Processing
   constructor(settings: import('./audioEngine').Processing) {
-    this.settings = { noiseMode: settings.noiseMode }
+    this.settings = { noiseMode: settings.noiseMode, micThreshold: settings.micThreshold ?? 0 }
   }
   processedTrack?: MediaStreamTrack
   private source?: MediaStreamAudioSourceNode
   private node?: GainNode
+  private analyser?: AnalyserNode
+  private unsubMeter?: () => void
+  private meterTimer = 0
   private level = 1
+
+  get hasGate() {
+    return !!this.graph?.hasGate
+  }
 
   setVolume(percent: number) {
     this.level = percent / 100
     if (this.node) this.node.gain.setTargetAtTime(this.level, this.node.context.currentTime, 0.01)
+  }
+
+  setThreshold(threshold: number) {
+    this.settings.micThreshold = threshold
+    this.graph?.setThreshold(threshold)
+  }
+
+  private stopMeterLoop() {
+    if (this.meterTimer) {
+      window.clearInterval(this.meterTimer)
+      this.meterTimer = 0
+    }
+    if (this.analyser) {
+      try {
+        this.source?.disconnect(this.analyser)
+      } catch {}
+      this.analyser.disconnect()
+      this.analyser = undefined
+    }
+  }
+
+  private startMeterLoop(gate: typeof import('./micGate')) {
+    if (this.meterTimer || !this.source) return
+    const ctx = this.source.context as AudioContext
+    if (ctx.state === 'closed') return
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 512
+    analyser.smoothingTimeConstant = 0.65
+    this.source.connect(analyser)
+    this.analyser = analyser
+    const time = new Float32Array(analyser.fftSize)
+    const freq = new Uint8Array(analyser.frequencyBinCount)
+    this.meterTimer = window.setInterval(() => {
+      if (document.hidden || !this.analyser) return
+      analyser.getFloatTimeDomainData(time)
+      analyser.getByteFrequencyData(freq)
+      let sum = 0
+      for (let i = 0; i < time.length; i++) sum += time[i] * time[i]
+      const rms = Math.sqrt(sum / time.length) * this.level
+      const percent = gate.rmsToPercent(rms)
+      const threshold = this.settings.micThreshold ?? 0
+      gate.publishLiveMic({ percent, open: threshold <= 0 || percent >= threshold, bands: freq })
+    }, 33)
   }
 
   async init({ audioContext, track }: AudioProcessorOptions) {
@@ -63,6 +113,11 @@ class InputGain {
     this.graph = await (await import('./audioEngine')).voiceChain(audioContext, this.source, this.settings)
     this.graph.output.connect(this.node).connect(output)
     this.processedTrack = output.stream.getAudioTracks()[0]
+    const gate = await import('./micGate')
+    this.unsubMeter = gate.registerLiveMicSource((enabled) => {
+      if (enabled) this.startMeterLoop(gate)
+      else this.stopMeterLoop()
+    })
   }
 
   async restart(options: AudioProcessorOptions) {
@@ -71,6 +126,9 @@ class InputGain {
   }
 
   async destroy() {
+    this.unsubMeter?.()
+    this.unsubMeter = undefined
+    this.stopMeterLoop()
     this.graph?.close()
     this.graph = undefined
     this.source?.disconnect()
@@ -84,15 +142,22 @@ export async function setInputVolume(
   percent: number,
   settings: import('./audioEngine').Processing,
 ) {
+  const threshold = Math.max(0, Math.min(100, settings.micThreshold ?? 0))
   const current = track.getProcessor()
-  if (current instanceof InputGain && current.settings.noiseMode === settings.noiseMode)
+  if (
+    current instanceof InputGain &&
+    current.settings.noiseMode === settings.noiseMode &&
+    (current.hasGate || threshold === 0)
+  ) {
     current.setVolume(percent)
-  else if (
+    current.setThreshold(threshold)
+  } else if (
     current instanceof InputGain ||
     percent !== 100 ||
+    threshold > 0 ||
     ['rnnoise', 'gtcrn', 'dfn3'].includes(settings.noiseMode)
   ) {
-    const gain = new InputGain(settings)
+    const gain = new InputGain({ noiseMode: settings.noiseMode, micThreshold: threshold })
     gain.setVolume(percent)
     await track.setProcessor(gain)
   }

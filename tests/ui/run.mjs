@@ -302,11 +302,16 @@ try {
       assert.equal(await noise.inputValue(), 'rnnoise')
       assert.equal(await page.getByLabel('Listening enhancement').inputValue(), 'off')
       await page.getByLabel('Push to talk', { exact: true }).check()
+      const threshold = page.getByLabel('Microphone threshold')
+      await threshold.fill('35')
+      await $('.vc-eq-canvas').waitFor()
       await button('Apply changes').click()
       await page.getByText('Changes saved.', { exact: true }).waitFor()
       assert.ok(await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).pushToTalk))
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).micThreshold), 35)
     }
     if (label === 'About') {
+      assert.match(await $('.st-about').innerText(), /Beta/)
       await page.evaluate(async () => {
         window.__harness.update = { version: '9.0.0', size: 200000 }
         const state = await import('/src/callState.ts')
@@ -429,6 +434,14 @@ try {
   await choose('Spectrum')
   await $('.pc-settings fieldset').evaluate((el) => el.scrollTo(0, 0))
   await shot('effects')
+  await choose('Entrance')
+  assert.ok(
+    await editor.locator('fieldset').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    'Entrance overflows',
+  )
+  await choose('Car Engine')
+  await choose('V12 Supercar Rev')
+  await shot('entrance')
   assert.ok(
     await $('.pc-preview-header + .pc-card').evaluate((el) => el.getAnimations({ subtree: true }).length > 0),
   )
@@ -438,8 +451,8 @@ try {
   await $('.pc-view [data-scene="spacestation"]').waitFor()
   const look = await page.evaluate(() => window.__harness.calls.findLast((c) => c.action === 'profile').body)
   assert.deepEqual(
-    [look.scope, look.scene, look.decoration, look.effect, look.nameStyle],
-    ['global', 'spacestation', 'wisps', 'chart', 'spectrum'],
+    [look.scope, look.scene, look.decoration, look.effect, look.nameStyle, look.entranceSound],
+    ['global', 'spacestation', 'wisps', 'chart', 'spectrum', 'car-v12-scream'],
   )
   await button('Edit profile').click()
   await choose('Artwork')

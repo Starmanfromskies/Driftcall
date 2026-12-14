@@ -1,5 +1,5 @@
 import { Clearwave } from './Clearwave'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ConnectionState,
   Room,
@@ -154,7 +154,7 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
     let previous: { bytes: number; time: number } | undefined
     const adapt = motionController()
     async function read() {
-      if (!active || !screen) return
+      if (!active || !screen || (!local && document.hidden)) return
       const report = await track.getRTCStatsReport().catch(() => undefined)
       if (!active || !report) return
       report.forEach((r) => {
@@ -163,6 +163,7 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
           // A renegotiation can invalidate these parameters. Retry with fresh stats.
           void adapt(track.sender, r, report.get(r.mediaSourceId)?.framesPerSecond).catch(() => {})
         }
+        if (document.hidden) return
         const bytes = local ? r.bytesSent : r.bytesReceived
         const rate =
           previous && r.timestamp > previous.time
@@ -171,18 +172,17 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
         previous = { bytes, time: r.timestamp }
         const width = r.frameWidth
         const height = r.frameHeight
-        showStats(
-          [
-            local ? 'Sending' : 'Receiving',
-            width && height && width + ' × ' + height,
-            r.framesPerSecond != null && Math.round(r.framesPerSecond) + ' FPS',
-            rate != null && rate >= 0 && rate.toFixed(1) + ' Mbps',
-            r.qualityLimitationReason === 'bandwidth' && 'Network limited',
-            r.qualityLimitationReason === 'cpu' && 'CPU limited',
-          ]
-            .filter(Boolean)
-            .join(' · '),
-        )
+        const next = [
+          local ? 'Sending' : 'Receiving',
+          width && height && width + ' × ' + height,
+          r.framesPerSecond != null && Math.round(r.framesPerSecond) + ' FPS',
+          rate != null && rate >= 0 && rate.toFixed(1) + ' Mbps',
+          r.qualityLimitationReason === 'bandwidth' && 'Network limited',
+          r.qualityLimitationReason === 'cpu' && 'CPU limited',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        showStats((prev) => (prev === next ? prev : next))
       })
     }
     const timer = screen ? window.setInterval(read, 1400) : undefined
@@ -206,7 +206,7 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
   )
 }
 
-function Tile({
+const Tile = memo(function Tile({
   person,
   user,
   compact,
@@ -332,7 +332,7 @@ function Tile({
       )}
     </div>
   )
-}
+})
 
 function Picker({
   values,
@@ -746,15 +746,26 @@ export default function Voice({
     let active = true
     let timer: number
     async function sample(client: Room) {
-      const ms = await voicePing(client).catch(() => null)
       if (!active) return
-      onPing(ms)
-      timer = window.setTimeout(() => sample(client), 2000)
+      if (!document.hidden) {
+        const ms = await voicePing(client).catch(() => null)
+        if (!active) return
+        onPing(ms)
+      }
+      timer = window.setTimeout(() => sample(client), document.hidden ? 6000 : 2000)
     }
+    const wake = () => {
+      if (!document.hidden && active) {
+        window.clearTimeout(timer)
+        void sample(room)
+      }
+    }
+    document.addEventListener('visibilitychange', wake)
     void sample(room)
     return () => {
       active = false
       window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
     }
   }, [room, connected, onPing])
 
@@ -840,7 +851,7 @@ export default function Voice({
     return () => {
       cancelled = true
     }
-  }, [local, room, enabled, connected, prefs.input, prefs.noiseMode, prefs.inputVolume])
+  }, [local, room, enabled, connected, prefs.input, prefs.noiseMode, prefs.inputVolume, prefs.micThreshold])
 
   // Apply step: moves the call's live tracks from `old` to `next`. A microphone or camera that
   // is not running yet starts with the saved values instead. Push to talk and speaker volume
@@ -855,7 +866,12 @@ export default function Voice({
       await room.switchActiveDevice('audioinput', next.input || 'default', !!next.input)
     if (mic && (next.noiseMode !== old.noiseMode || next.input !== old.input) && !mic.isMuted)
       await syncMicMode(mic, next)
-    if (mic && (next.inputVolume !== old.inputVolume || next.noiseMode !== old.noiseMode))
+    if (
+      mic &&
+      (next.inputVolume !== old.inputVolume ||
+        next.noiseMode !== old.noiseMode ||
+        next.micThreshold !== old.micThreshold)
+    )
       await setInputVolume(mic, next.inputVolume, next)
     if (webcam && old.camera !== next.camera) await webcam.setDeviceId(next.camera || 'default')
     if (webcam && next.background !== old.background) await setCameraBackground(webcam, next.background)
@@ -1039,6 +1055,7 @@ export default function Voice({
     }
   }, [toggleMute, toggleDeafen, toggleShare, hidden, shareBusy, panel])
 
+  const userById = useMemo(() => new Map(users.map((u) => [String(u.id), u])), [users])
   const people = local ? [local, ...remotes] : []
   const tiles = [
     ...people
@@ -1144,7 +1161,7 @@ export default function Voice({
             <Tile
               key={t.id}
               person={t.person}
-              user={users.find((u) => String(u.id) === t.person.identity)}
+              user={userById.get(t.person.identity)}
               compact={focused && t.id !== focus}
               screen={t.screen}
               local={t.person === local}
@@ -1212,6 +1229,7 @@ export default function Voice({
       {room && local?.identity && !disconnected && !connecting && (
         <Soundboard
           room={room}
+          profileEntrance={userById.get(local.identity)?.entranceSound}
           output={{
             deafened,
             output: prefs.output,

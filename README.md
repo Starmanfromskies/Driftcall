@@ -1,6 +1,8 @@
-# Lucid (project name driftcall)
+# Lucid Beta (project name driftcall)
 
-An English desktop app for Windows and Linux x64. Version 1.0.24 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+> **Status: Open Beta** — Lucid is currently in **Beta** with open registration (no invite code required to create an account).
+
+An English desktop app for Windows and Linux x64. Version 1.0.25 Beta includes servers, friend requests, direct messages, group voice with a live microphone threshold equalizer, customizable server entrance sounds, video and live screen sharing.
 
 [Download Lucid for Linux or Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 
@@ -39,8 +41,8 @@ Automatic calls use a shared core room. Participants can use different relays fo
 ## Join a group
 
 1. Follow the Linux instructions above or install the Windows setup file from the owner. The per-user installer adds a desktop shortcut. The build has no Windows publisher certificate.
-2. Select **Create account** and enter your friend's invitation. On the provisioned owner PC, the first invite is already filled in. The first registration owns The Hangout.
-3. Choose **Invite friends** to copy a reusable code. An existing user can press **+** and **Join with an invite code**.
+2. Select **Create account** to register right away — no invite code is required during open beta. On a fresh host, the first registration owns The Hangout.
+3. Choose **Invite friends** to copy a reusable server code. An existing user can press **+** and **Join with an invite code** to enter a friend's server.
 4. Join **Lounge** for voice. **Share screen** lists individual windows and full displays. Windows system audio is optional and can include other apps and the call itself.
 5. The title bar checks for updates on launch. Click the version to check again. Linux opens GitHub Releases. On Windows choose **Install & restart** when a newer release is offered. Finish calls before updating. A compact update reuses the previous Windows installer when possible. If the cached copy is missing or incompatible, you can approve a full download. New installations use the full setup file from GitHub.
 
@@ -76,6 +78,7 @@ Drag the divider beside the channel list to resize it. Double-click to reset. Th
 - Channel volume and individual member volume are local to your account on this PC. Both range from 0 to 200%. Their combined voice gain is capped at 200% before output volume. A 200% setting doubles amplitude, not perceived loudness.
 - Invite an online server member to a voice channel. They can accept or dismiss. Owners and admins can move eligible members who are already in another voice channel on that server. A move joins a different room and ends screen sharing and camera publication. The microphone mute choice carries over.
 - **Privacy & safety → Game activity** is on by default. Windows checks open game windows about every 12 seconds. Local Steam, Epic, GOG and Xbox libraries, built-in executable mappings and manually added games provide titles. The archive starts on this device when detection starts. Only the current title and its elapsed and accumulated playtime are shared with visible contacts. Disable this setting to stop detection and sharing on this PC. Last online is available after a recorded session.
+- **Voice & video → Microphone threshold** adds an adjustable noise-gate slider with a live multi-band audio equalizer directly underneath so you can place the boundary precisely above your ambient room noise.
 - **Voice & video → Noise cancellation** filters the local microphone before LiveKit publishes it. Choose Off, System, RNNoise, GTCRN or DeepFilterNet 3. RNNoise stays the default unless suppression was disabled. The optional [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet) model runs on this PC and takes more CPU and buffering. Incoming voices and screen audio never pass through these filters.
 - **Listening enhancement** applies only to other people's voices on this PC. Clarity uses speech EQ. Studio adds nonlinear processing at 4× oversampling and compression. The effects do not recover lost source audio. Choosing Off leaves incoming voices unchanged.
 
@@ -89,14 +92,14 @@ Drag the divider beside the channel list to resize it. Double-click to reset. Th
 ## Profiles and expressions
 
 - Click your avatar at the lower left and choose **Edit profile**. Choose **Global profile** or the current server at the top. Set your display name, status, bio and pronouns in **Details**. **Artwork** accepts a separate avatar, banner and background, including animated GIFs up to 8 MiB each. A server profile can be reset to the global profile.
-- **Artwork** includes 30 animated banners and 36 profile palettes. An uploaded banner takes priority. Removing it reveals your saved scene or the default Horizon. **Frames** previews 50 designs at profile and voice-list sizes. **Effects** offers 34 overlays plus None, and 36 display-name styles including Classic. Choose a collection, preview your selections, then **Save changes**. Animations respect reduced motion and pause offscreen.
+- **Artwork** includes 30 animated banners and 36 profile palettes. An uploaded banner takes priority. Removing it reveals your saved scene or the default Horizon. **Frames** previews 50 designs at profile and voice-list sizes. **Effects** offers 34 overlays plus None, and 36 display-name styles including Classic. **Entrance** lets you choose a global or per-server entrance sound that plays for other members when you enter a server. Choose a collection, preview your selections, then **Save changes**. Animations respect reduced motion and pause offscreen.
 - Right-click a member in the voice list, call, roster or chat to see their avatar, banner, background, status and actions. Use **Shift+F10** on a focused member for keyboard access. Open their profile, message them, manage a friendship or copy their ID. In the same call, **Mute for me** and **User volume** change only your playback. Authorized moderators can also open a removal confirmation.
 - Click a member in the roster or a name in chat to open their profile. The current owner of the first server can use **Grant VIP** and **Remove VIP** there. Royal, Eclipse and Prism are special looks for VIPs. Permanent VIPs can lend three friends 14-day passes from their profiles. No payment is required.
 - Open **GIFs → Tenor**, enter a search, pick a GIF to preview and select **Send GIF**. **Save** puts a copy in **My GIFs → Favorites** on this PC. Your draft stays in the composer. Searches go directly to the Tenor website in a separate browser session. Only a GIF you send goes to the chat server as an attachment. The picker uses the site's GIF rendition within the 8 MiB inline preview limit. Availability depends on access to Tenor and its page layout. [Google retired the Tenor API](https://support.google.com/tenor/answer/10455265?hl=en) on June 30, 2026.
 - **My GIFs** also has 40 original reactions available without Tenor. The other tabs include 320 stickers and 16 animated emoji. Star favorites, revisit recent items or choose **Add** to import artwork. Selecting a local tile sends it immediately. Use **Add reaction** on a message for animated super reactions.
 - **Settings → Appearance** offers 24 app themes, accent and background tint controls and six window and tray icons. The desktop shortcut retains the installer icon.
 - Use the gem beside the server name to assign or take back either of your two boosts. One boost adds 192 kbps to the voice channel settings. Two add 256 kbps. Reducing the boost count lowers the active ceiling until the boosts return.
-- Open **Soundboard** in a call to play an included sound, import up to five seconds of a clip, or choose an entrance sound. Camera blur and image backgrounds run on this device using the bundled segmentation model.
+- Open **Soundboard** in a call (or **Edit profile → Entrance**) to preview and play 71 synthesized sounds across Spooky, Violent, Rock, Heavy Metal, Rap, Hip Hop, Car Engine (V12, V8, V10, Turbo, Flat-6), Aircraft Jet Pass Over, Urban and Classic genres, or import up to five seconds of a custom clip. Camera blur and image backgrounds run on this device using the bundled segmentation model.
 
 ## Features and limits
 

@@ -55,7 +55,10 @@ function Splash({ phase }: { phase: Exclude<Phase, 'done'> }) {
         <div className="launch-mark" aria-hidden="true">
           <Clearwave size={80} speaking />
         </div>
-        <strong>lucid</strong>
+        <div className="launch-word">
+          <strong>lucid</strong>
+          <span className="launch-beta">BETA</span>
+        </div>
         <div className="launch-phrase">
           <span key={index}>{lines[index]}</span>
         </div>

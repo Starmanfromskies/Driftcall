@@ -7,9 +7,11 @@ type Props = {
   output: string
   inputVolume: number
   outputVolume: number
+  micThreshold: number
   noiseMode: string
   enhancement: string
   refresh: () => void
+  onAnalyser?: (analyser: AnalyserNode | null) => void
 }
 
 export function DeviceTests({
@@ -17,9 +19,11 @@ export function DeviceTests({
   output,
   inputVolume,
   outputVolume,
+  micThreshold,
   noiseMode: selectedNoise,
   enhancement: selectedEnhancement,
   refresh,
+  onAnalyser,
 }: Props) {
   const [testing, test] = useState<'input' | 'output' | null>(null)
   const [bypass, setBypass] = useState(false)
@@ -27,18 +31,35 @@ export function DeviceTests({
   const [loading, setLoading] = useState(false)
   const noiseMode = listening ? 'off' : selectedNoise
   const enhancement = listening ? selectedEnhancement : 'off'
+  const gateThreshold = listening ? 0 : micThreshold
   const [error, setError] = useState('')
   const meter = useRef<HTMLDivElement>(null)
   const monitor = useRef<ReturnType<typeof createMonitor> | undefined>(undefined)
+  const analyserCb = useRef(onAnalyser)
+  analyserCb.current = onAnalyser
   const system = noiseMode === 'system' && !bypass
-  const settings = useRef({ inputVolume, outputVolume, bypass, noiseMode, enhancement })
-  settings.current = { inputVolume, outputVolume, bypass, noiseMode, enhancement }
+  const settings = useRef({
+    inputVolume,
+    outputVolume,
+    bypass,
+    noiseMode,
+    enhancement,
+    micThreshold: gateThreshold,
+  })
+  settings.current = {
+    inputVolume,
+    outputVolume,
+    bypass,
+    noiseMode,
+    enhancement,
+    micThreshold: gateThreshold,
+  }
   useEffect(() => {
     monitor.current?.select(bypass)
   }, [bypass])
   useEffect(() => {
-    void monitor.current?.configure({ noiseMode, enhancement })
-  }, [noiseMode, enhancement])
+    void monitor.current?.configure({ noiseMode, enhancement, micThreshold: gateThreshold })
+  }, [noiseMode, enhancement, gateThreshold])
   useEffect(() => {
     monitor.current?.setVolume(inputVolume, outputVolume)
   }, [inputVolume, outputVolume])
@@ -89,20 +110,28 @@ export function DeviceTests({
         preview.setVolume(latest.inputVolume, latest.outputVolume)
         preview.select(latest.bypass)
         void preview.configure(latest)
-        const { analyser } = preview
+        const { analyser, inputAnalyser } = preview
+        analyserCb.current?.(inputAnalyser)
         await context.resume()
         if (!active) return
         const data = new Float32Array(analyser.fftSize)
-        function measure() {
+        let lastPaint = 0
+        function measure(now: number) {
           if (!active) return
-          analyser.getFloatTimeDomainData(data)
-          let peak = 0
-          for (const sample of data) peak = Math.max(peak, Math.abs(sample))
-          const level = Math.min(1, Math.sqrt((peak * settings.current.inputVolume) / 100))
-          if (meter.current) meter.current.style.transform = 'scaleX(' + level + ')'
+          if (now - lastPaint >= 32) {
+            lastPaint = now
+            analyser.getFloatTimeDomainData(data)
+            let peak = 0
+            for (let i = 0; i < data.length; i++) {
+              const abs = Math.abs(data[i])
+              if (abs > peak) peak = abs
+            }
+            const level = Math.min(1, Math.sqrt((peak * settings.current.inputVolume) / 100))
+            if (meter.current) meter.current.style.transform = 'scaleX(' + level + ')'
+          }
           frame = requestAnimationFrame(measure)
         }
-        measure()
+        frame = requestAnimationFrame(measure)
       } else {
         context = new AudioContext()
         if (output)
@@ -128,6 +157,7 @@ export function DeviceTests({
     return () => {
       active = false
       cancelAnimationFrame(frame)
+      analyserCb.current?.(null)
       monitor.current?.close()
       monitor.current = undefined
       stream?.getTracks().forEach((track) => track.stop())

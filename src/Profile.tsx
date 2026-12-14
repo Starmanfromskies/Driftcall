@@ -1,6 +1,7 @@
 import { Activity } from './activity'
 import { useState, useRef, useEffect, type ReactNode, type CSSProperties } from 'react'
 import {
+  AudioLines,
   CalendarDays,
   Camera,
   Check,
@@ -19,8 +20,10 @@ import {
 import type { User, Look } from './model'
 import { Avatar, DisplayName, lightColor, Picture } from './Avatar'
 import { SceneOptions, FrameOptions, EffectOptions } from './ProfileGallery'
+import { EntranceOptions } from './ProfileEntrance'
 import { uploadPicture } from './pictures'
 import { ProfileBanner, themes } from './ProfileArt'
+import { stopPreviewSound } from './soundPlayer'
 import './profile.css'
 
 type Scope = 'global' | 'server'
@@ -50,6 +53,7 @@ const tabs = [
   ['Artwork', Palette],
   ['Frames', CircleDashed],
   ['Effects', Sparkles],
+  ['Entrance', AudioLines],
 ] as const
 async function readPhoto(file: File) {
   const maxBytes = 8 * 1024 * 1024
@@ -85,6 +89,7 @@ function presentation(user: User) {
     effect = '',
     decoration = '',
     nameStyle = '',
+    entranceSound = '',
   } = user
   return {
     displayName,
@@ -100,6 +105,7 @@ function presentation(user: User) {
     effect,
     decoration,
     nameStyle,
+    entranceSound,
   }
 }
 
@@ -299,7 +305,10 @@ export default function Profile({
   useEffect(() => {
     const el = dialog.current!
     el.showModal()
-    return () => el.close()
+    return () => {
+      stopPreviewSound()
+      el.close()
+    }
   }, [])
   function change(updates: Look) {
     setDrafts((prev) => ({ ...prev, [scope]: { ...look, ...updates } }))
@@ -491,6 +500,7 @@ export default function Profile({
               {tab === 'Artwork' && <Artwork look={look} change={change} pick={pick} />}
               {tab === 'Frames' && <FrameOptions user={preview} change={change} />}
               {tab === 'Effects' && <EffectOptions user={preview} change={change} />}
+              {tab === 'Entrance' && <EntranceOptions look={look} change={change} />}
             </fieldset>
             <input
               ref={file}

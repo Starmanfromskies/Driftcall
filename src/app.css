@@ -100,6 +100,34 @@ button svg {
 .titlebar > svg {
   color: var(--green);
 }
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--green) 36%, transparent);
+  vertical-align: middle;
+}
+.wordmark .beta-badge {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+.st-about-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.entrance-strip {
+  color: var(--green);
+  gap: 8px;
+}
 .titlebar button {
   height: 100%;
   width: 39px;

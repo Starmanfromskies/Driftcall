@@ -107,7 +107,11 @@ const scores: Record<Cue, Note[]> = {
   ],
 }
 
+const renderedCues = new Map<Cue, Float32Array<ArrayBuffer>>()
+
 export function renderCue(cue: Cue) {
+  const cached = renderedCues.get(cue)
+  if (cached) return cached
   const notes = scores[cue]
   const duration = Math.max(...notes.map(([start, , length]) => start + length))
   const samples = new Float32Array(Math.ceil((duration + 0.085) * sampleRate))
@@ -124,6 +128,7 @@ export function renderCue(cue: Cue) {
       samples[offset + i + 2560] += 0.075 * value
     }
   }
+  renderedCues.set(cue, samples)
   return samples
 }
 

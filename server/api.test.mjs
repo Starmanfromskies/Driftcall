@@ -276,7 +276,49 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
     const friend = (await ada('state')).users.find((u) => u.id === k)
     assert.ok(friend.online)
     assert.equal(friend.displayName, 'Kai')
-    assert.equal(friend.status, 'Ready')
+    assert.equal((await ada('state')).users.find((u) => u.id === k).status, 'Ready')
+  })
+
+  await t.test('open registration without invite and server entrance sounds', async () => {
+    const { token: openToken } = await anon('register', { username: 'openbeta', password })
+    const openUser = call(openToken)
+    const openState = await openUser('state')
+    assert.equal(openState.servers.length, 0)
+    await openUser('profile', { entranceSound: 'car-v12-scream' })
+    assert.equal(
+      (await openUser('state')).users.find((u) => u.id === openState.me).entranceSound,
+      'car-v12-scream',
+    )
+    const entranceOnJoin = waitEvent(adaWs, 'entrance')
+    await openUser('join', { invite: home.invite })
+    const joinEvent = await entranceOnJoin
+    assert.equal(joinEvent.userId, openState.me)
+    assert.equal(joinEvent.serverId, home.id)
+    assert.equal(joinEvent.soundId, 'car-v12-scream')
+
+    // Per-server entrance sound override takes precedence on online connect and voice entry.
+    await openUser('profile', { scope: 'server', serverId: home.id, entranceSound: 'jet-fighter-passover' })
+    const entranceOnOnline = waitEvent(adaWs, 'entrance')
+    const openWs = await connect(openToken)
+    try {
+      const onlineEvent = await entranceOnOnline
+      assert.equal(onlineEvent.userId, openState.me)
+      assert.equal(onlineEvent.serverId, home.id)
+      assert.equal(onlineEvent.soundId, 'jet-fighter-passover')
+
+      const entranceOnVoice = waitEvent(adaWs, 'entrance')
+      openWs.send(JSON.stringify({ type: 'voice', channelId: voice.id }))
+      const voiceEvent = await entranceOnVoice
+      assert.equal(voiceEvent.userId, openState.me)
+      assert.equal(voiceEvent.serverId, home.id)
+      assert.equal(voiceEvent.channelId, voice.id)
+      assert.equal(voiceEvent.soundId, 'jet-fighter-passover')
+      openWs.send(JSON.stringify({ type: 'voice', channelId: null }))
+    } finally {
+      openWs.close()
+      await once(openWs, 'close')
+    }
+    await openUser('leave', { serverId: home.id })
   })
 
   await t.test('game presence, private voice invitation and scoped moves', async () => {

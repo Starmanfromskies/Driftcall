@@ -11,6 +11,7 @@ export type Look = {
   nameStyle?: string
   // Built-in animated banner artwork. An uploaded banner takes precedence.
   scene?: string
+  entranceSound?: string
   displayName?: string
   status?: string
 }

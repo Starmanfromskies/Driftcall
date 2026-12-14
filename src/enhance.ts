@@ -1,3 +1,13 @@
+let studioCurve: Float32Array<ArrayBuffer> | undefined
+
+function getStudioCurve() {
+  if (!studioCurve) {
+    studioCurve = new Float32Array(4097)
+    for (let i = 0; i < 4097; i++) studioCurve[i] = Math.tanh(1.45 * (i / 2048 - 1)) / 1.32
+  }
+  return studioCurve
+}
+
 export function enhance(ctx: AudioContext, mode: string): AudioNode[] {
   if (mode !== 'clarity' && mode !== 'studio') return []
   const filter = (type: BiquadFilterType, hz: number, db = 0) => {
@@ -16,7 +26,7 @@ export function enhance(ctx: AudioContext, mode: string): AudioNode[] {
   if (mode === 'studio') {
     const warmth = ctx.createWaveShaper()
     warmth.oversample = '4x'
-    warmth.curve = Float32Array.from({ length: 4097 }, (_, i) => Math.tanh(1.45 * (i / 2048 - 1)) / 1.32)
+    warmth.curve = getStudioCurve()
     const control = ctx.createDynamicsCompressor()
     control.threshold.value = -17
     control.knee.value = 12

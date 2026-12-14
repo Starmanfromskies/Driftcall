@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MonitorUp, RotateCcw, X } from 'lucide-react'
 import { DeviceTests } from './DeviceTests'
+import { MicThreshold } from './MicThreshold'
 import { pictureBackground } from './cameraBackground'
 import { keyName, talkKey, subscribePreferences, type Preferences } from './preferences'
 
@@ -9,6 +10,7 @@ const formFields = [
   'output',
   'inputVolume',
   'outputVolume',
+  'micThreshold',
   'camera',
   'background',
   'denoise',
@@ -47,6 +49,7 @@ export function VoiceSettingsForm({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [testAnalyser, setTestAnalyser] = useState<AnalyserNode | null>(null)
   const revision = useRef(0)
   const image = customImage(prefs.background) || custom
   const dirty = !sameForm(prefs, saved)
@@ -155,6 +158,13 @@ export function VoiceSettingsForm({
         {level('inputVolume', 'Input volume')}
         {level('outputVolume', 'Output volume')}
       </div>
+      <MicThreshold
+        threshold={prefs.micThreshold}
+        onChange={(micThreshold) => setPrefs({ ...prefs, micThreshold })}
+        input={prefs.input}
+        inputVolume={prefs.inputVolume}
+        externalAnalyser={testAnalyser}
+      />
       <div className="vc-device-grid">
         <label>
           Noise cancellation
@@ -196,7 +206,9 @@ export function VoiceSettingsForm({
         enhancement={prefs.enhancement}
         inputVolume={prefs.inputVolume}
         outputVolume={prefs.outputVolume}
+        micThreshold={prefs.micThreshold}
         refresh={load}
+        onAnalyser={setTestAnalyser}
       />
     </>
   )
