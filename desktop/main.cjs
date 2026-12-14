@@ -22,7 +22,7 @@ const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
 const { trayAnimator } = require('./tray.cjs')
-const { openingRect, normal, minimum, expandWindow } = require('./launch.cjs')
+const { normal, minimum, destination, splashOptions } = require('./launch.cjs')
 const network = require('./network.cjs')
 app.setName('Lucid')
 // Keep the existing account, preferences, Chromium storage and single-instance lock.
@@ -34,6 +34,7 @@ app.on('window-all-closed', () => app.quit())
 app.setAppUserModelId('app.driftcall.desktop')
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 let win,
+  splash,
   tray,
   wave,
   quitting = false,
@@ -59,6 +60,12 @@ else {
 }
 
 function showWindow() {
+  if (splash && !splash.isDestroyed()) {
+    if (splash.isMinimized()) splash.restore()
+    splash.show()
+    splash.focus()
+    return
+  }
   if (!win || win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
   win.show()
@@ -148,20 +155,16 @@ async function start() {
   const area = screen.getPrimaryDisplay().workArea
   win = new BrowserWindow({
     title: 'Lucid',
-    ...(startHidden
-      ? { ...normal, minWidth: minimum.width, minHeight: minimum.height }
-      : {
-          width: Math.min(area.width, normal.width),
-          height: Math.min(area.height, normal.height),
-          resizable: false,
-          maximizable: false,
-        }),
+    width: Math.min(area.width, normal.width),
+    height: Math.min(area.height, normal.height),
+    minWidth: Math.min(area.width, minimum.width),
+    minHeight: Math.min(area.height, minimum.height),
     frame: false,
     show: false,
     backgroundColor: '#141519',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
-      additionalArguments: startHidden ? [] : ['--lucid-intro'],
+      additionalArguments: startHidden ? [] : ['--lucid-main'],
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -169,7 +172,7 @@ async function start() {
       backgroundThrottling: true,
     },
   })
-  if (!startHidden) win.setShape([openingRect(win.getBounds(), 0)])
+
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   require('./tenor.cjs')(win)
@@ -195,10 +198,6 @@ async function start() {
     if (settings.closeToTray) win.hide()
     else app.quit()
   })
-  // A sign-in launch with --hidden stays in the tray until the user opens it.
-  win.once('ready-to-show', () => {
-    if (!startHidden) win.show()
-  })
   // Only the app's own top-level page may use the desktop bridge.
   const trusted = (event) => !win.isDestroyed() && event.senderFrame === win.webContents.mainFrame
   const handle = (name, fn) =>
@@ -210,15 +209,79 @@ async function start() {
     ipcMain.on(name, (event, ...args) => {
       if (trusted(event)) fn(...args)
     })
-  let expansion
-  handle('expand', () => {
-    if (startHidden) return
-    return (expansion ??= expandWindow(
-      win,
-      screen,
-      systemPreferences.getAnimationSettings().prefersReducedMotion,
-    ))
-  })
+  if (!startHidden) {
+    const layer = (splash = new BrowserWindow({
+      ...splashOptions(win.getBounds()),
+      icon: path.join(__dirname, 'icon.png'),
+      webPreferences: {
+        preload: path.join(__dirname, 'splash.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    }))
+    let dismissed = false,
+      revealed = false
+    const reveal = () => {
+      if (revealed || quitting || win.isDestroyed()) return
+      revealed = true
+      splash = undefined
+      if (dismissed) return
+      if (!layer.isDestroyed()) {
+        const bounds = layer.getBounds()
+        win.setBounds(destination(bounds, screen.getDisplayMatching(bounds).workArea))
+        if (layer.isMinimized()) {
+          win.showInactive()
+          win.minimize()
+          return
+        }
+        win.showInactive()
+        if (!layer.isDestroyed()) layer.moveAbove(win.getMediaSourceId())
+      } else win.show()
+    }
+    const finish = () => {
+      const focus = !layer.isDestroyed() && layer.isFocused()
+      reveal()
+      if (!layer.isDestroyed()) layer.destroy()
+      if (focus && !dismissed && !win.isDestroyed() && win.isVisible()) win.focus()
+    }
+    layer.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    layer.webContents.on('will-navigate', (e) => e.preventDefault())
+    layer.webContents.once('did-finish-load', () => {
+      if (!layer.isDestroyed()) layer.show()
+    })
+    layer.once('closed', reveal)
+    layer.webContents.once('render-process-gone', finish)
+    layer.on('close', () => {
+      if (!quitting && !revealed) {
+        dismissed = true
+        win.close()
+      }
+    })
+    let ready
+    const initialScreen = new Promise((resolve) => {
+      ready = resolve
+    })
+    on('launch-ready', () => ready())
+    const intro = (name, action) =>
+      ipcMain.handle(name, (event, ...args) => {
+        if (layer.isDestroyed() || event.senderFrame !== layer.webContents.mainFrame)
+          throw Error('Unknown window')
+        return action(...args)
+      })
+    intro('intro-ready', () => initialScreen)
+    intro('intro-control', (action) => {
+      if (action === 'min') layer.minimize()
+      else if (action === 'close') layer.close()
+    })
+    intro('intro-expand', async () => {
+      if (!systemPreferences.getAnimationSettings().prefersReducedMotion && !layer.isMinimized())
+        await new Promise((resolve) => setTimeout(resolve, 620))
+      setTimeout(finish, 300)
+      reveal()
+    })
+    layer.loadFile(path.join(__dirname, '../dist/index.html')).catch(finish)
+  }
   on('tray-state', (state) => updateTray(state && typeof state === 'object' ? state : {}))
   const loginItem = (values) =>
     appSettings.loginItem(values, {

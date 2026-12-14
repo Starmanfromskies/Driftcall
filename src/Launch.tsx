@@ -70,7 +70,16 @@ function Splash({ phase }: { phase: Exclude<Phase, 'done'> }) {
 
 export function Launch({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Phase>(window.drift.expand ? 'loading' : 'done')
-  const ready = useCallback(() => setPhase((old) => (old === 'loading' ? 'ready' : old)), [])
+  const ready = useCallback(() => {
+    window.drift.signalReady?.()
+    setPhase((old) => (old === 'loading' ? 'ready' : old))
+  }, [])
+  useLayoutEffect(() => {
+    if (!window.drift.waitForScreen) return
+    document.body.style.background = 'transparent'
+    document.body.classList.add('intro-layer')
+    void window.drift.waitForScreen().then(ready)
+  }, [ready])
   useEffect(() => {
     if (phase === 'ready') {
       const timer = window.setTimeout(() => setPhase('expanding'), holdMs)
@@ -86,7 +95,7 @@ export function Launch({ children }: { children: ReactNode }) {
     }
   }, [phase])
   return (
-    <Ready.Provider value={phase === 'loading' ? ready : undefined}>
+    <Ready.Provider value={phase === 'loading' || window.drift.signalReady ? ready : undefined}>
       {children}
       {phase !== 'done' && <Splash phase={phase} />}
     </Ready.Provider>

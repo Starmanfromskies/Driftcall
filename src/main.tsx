@@ -328,8 +328,4 @@ export function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(
-  <Launch>
-    <App />
-  </Launch>,
-)
+createRoot(document.getElementById('root')!).render(<Launch>{!bridge.waitForScreen && <App />}</Launch>)

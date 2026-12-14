@@ -1,3 +1,7 @@
+# Lucid 1.0.16
+
+The 1.0.15 Windows region check missed a visible gray frame outside the logo card. The new temporary splash uses a transparent background, no native frame or shadow, and a dedicated preload. Two isolated off-screen Electron sign-in runs used a fresh test directory separate from the installed profile. Both captured 130,064 nonzero-alpha pixels on the 1260 by 824 surface during the hold, consistent with a rounded 420 by 310 card. Corner alpha was zero and center alpha 255. Both runs ended with the main window visible and the splash destroyed. The browser fixture checked the compact and final dimensions, centering during expansion and a 5,061 ms hold. All 63 tests, type checking and formatting passed. Actual desktop composition on the user's display and multi-monitor dragging remain unverified.
+
 # Lucid 1.0.15
 
 All 63 tests, formatting, type checking and the local UI suite passed. The fixture measured 5,089 ms after initial history. An isolated off-screen Electron window on Windows had a rectangular native region at (420, 257) through (840, 567) and no region after clearing. Running expandWindow on a stationary 1260 by 824 surface produced zero resize events and restored resizing and maximizing. Automated geometry checks cover the midpoint throughout expansion. Visual smoothness on the original monitor and dragging between mixed DPI monitors remain unverified.

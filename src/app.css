@@ -1,3 +1,6 @@
+body:not(.intro-layer) {
+  background: #141519;
+}
 * {
   box-sizing: border-box;
 }

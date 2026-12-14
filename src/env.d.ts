@@ -7,6 +7,8 @@ type TenorEvent = { id: string } & (
 type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
 interface Window {
   drift: {
+    signalReady?(): void
+    waitForScreen?(): Promise<void>
     expand?(): Promise<void>
     tenor(
       command: { id: string } & (
