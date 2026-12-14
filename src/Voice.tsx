@@ -32,11 +32,13 @@ import {
   Settings2,
   Signal,
   Volume2,
+  Users,
   X,
 } from 'lucide-react'
 import { voicePing } from './voicePing'
 import { callCue, type CallSnapshot } from './cues'
 import { playCue } from './sounds'
+import { enhance } from './enhance'
 import { keyName, setInputVolume, setMicBitrate } from './microphone'
 import { VoiceSettingsForm } from './VoiceSettings'
 import Soundboard from './Soundboard'
@@ -58,6 +60,8 @@ import './voice.css'
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
 type AudioControl = [boolean, React.Dispatch<React.SetStateAction<boolean>>]
 type Props = {
+  toggleMembers?: () => void
+  master: number
   micControl: AudioControl
   speakerControl: AudioControl
   users: User[]
@@ -87,13 +91,15 @@ function message(e: unknown) {
 function micOptions(prefs: Preferences) {
   return {
     deviceId: prefs.input || 'default',
-    noiseSuppression: prefs.denoise,
+    noiseSuppression: prefs.noiseMode === 'system',
     echoCancellation: true,
     autoGainControl: true,
   }
 }
 
 function Sound({
+  context,
+  enhancement,
   track,
   volume,
   output,
@@ -101,6 +107,8 @@ function Sound({
   blocked,
 }: {
   track: RemoteAudioTrack
+  context: AudioContext
+  enhancement: string
   volume: number
   output: string
   muted: boolean
@@ -109,15 +117,17 @@ function Sound({
   const ref = useRef<HTMLAudioElement>(null)
   useEffect(() => {
     const audio = ref.current!
+    track.setWebAudioPlugins(enhance(context, enhancement))
     track.attach(audio)
     return () => {
       track.detach(audio)
+      track.setWebAudioPlugins([])
     }
-  }, [track])
+  }, [track, context, enhancement])
   useEffect(() => {
     const el = ref.current!
     track.setVolume(muted ? 0 : volume / 100)
-    el.muted = muted
+    el.muted = true
     if (!muted) {
       el.play().catch((e) => {
         if (e.name === 'NotAllowedError') blocked('Click to enable voice playback.')
@@ -136,7 +146,7 @@ function Sound({
       active = false
     }
   }, [track, output, blocked])
-  return <audio ref={ref} autoPlay muted={muted} />
+  return <audio ref={ref} autoPlay muted />
 }
 
 function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; local: boolean }) {
@@ -317,7 +327,7 @@ function Tile({
           <input
             type="range"
             min="0"
-            max="100"
+            max="200"
             value={volume}
             onChange={(e) => onVolume(Number(e.currentTarget.value))}
             aria-label="Participant volume"
@@ -509,6 +519,8 @@ function Picker({
 
 // The fields the settings form edits. Stream quality and the push-to-talk key are kept as saved.
 export default function Voice({
+  master,
+  toggleMembers,
   micControl,
   speakerControl,
   users,
@@ -631,7 +643,8 @@ export default function Voice({
     let disposed = false
     // A new token or retry starts from a clean call, as if the view had been mounted again.
     // Device, mute and deafen choices carry over.
-    const client = new Room({ adaptiveStream: false, dynacast: true })
+    const audioContext = new AudioContext({ sampleRate: 48000 })
+    const client = new Room({ adaptiveStream: false, dynacast: true, webAudioMix: { audioContext } })
     pendingMic.current = null
     micJob.current = Promise.resolve()
     setRejoining(false)
@@ -670,6 +683,11 @@ export default function Voice({
     const start = window.setTimeout(async () => {
       try {
         await client.connect(url, token)
+        const sink = getPreferences().output
+        if (!disposed && sink)
+          await client
+            .switchActiveDevice('audiooutput', sink)
+            .catch(() => setProblem('Selected speakers unavailable.'))
         if (!disposed) {
           update()
           playback()
@@ -684,7 +702,7 @@ export default function Voice({
     return () => {
       disposed = true
       clearTimeout(start)
-      void client.dispose()
+      void client.dispose().finally(() => audioContext.close())
     }
   }, [url, token, attempt])
 
@@ -746,7 +764,7 @@ export default function Voice({
         }
         if (!connected) return
         if (existing) {
-          await setInputVolume(existing, prefs.inputVolume)
+          await setInputVolume(existing, prefs.inputVolume, prefs)
           if (cancelled) return
           await existing.unmute()
           return
@@ -759,7 +777,7 @@ export default function Voice({
         }
         pendingMic.current = track as LocalAudioTrack
         try {
-          await setInputVolume(track as LocalAudioTrack, prefs.inputVolume)
+          await setInputVolume(track as LocalAudioTrack, prefs.inputVolume, prefs)
           if (cancelled || room.state !== ConnectionState.Connected) {
             track.stop()
             return
@@ -781,7 +799,7 @@ export default function Voice({
     return () => {
       cancelled = true
     }
-  }, [local, room, enabled, connected, prefs.input, prefs.denoise, prefs.inputVolume])
+  }, [local, room, enabled, connected, prefs.input, prefs.noiseMode, prefs.enhancement, prefs.inputVolume])
 
   // Apply step: moves the call's live tracks from `old` to `next`. A microphone or camera that
   // is not running yet starts with the saved values instead. Push to talk and speaker volume
@@ -794,10 +812,16 @@ export default function Voice({
     if (next.output !== old.output) await room.switchActiveDevice('audiooutput', next.output)
     if (mic && next.input !== old.input)
       await room.switchActiveDevice('audioinput', next.input || 'default', !!next.input)
-    if (mic && next.inputVolume !== old.inputVolume) await setInputVolume(mic, next.inputVolume)
-    if (mic && next.denoise !== old.denoise)
+    if (
+      mic &&
+      (next.inputVolume !== old.inputVolume ||
+        next.enhancement !== old.enhancement ||
+        next.noiseMode !== old.noiseMode)
+    )
+      await setInputVolume(mic, next.inputVolume, next)
+    if (mic && next.noiseMode !== old.noiseMode)
       await mic.applyConstraints({
-        noiseSuppression: next.denoise,
+        noiseSuppression: next.noiseMode === 'system',
         echoCancellation: true,
         autoGainControl: true,
       })
@@ -1017,6 +1041,11 @@ export default function Voice({
           <Signal size={15} />
           {label}
         </span>
+        {toggleMembers && (
+          <button title="Toggle members" onClick={toggleMembers}>
+            <Users />
+          </button>
+        )}
         <button title="Voice and video settings" onClick={() => setPanel('settings')}>
           <Settings2 />
         </button>
@@ -1042,9 +1071,15 @@ export default function Voice({
             pub.audioTrack && (
               <Sound
                 key={pub.trackSid}
+                context={(room!.options.webAudioMix as { audioContext: AudioContext }).audioContext}
+                enhancement={
+                  prefs.enhancePlayback && pub.source === Track.Source.Microphone ? prefs.enhancement : 'off'
+                }
                 track={pub.audioTrack as RemoteAudioTrack}
                 muted={deafened}
-                volume={((volumes[p.identity] ?? 100) * prefs.outputVolume) / 100}
+                volume={
+                  (Math.min(200, ((volumes[p.identity] ?? 100) * master) / 100) * prefs.outputVolume) / 100
+                }
                 output={prefs.output}
                 blocked={setProblem}
               />
@@ -1138,7 +1173,12 @@ export default function Voice({
       {room && local?.identity && !disconnected && !connecting && (
         <Soundboard
           room={room}
-          output={{ deafened, output: prefs.output, outputVolume: prefs.outputVolume, volumes }}
+          output={{
+            deafened,
+            output: prefs.output,
+            outputVolume: (prefs.outputVolume * master) / 100,
+            volumes,
+          }}
           open={panel === 'soundboard' && !hidden}
           close={() => setPanel(null)}
           onError={setProblem}

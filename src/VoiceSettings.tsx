@@ -12,6 +12,9 @@ const formFields = [
   'camera',
   'background',
   'denoise',
+  'noiseMode',
+  'enhancement',
+  'enhancePlayback',
   'pushToTalk',
 ] as const
 const sameForm = (a: Preferences, b: Preferences) => formFields.every((key) => a[key] === b[key])
@@ -153,10 +156,49 @@ export function VoiceSettingsForm({
         {level('inputVolume', 'Input volume')}
         {level('outputVolume', 'Output volume')}
       </div>
+      <div className="vc-device-grid">
+        <label>
+          Noise cancellation
+          <select
+            value={prefs.noiseMode}
+            onChange={(e) =>
+              setPrefs({ ...prefs, noiseMode: e.target.value, denoise: e.target.value !== 'off' })
+            }
+          >
+            <option value="off">Off · Original</option>
+            <option value="system">System · Low CPU</option>
+            <option value="rnnoise">RNNoise · Balanced</option>
+            <option value="gtcrn">GTCRN · Neural isolation</option>
+          </select>
+        </label>
+        <label>
+          Voice enhancement
+          <select
+            value={prefs.enhancement}
+            onChange={(e) => setPrefs({ ...prefs, enhancement: e.target.value })}
+          >
+            <option value="off">Off · Original</option>
+            <option value="clarity">Clarity · Speech EQ</option>
+            <option value="studio">Studio · 4× oversampling</option>
+          </select>
+        </label>
+      </div>
+      <label className="vc-check">
+        <input
+          type="checkbox"
+          checked={prefs.enhancePlayback}
+          onChange={(e) => setPrefs({ ...prefs, enhancePlayback: e.target.checked })}
+        />
+        Also enhance incoming voices
+      </label>
+      <p className="vc-help">
+        Use headphones for live monitoring. Start at low volume. The test stays on this device.
+      </p>
       <DeviceTests
         input={prefs.input}
         output={prefs.output}
-        denoise={prefs.denoise}
+        noiseMode={prefs.noiseMode}
+        enhancement={prefs.enhancement}
         inputVolume={prefs.inputVolume}
         outputVolume={prefs.outputVolume}
         refresh={load}
@@ -219,14 +261,6 @@ export function VoiceSettingsForm({
   )
   const talk = (
     <>
-      <label className="vc-check">
-        <input
-          type="checkbox"
-          checked={prefs.denoise}
-          onChange={(e) => setPrefs({ ...prefs, denoise: e.target.checked })}
-        />
-        Noise suppression
-      </label>
       <label className="vc-check">
         <input
           type="checkbox"

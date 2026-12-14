@@ -12,6 +12,9 @@ export const defaults = {
   camera: '',
   background: '',
   denoise: true,
+  noiseMode: 'rnnoise',
+  enhancement: 'off',
+  enhancePlayback: false,
   pushToTalk: false,
   pushToTalkKey: 'ControlRight',
   ...streamValues(sharpHD),
@@ -24,7 +27,13 @@ export const settingsKey = 'driftcall.av'
 export function getPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}')
-    return { ...defaults, ...saved, ...personalQuality(saved), streamVersion: defaults.streamVersion }
+    return {
+      ...defaults,
+      ...saved,
+      noiseMode: saved.noiseMode ?? (saved.denoise === false ? 'off' : defaults.noiseMode),
+      ...personalQuality(saved),
+      streamVersion: defaults.streamVersion,
+    }
   } catch {
     return defaults
   }

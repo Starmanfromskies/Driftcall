@@ -161,7 +161,7 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
   async function connect(token) {
     const ws = await open('/ws')
     const ready = once(ws, 'message')
-    ws.send(JSON.stringify({ type: 'auth', token }))
+    ws.send(JSON.stringify({ type: 'auth', token, voiceActions: true }))
     assert.equal(JSON.parse((await ready)[0]).type, 'ready')
     return ws
   }
@@ -276,6 +276,36 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
     assert.equal(friend.status, 'Ready')
   })
 
+  await t.test('game presence, private voice invitation and scoped moves', async () => {
+    const peer = async () => (await ada('state')).users.find((u) => u.id === k)
+    kaiWs.send(JSON.stringify({ type: 'game', name: 'Lucid Kart', total: 650 }))
+    await eventually(async () => (await peer()).game?.total === 650, 'game')
+    kaiWs.send(JSON.stringify({ type: 'game', name: '' }))
+    await eventually(async () => !(await peer()).game, 'game cleared')
+    const invite = waitEvent(kaiWs, 'inviteVoice')
+    await ada('inviteVoice', { userId: k, channelId: voice.id })
+    assert.equal((await invite).userId, a)
+    await ada('inviteVoice', { userId: k, channelId: voice.id }, 429)
+    await ada('inviteVoice', { userId: k, channelId: chat.id }, 403)
+    const temp = await ada('createChannel', { serverId: home.id, type: 'voice', name: 'Side room' })
+    const move = { userId: k, channelId: temp.channelId, from: voice.id }
+    await ada('moveVoice', move, 409)
+    await kai('moveVoice', { ...move, userId: a }, 403)
+    kaiWs.send(JSON.stringify({ type: 'voice', channelId: voice.id }))
+    await eventually(async () => (await peer()).voiceId === voice.id, 'joined voice')
+    await ada('moveVoice', { ...move, from: chat.id }, 409)
+    const moved = waitEvent(kaiWs, 'moveVoice')
+    await ada('moveVoice', move)
+    assert.equal((await moved).channelId, temp.channelId)
+    kaiWs.send(JSON.stringify({ type: 'voice', channelId: null }))
+    await ada('deleteChannel', { channelId: temp.channelId })
+    const another = await connect(samToken)
+    another.close()
+    await eventually(
+      async () => (await ada('state')).users.find((u) => u.id === s)?.lastSeen > 0,
+      'last seen',
+    )
+  })
   await t.test('animated profiles, scoped identity, VIP styles and owner grants', async () => {
     const data = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
     const { id } = await kai('uploadPicture', { data })

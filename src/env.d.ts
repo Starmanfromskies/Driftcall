@@ -37,6 +37,9 @@ interface Window {
     upgrade(): Promise<void>
     progress(cb: (percent: number) => void): () => void
     chrome(action: string): void
+    chooseGame(): Promise<string | null>
+    trackGames(custom: Record<string, string> | null): void
+    onGame(cb: (name: string | null) => void): () => void
     trayState(state: {
       online?: boolean
       connected?: boolean

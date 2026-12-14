@@ -1,3 +1,4 @@
+import { Activity } from './activity'
 import { useState, useRef, useEffect, type ReactNode, type CSSProperties } from 'react'
 import {
   CalendarDays,
@@ -168,6 +169,11 @@ function ProfileCard({
               </>
             )}
           </div>
+          {(user.game || (!user.online && user.lastSeen)) && (
+            <div className="game-detail">
+              <Activity user={user} detail />
+            </div>
+          )}
           {user.status?.trim() && (
             <div className="pc-status" dir="auto">
               {user.status}

@@ -1,3 +1,10 @@
+# Lucid 1.0.18
+
+- 71 tests passed, including visibility, server permissions, invitation throttling, stale move rejection, last seen, executable catalog matching and shortcut isolation. Formatting, type checking and the local browser suite passed. The fixture accepted a voice invitation, moved rooms, kept the member list visible, exercised the 200% sliders, toggled game activity, compared live monitor modes with one synthetic capture and checked a LiveKit 2.0 gain with the direct media element muted.
+- The Electron audio fixture loaded the packaged ASAR with external network access blocked. All 12 combinations produced finite, nonzero output on synthetic input. This measures signal flow, not speech quality or the capture device's system noise filter. Real microphones, speakers, simultaneous peer moves and mixed-DPI displays remain hardware checks.
+- On the development PC the installed and development Start shortcuts shared the installed ID. After separating the development shortcut, Get-StartApps resolved the installed ID to Lucid and the dev ID to Electron. Existing Task Manager and Explorer windows can cache older grouping. A local game observer recognized a controlled mapping and stopped. The catalog depends on local manifests and process visibility.
+- The production core upgrade saved the server and data before deploying the two modules. Both installed modules matched the staged bytes. Both services reported active, and HTTPS health and routes returned 200 using the bundled certificate. The additive activity table is compatible with the earlier core. Roll back the two modules from the matched server snapshot if required.
+
 # Lucid 1.0.17
 
 The reported Electron fallback was intermittent. The installed 1.0.16 executable, active window icons and native class icons already showed Lucid when sampled. Both windows now set explicit Windows relaunch details. Development uses a separate taskbar ID. An isolated off-screen sign-in fixture with test taskbar buttons hidden still completed the splash handoff. The icon release check accepted the ten Lucid icon images and rejected the unmodified Electron executable.

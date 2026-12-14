@@ -40,6 +40,13 @@ contextBridge.exposeInMainWorld('drift', {
     ipc.on('transfer-progress', listener)
     return () => ipc.off('transfer-progress', listener)
   },
+  chooseGame: invoke('chooseGame'),
+  trackGames: (custom) => ipc.send('game-watch', custom),
+  onGame: (cb) => {
+    const handler = (_, name) => cb(name)
+    ipc.on('game-title', handler)
+    return () => ipc.off('game-title', handler)
+  },
   trayState: (state) => ipc.send('tray-state', state),
   onTrayAction: (cb) => {
     const listener = (_, action) => cb(action)

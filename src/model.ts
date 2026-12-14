@@ -21,6 +21,8 @@ export type User = Look & {
   username: string
   displayName: string
   status: string
+  game?: { name: string; since: number; total: number }
+  lastSeen?: number
   online: boolean
   voiceId: number | null
   streaming: boolean

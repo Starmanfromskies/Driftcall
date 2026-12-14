@@ -35,6 +35,7 @@ const state: any = {
     {
       id: 2,
       username: 'mina',
+      game: { name: 'Lucid Kart', since: Date.now() - 124000, total: 3000 },
       displayName: 'Mina',
       status: 'In game',
       vip: false,
@@ -61,6 +62,7 @@ const state: any = {
     {
       id: 4,
       username: 'kai',
+      lastSeen: Date.now() - 3600000,
       displayName: 'Kai Storm',
       status: 'AFK',
       vip: false,
@@ -203,7 +205,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   else if (action === 'profile') {
     const me = body.scope === 'server' ? (state.servers[0].members[0].look ??= {}) : state.users[0]
     for (const [k, v] of Object.entries(body)) if (!['scope', 'serverId', 'reset'].includes(k)) me[k] = v
-  } else if (action === 'voice') result = { token: 'x' }
+  } else if (action === 'voice') result = { token: 'fixture-' + body.channelId }
   return new Response(JSON.stringify(result), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
@@ -259,6 +261,15 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
     ;(window as any).__harness.trayArt = art
   },
   transferProgress: () => () => {},
+  trackGames: (value: unknown) => {
+    ;(window as any).__harness.watchGames = value
+  },
+  onGame: (cb: unknown) => {
+    ;(window as any).__harness.sample = cb
+    return () => {
+      delete (window as any).__harness.sample
+    }
+  },
   trayState: (s: unknown) => {
     ;(window as any).__harness.tray = s
   },

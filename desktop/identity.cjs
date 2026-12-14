@@ -24,4 +24,19 @@ function brandWindow(window, details, icon) {
   window.on('restore', apply)
 }
 
-module.exports = { appId, taskbarDetails, brandWindow }
+// Older development launches let Windows register Electron under the installed app ID.
+function separateDevShortcut(shell, programs) {
+  const file = path.join(programs, 'Electron.lnk')
+  try {
+    const old = shell.readShortcutLink(file)
+    if (
+      old.appUserModelId !== appId ||
+      !/[\\/](driftcall|lucid)[\\/]node_modules[\\/]electron[\\/]dist[\\/]electron\.exe$/i.test(old.target)
+    )
+      return false
+    return shell.writeShortcutLink(file, 'update', { appUserModelId: appId + '.dev' })
+  } catch {
+    return false
+  }
+}
+module.exports = { appId, taskbarDetails, brandWindow, separateDevShortcut }

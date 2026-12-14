@@ -1,10 +1,10 @@
 # Lucid (project name driftcall)
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.17 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.18 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 [Download Lucid for Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 
-On a visible launch, Lucid opens in a small window with the Clearwave logo and a shuffled selection of 53 phrases. Once the sign-in screen or your first conversation is ready, the progress bar fills for five seconds. The same window then expands to show the app. Windows reduced motion skips the animated resize. Starting hidden at login and reopening from the tray skip the intro.
+On a visible launch, Lucid opens in a small window with the Clearwave logo and a shuffled selection of 53 phrases. Once the sign-in screen or your first conversation is ready, the progress bar fills for five seconds. The transparent splash expands from the center and reveals the prepared main window. Windows reduced motion skips the animated resize. Starting hidden at login and reopening from the tray skip the intro.
 
 The four Clearwave bars beside a member's name move when you hear them speaking in your call. Red dots indicate a muted microphone. The Windows tray icon follows your own microphone, including when you hide the window. It returns to your selected icon after you leave. Reduced motion keeps the bars still.
 
@@ -43,16 +43,25 @@ The overlay shows the encoded or received dimensions, FPS and video bitrate. The
 
 Select the gear beside the server name, next to the boost and invite icons. Everyone can view the settings. Owners and admins can rename the server and save changes for members. The ping in the header appears during a voice call on this server.
 
-- **Voice quality** sets the microphone bitrate ceiling for new channels and channels following the server default. Changes reach connected microphones without rejoining. Custom channel bitrates stay in place unless you select **Apply to all voice channels**. To return one channel to the shared rate, open its gear and choose **Server default**. The baseline is 64 kbps. Boosts enable higher rates up to 256 kbps.
+- **Voice quality** sets the microphone bitrate ceiling for new channels and channels following the server default. Changes reach connected microphones without rejoining. Custom channel bitrates stay in place unless you select **Apply to all voice channels**. To return one channel to the shared rate, right-click the channel, open **Channel settings** and choose **Server default**. The baseline is 64 kbps. Boosts enable higher rates up to 256 kbps.
 - **Screen sharing** starts on **Personal** to preserve each member's preferences. Choose **Data saver** for 720p at 30 FPS, **Smooth** for 1080p at 60 FPS or **High detail** for 1440p at 60 FPS. Change individual values for a custom default up to 2160p at 60 FPS and 64 Mbps. Motion prioritizes frame rate. Detail prioritizes resolution.
 - Click **Save changes**. The next share dialog in this server starts with these values. The person sharing can change them for that share or choose **Use my settings**. Active shares, open pickers, direct calls and other servers keep their settings. The network and hardware determine the delivered quality.
+
+## Channel controls and activity
+
+Drag the divider beside the channel list to resize it. Double-click to reset. The member list is available in text and voice. Press Shift+F10 or right-click a channel to open its menu.
+
+- Channel volume and individual member volume are local to your account on this PC. Both range from 0 to 200%. Their combined voice gain is capped at 200% before output volume. A 200% setting doubles amplitude, not perceived loudness.
+- Invite an online server member to a voice channel. They can accept or dismiss. Owners and admins can move eligible members who are already in another voice channel on that server. A move joins a different room and ends screen sharing and camera publication. The microphone mute choice carries over.
+- **Privacy & safety → Game activity** is on by default. Windows checks open game windows about every 12 seconds. Local Steam, Epic, GOG and Xbox libraries, built-in executable mappings and manually added games provide titles. The archive starts on this device when detection starts. Only the current title and its elapsed and accumulated playtime are shared with visible contacts. Disable this setting to stop detection and sharing on this PC. Last online is available after a recorded session.
+- **Voice & video** offers Off, System, RNNoise and GTCRN noise cancellation. RNNoise is the default unless suppression was disabled. Clarity uses speech EQ. Studio adds nonlinear processing at 4× oversampling and compression. Incoming voice enhancement is optional. These effects do not recover lost source audio.
 
 ## Calls and settings
 
 - **Close to tray** is on by default. The window's **X** hides Lucid while this option is enabled. Your microphone, camera and screen share keep their current state. Click the tray icon to reopen Lucid or right-click for call controls, settings and **Quit Lucid**.
 - A green ring around each speaking participant's avatar follows live voice activity in the current call. It remains visible in the sidebar while you browse messages.
-- Click the sliders next to your profile to choose your microphone and speakers before joining or during a call. **Test mic** shows a local level meter. **Test speakers** plays two tones. **Apply changes** saves the device selection and volume on this PC.
-- Click a channel's gear to see its settings. Owners and admins can edit its name, topic and voice bitrate. The bitrate sets the microphone encoder's upper limit for updated clients. Anyone can mute desktop alerts for a text channel on this PC.
+- Click the sliders next to your profile to choose your microphone and speakers before joining or during a call. **Test mic** monitors the selected microphone live through your selected output. Wear headphones at low volume and compare Before and After. No recording is saved. **Test speakers** plays two tones. **Apply changes** saves the device selection and volume on this PC.
+- Right-click a text or voice channel to open **Channel settings**. Owners and admins can edit its name, topic and voice bitrate. The bitrate sets the microphone encoder's upper limit for updated clients. Anyone can mute desktop alerts for a text channel on this PC.
 
 ## Profiles and expressions
 

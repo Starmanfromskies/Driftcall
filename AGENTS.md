@@ -49,6 +49,10 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 
 ## Behavior worth preserving
 
+- Version 1.0.18 uses server/index.mjs and server/store.mjs for last seen, transient game presence and voice actions. Deploy both before publishing the desktop update. desktop/games.cjs matches Windows games locally. Never forward process paths or window titles. src/activity.tsx holds the per-account local history and privacy switch.
+- src/ChannelMenu.tsx owns channel actions and the per-account mix. Use Web Audio gain for playback above unity and leave LiveKit attached media elements muted to avoid duplicate audio. Call capture and live device monitoring share src/audioEngine.ts. After building, run tests/audio-smoke.cjs with the local Electron executable and inspect release/audio-smoke.json.
+- Keep the installed Windows app ID separate from development. If Task Manager groups Lucid as Electron, compare Get-StartApps and the Start menu shortcut IDs. desktop/identity.cjs reassigns only a stale development link with the matching legacy ID and project path.
+
 - Lucid 1.0.8 keeps the Driftcall package name, Windows AppUserModelID, profile, updater cache and host filenames. These identifiers preserve upgrades. The installed executable is Lucid.exe. The tray follows the local LiveKit speaker only. Member rows follow the current call's active speakers.
 
 - Deploy the [1.0.7 server modules](ops/README.md#upgrade-to-107) before the clients. Preserve the SQLite ID counters across upgrades. Cached drafts, mutes and voice tokens refer to channel IDs. [Database backups](ops/backup.mjs) exclude the separate attachments folder.

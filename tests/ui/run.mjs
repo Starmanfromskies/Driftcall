@@ -107,6 +107,17 @@ try {
     await page.waitForFunction(([key, expected]) => window.__harness.tray[key] === expected, [field, value])
   }
   console.log('Pre-call tray microphone and speaker controls passed')
+  await $('.roster [data-member-id="2"]').click({ button: 'right' })
+  assert.match(await $('.roster [data-member-id="2"]').innerText(), /Lucid Kart/)
+  assert.match(await $('.roster [data-member-id="4"]').innerText(), /Last online/)
+  const userGain = page.getByLabel('User volume')
+  await userGain.press('End')
+  assert.equal(await userGain.inputValue(), '200')
+  await page.keyboard.press('Escape')
+  const grip = page.getByRole('separator', { name: 'Channel sidebar width' })
+  await grip.press('ArrowRight')
+  assert.ok(await $('.sidebar').evaluate((el) => el.offsetWidth >= 206))
+  await grip.press('Home')
   const indicators = $('.roster .member-name .clearwave')
   assert.equal(await indicators.count(), await $('.roster .person').count())
   const dots = $('.roster [data-member-id="3"] .clearwave')
@@ -178,6 +189,17 @@ try {
       await $('.st-main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
       label + ' overflows',
     )
+    if (label === 'Privacy & safety') {
+      const sharing = page.getByRole('switch', { name: 'Show what I’m playing' })
+      assert.ok(await sharing.isChecked())
+      await sharing.click()
+      await page.waitForFunction(() => window.__harness.watchGames === null)
+      await sharing.click()
+      await page.waitForFunction(() => !!window.__harness.watchGames)
+      await page.evaluate(() => window.__harness.sample('Lucid Kart'))
+      await page.getByText('Play history on this PC · 1').waitFor()
+      await page.evaluate(() => window.__harness.sample(''))
+    }
     if (label === 'My account') {
       await shot('account')
       const fields = $('.st-form input')
@@ -196,9 +218,41 @@ try {
       assert.equal(await fields.first().inputValue(), '')
     }
     if (label === 'Voice & video') {
-      await page.getByLabel('Noise suppression', { exact: true }).uncheck()
+      const noise = page.getByLabel('Noise cancellation')
+      await noise.selectOption('gtcrn')
+      await page.getByLabel('Voice enhancement').selectOption('studio')
+      await page.evaluate(() => {
+        const test = new AudioContext()
+        const tone = test.createOscillator(),
+          sink = test.createMediaStreamDestination()
+        tone.connect(sink)
+        tone.start()
+        window.__harness.monitor = sink.stream
+        window.__harness.opens = 0
+        navigator.mediaDevices.getUserMedia = async () => {
+          window.__harness.opens++
+          return sink.stream
+        }
+        // Route monitor output away from hardware.
+        const Context = window.AudioContext
+        window.AudioContext = class extends Context {
+          get destination() {
+            return this.createMediaStreamDestination()
+          }
+        }
+      })
+      await button('Test mic').click()
+      await page.waitForFunction(() => document.querySelector('.vc-meter div')?.style.transform)
+      await button('Before · Original').click()
+      await button('After · Processed').click()
+      await page.waitForTimeout(300)
+      await shot('voice-processing')
+      await button('Stop test').click()
+      await page.waitForFunction(() => !window.__harness.monitor.active)
+      assert.equal(await page.evaluate(() => window.__harness.opens), 1)
       await button('Revert').click()
-      assert.ok(await page.getByLabel('Noise suppression', { exact: true }).isChecked())
+      assert.equal(await noise.inputValue(), 'rnnoise')
+      assert.equal(await page.getByLabel('Voice enhancement').inputValue(), 'off')
       await page.getByLabel('Push to talk', { exact: true }).check()
       await button('Apply changes').click()
       await page.getByText('Changes saved.', { exact: true }).waitFor()
@@ -378,7 +432,20 @@ try {
   await page.keyboard.press('Escape')
   console.log('Save, image priority, reduced motion, blocked DMs and ownership confirmation passed')
   await page.keyboard.press('Escape')
-  await page.getByTitle('Channel settings · clips').click()
+  assert.equal(await $('.channel-settings').count(), 0)
+  await $('[data-channel-id="11"]').click({ button: 'right' })
+  const channelGain = page.getByRole('slider', { name: 'Channel volume' })
+  await channelGain.press('End')
+  assert.equal(await channelGain.inputValue(), '200')
+  await shot('channel-actions')
+  await button('Invite members').click()
+  await page.keyboard.press('Escape')
+  await button('Move members here').click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await $('[data-channel-id="12"]').click({ button: 'right' })
+  await button('Channel settings').click()
+  await shot('channel-settings')
   await button('Delete channel').click()
   await button('Cancel').click()
   assert.equal(
@@ -461,6 +528,38 @@ try {
   await $('.vc-actions [title="Leave voice"]').click()
   await page.waitForFunction(() => window.__harness.starts.length >= 8)
   console.log('Call sounds, incoming dismissal and outgoing answer passed')
+  await page.getByTitle('The Hangout', { exact: true }).first().click()
+  await page.evaluate(() => {
+    window.__harness.state.servers[0].channels.push({
+      id: 15,
+      name: 'Sofa',
+      type: 'voice',
+      topic: '',
+      audioBitrate: 64,
+    })
+    window.__harness.emit({ type: 'state' })
+  })
+  await $('[data-channel-id="15"]').waitFor()
+  await page.evaluate(() => window.__harness.emit({ type: 'inviteVoice', userId: 2, channelId: 11 }))
+  await button('Join voice').click()
+  await $('.vc-call .vc-status:not(.off)').waitFor()
+  assert.ok(await $('.roster').isVisible())
+  await shot('voice-roster')
+  await button('Toggle members').click()
+  assert.ok(!(await $('.roster').isVisible()))
+  await button('Toggle members').click()
+  await page.evaluate(() => window.__harness.emit({ type: 'moveVoice', from: 11, channelId: 15, userId: 2 }))
+  await page.waitForFunction(() => document.querySelector('.vc-head strong')?.textContent === 'Sofa')
+  assert.ok(await $('.roster').isVisible())
+  await $('.vc-actions [title="Leave voice"]').click()
+  assert.deepEqual(await page.evaluate(() => window.__harness.audioGraph()), [
+    'live',
+    'live',
+    'live',
+    2,
+    true,
+  ])
+  console.log('Voice invitations, move, persistent member list and local LiveKit graph passed')
   if (process.env.DRIFTCALL_SCREENSHOTS) {
     await page.setViewportSize({ width: 1200, height: 1350 })
     await page.evaluate(async () => {

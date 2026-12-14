@@ -3,7 +3,12 @@ import type { AudioProcessorOptions, LocalAudioTrack } from 'livekit-client'
 // LiveKit owns the capture track and AudioContext, including re-acquisition
 // after changing inputs. Only the gain graph and its output belong to us.
 class InputGain {
-  readonly name = 'Lucid input volume'
+  readonly name = 'Lucid voice processing'
+  private graph?: { output: AudioNode; close(): void }
+  readonly settings: import('./audioEngine').Processing
+  constructor(settings: import('./audioEngine').Processing) {
+    this.settings = settings
+  }
   processedTrack?: MediaStreamTrack
   private source?: MediaStreamAudioSourceNode
   private node?: GainNode
@@ -20,7 +25,8 @@ class InputGain {
     this.node.gain.value = this.level
     const output = audioContext.createMediaStreamDestination()
     output.channelCount = 1
-    this.source.connect(this.node).connect(output)
+    this.graph = await (await import('./audioEngine')).voiceChain(audioContext, this.source, this.settings)
+    this.graph.output.connect(this.node).connect(output)
     this.processedTrack = output.stream.getAudioTracks()[0]
   }
 
@@ -30,17 +36,33 @@ class InputGain {
   }
 
   async destroy() {
+    this.graph?.close()
+    this.graph = undefined
     this.source?.disconnect()
     this.node?.disconnect()
     this.processedTrack?.stop()
   }
 }
 
-export async function setInputVolume(track: LocalAudioTrack, percent: number) {
+export async function setInputVolume(
+  track: LocalAudioTrack,
+  percent: number,
+  settings: import('./audioEngine').Processing,
+) {
   const current = track.getProcessor()
-  if (current instanceof InputGain) current.setVolume(percent)
-  else if (percent !== 100) {
-    const gain = new InputGain()
+  if (
+    current instanceof InputGain &&
+    current.settings.noiseMode === settings.noiseMode &&
+    current.settings.enhancement === settings.enhancement
+  )
+    current.setVolume(percent)
+  else if (
+    current instanceof InputGain ||
+    percent !== 100 ||
+    settings.enhancement !== 'off' ||
+    ['rnnoise', 'gtcrn'].includes(settings.noiseMode)
+  ) {
+    const gain = new InputGain(settings)
     gain.setVolume(percent)
     await track.setProcessor(gain)
   }

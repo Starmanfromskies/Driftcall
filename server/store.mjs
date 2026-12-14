@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE, displayName TEXT,
   status TEXT DEFAULT '', salt TEXT, hash BLOB
 );
+CREATE TABLE IF NOT EXISTS user_activity (userId INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE, lastSeen INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
   hash TEXT PRIMARY KEY, userId INTEGER REFERENCES users, expires INTEGER
 );
@@ -375,11 +376,17 @@ export function createStore(config, events) {
     for (const uid of blocks) known.add(uid)
     const users = [...known].map((uid) => {
       const user = get('SELECT id,username,displayName,status FROM users WHERE id=?', uid)
-      const { online, voice } = events.presence(uid)
+      const { online, voice, game } = events.presence(uid)
+      const showActivity = uid === me || !blocked(me, uid)
       const visible = voice && access(me, voice.voiceId) && access(uid, voice.voiceId)
       return {
         ...user,
         online,
+        ...(showActivity
+          ? online
+            ? { game }
+            : { lastSeen: get('SELECT lastSeen FROM user_activity WHERE userId=?', uid)?.lastSeen }
+          : {}),
         voiceId: null,
         streaming: false,
         muted: false,
@@ -578,6 +585,7 @@ export function createStore(config, events) {
     events.message(c.id, me, mid, action)
   }
 
+  const lastVoiceAction = new Map()
   async function api(session, action, body) {
     const { userId: me } = session
     let result = {}
@@ -868,6 +876,46 @@ export function createStore(config, events) {
       case 'pin':
       case 'react':
         return messageAction(me, action, body)
+      case 'inviteVoice':
+      case 'moveVoice': {
+        const to = channel(me, body.channelId)
+        const uid = id(body.userId)
+        requireValue(
+          to.type === 'voice' && uid !== me && member(uid, to.serverId) && !blocked(me, uid),
+          'Choose a member of this server.',
+          403,
+        )
+        const move = action === 'moveVoice'
+        const target = events.presence(uid)
+        const from = target.voice?.voiceId
+        if (move) {
+          const role = admin(me, to.serverId)
+          const theirRole = member(uid, to.serverId)
+          requireValue(
+            theirRole !== 'owner' && (role === 'owner' || theirRole === 'member'),
+            'You cannot move this member.',
+            403,
+          )
+          requireValue(
+            from && from === body.from && from !== to.id && voiceChannels(to.serverId).includes(from),
+            'They are no longer in that voice channel.',
+            409,
+          )
+        } else requireValue(from !== to.id, 'Already in this channel.', 409)
+        requireValue(target.online, 'This member is offline.', 409)
+        const now = Date.now()
+        const key = me + ':' + uid + ':' + action
+        requireValue((lastVoiceAction.get(key) ?? 0) <= now, 'Wait before trying again.', 429)
+        requireValue(
+          events.deliver(uid, { type: action, channelId: to.id, userId: me, ...(move ? { from } : {}) }),
+          'Member must update Lucid first.',
+          409,
+        )
+        if (lastVoiceAction.size > 1000)
+          for (const [k, v] of lastVoiceAction) if (v < now) lastVoiceAction.delete(k)
+        lastVoiceAction.set(key, now + (move ? 3000 : 15000))
+        return {}
+      }
       case 'voice': {
         const c = channel(me, body.channelId)
         requireValue(c.type !== 'text', 'Select a voice channel.')
@@ -904,6 +952,13 @@ export function createStore(config, events) {
     api,
     access,
     voiceAccess,
+    lastSeen(uid) {
+      run(
+        'INSERT INTO user_activity VALUES(?,?) ON CONFLICT(userId) DO UPDATE SET lastSeen=excluded.lastSeen',
+        uid,
+        Date.now(),
+      )
+    },
     blockedChannel,
     storage,
     reserveUpload,

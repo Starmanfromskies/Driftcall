@@ -1,3 +1,4 @@
+import { Activity, useGames } from './activity'
 import { Clearwave } from './Clearwave'
 import { useLaunchReady } from './Launch'
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
@@ -32,6 +33,7 @@ import Voice from './Voice'
 import { Avatar, DisplayName } from './Avatar'
 import Profile from './Profile'
 import MemberMenu, { type MemberAnchor } from './MemberMenu'
+import { ChannelMenu, SidebarGrip, useMix, type ChannelAnchor } from './ChannelMenu'
 import { ChannelSettings } from './ChannelSettings'
 import ServerSettings from './ServerSettings'
 import SettingsPage, { type SettingsSection } from './Settings'
@@ -102,7 +104,13 @@ function Person({
           <DisplayName user={user} />
           {showWave && <Clearwave indicator speaking={speaking} muted={muted} />}
         </b>
-        <small>{sub || user.status || (user.online ? 'Online' : 'Offline')}</small>
+        <small>
+          {user.game || (!user.online && user.lastSeen) ? (
+            <Activity user={user} />
+          ) : (
+            sub || user.status || (user.online ? 'Online' : 'Offline')
+          )}
+        </small>
       </span>
       {children}
     </button>
@@ -122,11 +130,18 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const [editProfile, setEditProfile] = useState(false)
   const [profileServerId, setProfileServerId] = useState<number>()
   const [menu, setMenu] = useState<MemberAnchor>()
-  const [volumes, setVolumes] = useState<Record<string, number>>({})
+  const [channelMenu, showChannelMenu] = useState<ChannelAnchor>()
+  const [invitation, inviteTo] = useState<{ channelId: number; userId: number }>()
+  useEffect(() => {
+    if (invitation) {
+      const timer = setTimeout(() => inviteTo(undefined), 60000)
+      return () => clearTimeout(timer)
+    }
+  }, [invitation])
   const previousVolume = useRef<Record<string, number>>({})
   function volumeFor(identity: string, value: number) {
     if (value > 0) previousVolume.current[identity] = value
-    setVolumes((old) => ({ ...old, [identity]: value }))
+    mix(identity, value)
   }
   const appearance = useAppearance()
   const [started, setStarted] = useState(false)
@@ -172,6 +187,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const me = state?.users.find((u) => u.id === state.me)
   const server = serverId === undefined ? state?.servers[0] : state?.servers.find((s) => s.id === serverId)
   const callServer = state?.servers.find((s) => s.channels.some((c) => c.id === call?.channel.id))
+  const [volumes, mix] = useMix(me?.id)
+  const menuChannel = server?.channels.find((c) => c.id === channelMenu?.id)
+  const invitedServer = state?.servers.find((s) => s.channels.some((c) => c.id === invitation?.channelId))
+  const invited = invitedServer?.channels.find((c) => c.id === invitation?.channelId)
   const edited = server?.channels.find((c) => c.id === editingId)
   const dms: Channel[] =
     state?.dms.map((d) => ({
@@ -285,6 +304,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   function send(data: unknown) {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
   }
+  useGames(me?.id, online, send)
   const targets = JSON.stringify(state?.nodes ?? [])
   async function measure() {
     const nodes = latest.current.state?.nodes
@@ -340,7 +360,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       current = s
       socket.current = s
       s.onopen = () => {
-        if (s === current) s.send(JSON.stringify({ type: 'auth', token }))
+        if (s === current) s.send(JSON.stringify({ type: 'auth', token, voiceActions: true }))
       }
       s.onmessage = (e) => {
         if (stopped || s !== current) return
@@ -351,6 +371,23 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           setStarted(true)
           presence()
           if (latest.current.state?.nodes) void measure()
+        }
+        if (event.type === 'inviteVoice') {
+          inviteTo({ channelId: event.channelId, userId: event.userId })
+          const name = latest.current.state?.users.find((u) => u.id === event.userId)?.displayName
+          if (!document.hasFocus() && localStorage.silent !== 'true')
+            window.drift.notify('Voice invitation', (name ?? 'A member') + ' invited you to voice.')
+        }
+        if (event.type === 'moveVoice') {
+          const current = latest.current
+          const group = current.state?.servers.find((s) =>
+            s.channels.some((c) => c.id === event.from && c.type === 'voice'),
+          )
+          const destination = group?.channels.find((c) => c.id === event.channelId && c.type === 'voice')
+          if (destination && current.status.connected && current.call?.channel.id === event.from) {
+            switchServer(group!.id)
+            void join(destination)
+          }
         }
         if (event.type === 'disconnected') leave()
         if (
@@ -535,10 +572,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       if (n !== joinSeq.current) return
       setStatus(emptyStatus)
       setSpeakers([])
-      if (!same) {
-        setVolumes({})
-        previousVolume.current = {}
-      }
+
       const outgoing =
         channel.type === 'dm' &&
         !reconnect &&
@@ -613,16 +647,24 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const menuRoom = state.servers.find((s) => s.id === menu?.serverId)
   const selected = menu && state.users.find((u) => u.id === menu.uid)
   const menuMember = menuRoom?.members.find((m) => m.userId === selected?.id)
-  const inCall = !!(
-    selected &&
-    status.connected &&
-    call &&
-    (selected.voiceId === call.channel.id || menu?.row.closest('.vc-tile'))
-  )
+
   const blocked = (id: number) => (st.blocked ? st.blocked.includes(id) : undefined)
   function showMenu(e: React.MouseEvent | React.KeyboardEvent) {
     // The settings page covers the workspace; member menus would open behind it.
     if (settings) return
+    const button = (e.target as Element).closest<HTMLElement>('[data-channel-id]')
+    if (button) {
+      e.preventDefault()
+      setMenu(undefined)
+      const r = button.getBoundingClientRect()
+      showChannelMenu({
+        id: Number(button.dataset.channelId),
+        row: button,
+        x: 'clientX' in e && e.clientX ? e.clientX : r.left + 16,
+        y: 'clientY' in e && e.clientY ? e.clientY : r.bottom,
+      })
+      return
+    }
     const row = (e.target as Element).closest<HTMLElement>('[data-member-id]')
     if (!row) return
     const uid = Number(row.dataset.memberId)
@@ -790,6 +832,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         </button>
       </nav>
       <aside className="sidebar">
+        <SidebarGrip />
         <div className="sidehead">
           <b title={server?.name} style={{ flex: 1 }}>
             {server?.name || 'Messages'}
@@ -853,21 +896,13 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                               'channel' + ((watch ? call?.channel.id : active?.id) === c.id ? ' current' : '')
                             }
                             onClick={() => (type === 'voice' ? join(c) : navigate(server.id, c.id))}
+                            data-channel-id={c.id}
+                            aria-haspopup="dialog"
                             title={c.topic || c.name}
                           >
                             {type === 'voice' ? <Volume2 /> : <Hash />}
                             <span>{c.name}</span>
                             <Badge n={counts[c.id]} />
-                          </button>
-                          <button
-                            className="tool channel-settings"
-                            title={'Channel settings · ' + c.name}
-                            onClick={() => {
-                              setEditingId(c.id)
-                              open('editChannel')
-                            }}
-                          >
-                            <Settings />
                           </button>
                         </div>
                         {type === 'voice' &&
@@ -937,68 +972,86 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             </>
           )}
         </div>
-        {call && (
-          <section className="dock">
-            <div>
-              <button className="dock-room" title={liveChannel?.name} onClick={() => focusCall(true)}>
-                <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
-                <span>{liveChannel?.name}</span>
-              </button>
-              <span
-                className="dock-ping"
-                title={
-                  (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server') +
-                  ' · Round-trip time'
-                }
-              >
-                <Signal aria-hidden="true" />
-                {status.connected && ping !== null ? ping : '—'} ms
-              </span>
-              <button className="tool danger" title="Leave call" onClick={leave}>
-                <PhoneOff />
-              </button>
-            </div>
-            <div>
-              {[
-                ['mute', status.muted ? <MicOff /> : <Mic />],
-                ['deafen', status.deafened ? <HeadphoneOff /> : <Headphones />],
-                ['share', <MonitorUp />],
-              ].map(([event, icon], i) => (
-                <button
-                  key={i}
-                  title={['Toggle microphone', 'Toggle deafen', 'Screen sharing'][i]}
-                  onClick={() => {
-                    if (i === 2) focusCall(true)
-                    window.dispatchEvent(new Event('voice-' + event))
-                  }}
-                >
-                  {icon}
+        <div className="call-card">
+          {call && (
+            <section className="dock">
+              <div>
+                <button className="dock-room" title={liveChannel?.name} onClick={() => focusCall(true)}>
+                  <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
+                  <span>{liveChannel?.name}</span>
                 </button>
-              ))}
-            </div>
-          </section>
-        )}
-        <div className="self">
-          <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
-          <button
-            className="tool"
-            title="Microphone and speakers"
-            aria-label="Microphone and speakers"
-            onClick={audioSettings}
-          >
-            <Settings2 />
-          </button>
-          <button
-            className="tool"
-            title="Settings"
-            aria-label="Settings"
-            onClick={() => openSettings('account')}
-          >
-            <Settings />
-          </button>
+                <span
+                  className="dock-ping"
+                  title={
+                    (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server') +
+                    ' · Round-trip time'
+                  }
+                >
+                  <Signal aria-hidden="true" />
+                  {status.connected && ping !== null ? ping : '—'} ms
+                </span>
+                <button className="tool danger" title="Leave call" onClick={leave}>
+                  <PhoneOff />
+                </button>
+              </div>
+              <div>
+                {[
+                  ['mute', status.muted ? <MicOff /> : <Mic />],
+                  ['deafen', status.deafened ? <HeadphoneOff /> : <Headphones />],
+                  ['share', <MonitorUp />],
+                ].map(([event, icon], i) => (
+                  <button
+                    key={i}
+                    title={['Toggle microphone', 'Toggle deafen', 'Screen sharing'][i]}
+                    onClick={() => {
+                      if (i === 2) focusCall(true)
+                      window.dispatchEvent(new Event('voice-' + event))
+                    }}
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          <div className="self">
+            <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
+            <button
+              className="tool"
+              title="Microphone and speakers"
+              aria-label="Microphone and speakers"
+              onClick={audioSettings}
+            >
+              <Settings2 />
+            </button>
+            <button
+              className="tool"
+              title="Settings"
+              aria-label="Settings"
+              onClick={() => openSettings('account')}
+            >
+              <Settings />
+            </button>
+          </div>
         </div>
       </aside>
       <div className="body">
+        {invitation && invited && invitedServer && (
+          <div className="strip" role="status">
+            {st.users.find((u) => u.id === invitation.userId)?.displayName} invited you to{' '}
+            {invitedServer.name} · {invited.name}
+            <button
+              onClick={() => {
+                inviteTo(undefined)
+                switchServer(invitedServer.id)
+                void join(invited)
+              }}
+            >
+              Join voice
+            </button>
+            <button onClick={() => inviteTo(undefined)}>Dismiss</button>
+          </div>
+        )}
         {!online && started && <div className="strip">Reconnecting…</div>}
         {error && (
           <div className="strip">
@@ -1026,6 +1079,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             micControl={micControl}
             speakerControl={speakerControl}
             key={call.token}
+            master={volumes['c' + call.channel.id] ?? 100}
+            toggleMembers={server ? () => showMembers(!members) : undefined}
             volumes={volumes}
             onVolume={volumeFor}
             users={usersForServer(state, callServer)}
@@ -1082,7 +1137,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             </main>
           ))}
       </div>
-      {server && members && !watch && (
+      {server && members && (
         <aside className="roster">
           <div className="sidehead">Members · {server.members.length}</div>
           {[true, false].map((flag) => {
@@ -1118,6 +1173,24 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           })}
         </aside>
       )}
+      {channelMenu && menuChannel && server && (
+        <ChannelMenu
+          key={menuChannel.id}
+          anchor={channelMenu}
+          channel={menuChannel}
+          server={server}
+          me={self.id}
+          users={st.users.filter((u) => !blocked(u.id))}
+          master={volumes['c' + menuChannel.id] ?? 100}
+          change={(n) => mix('c' + menuChannel.id, n)}
+          close={() => showChannelMenu(undefined)}
+          edit={() => {
+            showChannelMenu(undefined)
+            setEditingId(menuChannel.id)
+            open('editChannel')
+          }}
+        />
+      )}
       {menu && selected && (!menu.serverId || menuMember) && (
         <MemberMenu
           key={selected.id}
@@ -1137,7 +1210,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             )
           }
           blocked={blocked(selected.id)}
-          volume={inCall && selected.id !== self.id ? (volumes[selected.id] ?? 100) : undefined}
+          volume={selected.id !== self.id ? (volumes[selected.id] ?? 100) : undefined}
           restore={previousVolume.current[selected.id] ?? 100}
           onVolume={(v) => volumeFor(String(selected.id), v)}
           close={() => setMenu(undefined)}
@@ -1371,7 +1444,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           }}
         >
           <form
-            className="panel"
+            className={panel === 'editChannel' ? 'panel ch-editor' : 'panel'}
             role="dialog"
             aria-modal
             aria-label={panelTitle || ''}

@@ -117,14 +117,33 @@ export function start(config) {
         if (ws.session?.userId === uid && ws.measured > Date.now() - 90000 && ws.readyState === 1)
           return ws.pings
     },
+    deliver(uid, event) {
+      let delivered = false
+      for (const client of wss.clients) {
+        if (
+          !client.voiceActions ||
+          client.session?.userId !== uid ||
+          client.session.expires <= Date.now() ||
+          client.readyState !== WebSocket.OPEN
+        )
+          continue
+        if (event.type === 'moveVoice' && client.voice?.voiceId !== event.from) continue
+        client.send(JSON.stringify(event))
+        delivered = true
+      }
+      return delivered
+    },
     presence(uid) {
-      let online = false
+      let online = false,
+        voice,
+        game
       for (const ws of wss.clients) {
         if (ws.session?.userId !== uid || ws.readyState !== WebSocket.OPEN) continue
         online = true
-        if (ws.voice) return { online, voice: ws.voice }
+        voice ??= ws.voice
+        game ??= ws.game
       }
-      return { online }
+      return { online, voice, game }
     },
     logout(hash) {
       for (const ws of wss.clients) if (ws.session?.hash === hash) ws.close(4001)
@@ -171,7 +190,10 @@ export function start(config) {
     ws.on('error', () => ws.terminate())
     ws.on('close', () => {
       clearTimeout(timeout)
-      if (ws.session) changed()
+      if (ws.session && server.listening) {
+        store.lastSeen(ws.session.userId)
+        changed()
+      }
     })
     ws.on('message', (raw) => {
       if (ws.readyState !== WebSocket.OPEN) return
@@ -185,6 +207,8 @@ export function start(config) {
       if (!ws.session) {
         ws.session = event?.type === 'auth' && store.authenticate(event.token)
         if (!ws.session) return ws.close(4001)
+        ws.voiceActions = event.voiceActions === true
+        store.lastSeen(ws.session.userId)
         clearTimeout(timeout)
         ws.send(JSON.stringify({ type: 'ready' }))
         changed()
@@ -192,6 +216,20 @@ export function start(config) {
       }
       const userId = ws.session.userId
       const channelId = event?.channelId
+      if (event?.type === 'game') {
+        const name = typeof event.name === 'string' ? event.name.trim().slice(0, 100) : ''
+        if (name && (/[\x00-\x1f\\/]/.test(name) || (ws.game && Date.now() - ws.game.since < 3000))) return
+        if (name === (ws.game?.name ?? '')) return
+        ws.game = name
+          ? {
+              name,
+              since: Date.now(),
+              total: Number.isSafeInteger(event.total) ? Math.max(0, Math.min(event.total, 3153600000)) : 0,
+            }
+          : undefined
+        changed()
+        return
+      }
       if (event?.type === 'pings' && event.pings) {
         ws.pings = event.pings
         ws.measured = Date.now()

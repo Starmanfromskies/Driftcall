@@ -109,7 +109,9 @@ export default function Soundboard({
   const mix = useRef(output)
   mix.current = output
   const volume = (id: string) =>
-    mix.current.deafened ? 0 : (mix.current.outputVolume * (mix.current.volumes[id] ?? 100)) / 10000
+    mix.current.deafened
+      ? 0
+      : Math.min(2, (mix.current.outputVolume * (mix.current.volumes[id] ?? 100)) / 10000)
   useEffect(() => {
     playing.current.forEach(({ gain }, id) => (gain.gain.value = volume(id)))
   }, [output.outputVolume, output.volumes, output.deafened])

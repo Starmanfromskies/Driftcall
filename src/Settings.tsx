@@ -1,3 +1,4 @@
+import { gameConfig, gameHistory, saveGameConfig, playtime } from './activity'
 import { Clearwave } from './Clearwave'
 import {
   useEffect,
@@ -80,7 +81,12 @@ const groups: { title: string; items: Entry[] }[] = [
         blurb: 'Your sign-in details, password and sessions.',
       },
       { id: 'profile', label: 'Profile', icon: IdCard, blurb: 'How other people see you across Lucid.' },
-      { id: 'privacy', label: 'Privacy & safety', icon: ShieldCheck, blurb: 'People you have blocked.' },
+      {
+        id: 'privacy',
+        label: 'Privacy & safety',
+        icon: ShieldCheck,
+        blurb: 'Game activity and blocked people.',
+      },
     ],
   },
   {
@@ -252,7 +258,12 @@ export default function SettingsPage(props: SettingsPageProps) {
             <AccountSection me={me} onLogout={props.onLogout} onEditProfile={props.onEditProfile} />
           )}
           {section === 'profile' && <ProfileSection me={me} onEditProfile={props.onEditProfile} />}
-          {section === 'privacy' && <PrivacySection state={state} refresh={props.refresh} />}
+          {section === 'privacy' && (
+            <>
+              <GameSettings id={me.id} current={me.game?.name} />
+              <PrivacySection state={state} refresh={props.refresh} />
+            </>
+          )}
           {section === 'appearance' && <AppearancePage {...appearance} />}
           {section === 'voice' && <VoiceSection />}
           {section === 'notifications' && <NotificationsSection state={state} me={me} />}
@@ -1167,5 +1178,114 @@ function AboutSection() {
         </Row>
       </Card>
     </>
+  )
+}
+
+function GameSettings({ id, current }: { id: number; current?: string }) {
+  const [cfg, configure] = useState(() => gameConfig(id))
+  const [history, load] = useState(() => gameHistory(id))
+  const [name, rename] = useState('')
+  const [exe, pick] = useState('')
+  const [error, warn] = useState('')
+  useEffect(() => {
+    const sample = (e: Event) => {
+      load(gameHistory(id))
+      warn(
+        (e as CustomEvent).detail === null ? 'Game detection unavailable. Try switching it off and on.' : '',
+      )
+    }
+    window.addEventListener('game-sample', sample)
+    return () => window.removeEventListener('game-sample', sample)
+  }, [id])
+  function save(next: typeof cfg) {
+    try {
+      saveGameConfig(id, next)
+      configure(next)
+      warn('')
+    } catch {
+      warn('Unable to save activity settings.')
+    }
+  }
+  return (
+    <Card title="Game activity">
+      <Row
+        title="Show what I’m playing"
+        detail="Share the current title, session duration and total playtime with friends and members of shared servers. Turning this off stops detection, logging and sharing on this PC."
+      >
+        <Switch
+          label="Show what I’m playing"
+          checked={cfg.enabled}
+          onChange={(enabled) => save({ ...cfg, enabled })}
+        />
+      </Row>
+      {cfg.enabled && (
+        <>
+          <Row
+            title={current || 'No game detected'}
+            detail="Steam, Epic, GOG, Xbox and recognized standalone games. For other games, select their executable."
+          >
+            <button
+              className="st-button"
+              type="button"
+              onClick={async () => {
+                const file = await window.drift.chooseGame()
+                if (file) {
+                  pick(file)
+                  rename(file.slice(0, -4))
+                }
+              }}
+            >
+              Add game
+            </button>
+          </Row>
+          {exe && (
+            <Row title={exe}>
+              <input
+                aria-label="Game name"
+                maxLength={100}
+                value={name}
+                onChange={(e) => rename(e.target.value)}
+              />
+              <button
+                type="button"
+                className="st-button"
+                disabled={!name.trim()}
+                onClick={() => {
+                  save({ ...cfg, custom: { ...cfg.custom, [exe]: name.trim() } })
+                  pick('')
+                }}
+              >
+                Save
+              </button>
+            </Row>
+          )}
+          {Object.entries(cfg.custom).map(([file, label]) => (
+            <Row key={file} title={label} detail={file}>
+              <button
+                className="st-button"
+                type="button"
+                onClick={() => {
+                  const custom = { ...cfg.custom }
+                  delete custom[file]
+                  save({ ...cfg, custom })
+                }}
+              >
+                Remove
+              </button>
+            </Row>
+          ))}
+        </>
+      )}
+      {error && <Note tone="error">{error}</Note>}
+      <details className="game-history">
+        <summary>Play history on this PC · {history.length}</summary>
+        <Note>Time is counted while Lucid and the game are open. Your full history stays on this PC.</Note>
+        {history.map((item) => (
+          <Row key={item.name} title={item.name} detail={new Date(item.last).toLocaleString()}>
+            {playtime(item.seconds)}
+          </Row>
+        ))}
+      </details>
+    </Card>
   )
 }

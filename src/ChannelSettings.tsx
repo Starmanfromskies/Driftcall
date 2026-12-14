@@ -1,4 +1,4 @@
-import { Settings2, Trash2 } from 'lucide-react'
+import { Settings2, Trash2, Hash, Volume2 } from 'lucide-react'
 import type { Channel, Server } from './model'
 import { voiceRates } from './ServerSettings'
 
@@ -46,56 +46,67 @@ export function ChannelSettings({
       )}
 
       <div hidden={confirming}>
-        <label>
-          Channel name
-          <input
-            autoFocus={manager}
-            name="name"
-            required
-            maxLength={48}
-            defaultValue={edited.name}
-            readOnly={!manager}
-          />
-        </label>
-        <label>
-          Topic
-          <input
-            name="topic"
-            maxLength={240}
-            placeholder={manager ? 'What is this channel for?' : 'No topic'}
-            defaultValue={edited.topic}
-            readOnly={!manager}
-          />
-        </label>
-        {edited.type === 'voice' ? (
-          <>
-            <label>
-              Voice bitrate
-              <select
-                name="audioBitrate"
-                disabled={!manager}
-                defaultValue={edited.usesServerBitrate ? 0 : edited.audioBitrate || 64}
-              >
-                <option value={0}>Server default · {server.quality?.audioBitrate ?? 64} kbps</option>
-                {voiceRates(server).map((rate) => (
-                  <option key={rate} value={rate}>
-                    {rate} kbps
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p>Higher bitrates use more data for clearer voice.</p>
-          </>
-        ) : (
+        <div className="ch-preview">
+          {edited.type === 'voice' ? <Volume2 /> : <Hash />}
+          <div>
+            <small>
+              {server.name} · {edited.type} channel
+            </small>
+            <strong>{edited.name}</strong>
+          </div>
+        </div>
+        <div className="ch-fields">
           <label>
+            Channel name
             <input
-              name="silentChannel"
-              type="checkbox"
-              defaultChecked={localStorage.getItem('silent:' + me + ':' + edited.id) === 'true'}
-            />{' '}
-            Mute desktop alerts for this channel
+              autoFocus={manager}
+              name="name"
+              required
+              maxLength={48}
+              defaultValue={edited.name}
+              readOnly={!manager}
+            />
           </label>
-        )}
+          <label>
+            Topic
+            <input
+              name="topic"
+              maxLength={240}
+              placeholder={manager ? 'What is this channel for?' : 'No topic'}
+              defaultValue={edited.topic}
+              readOnly={!manager}
+            />
+          </label>
+          {edited.type === 'voice' ? (
+            <>
+              <label>
+                Voice bitrate
+                <select
+                  name="audioBitrate"
+                  disabled={!manager}
+                  defaultValue={edited.usesServerBitrate ? 0 : edited.audioBitrate || 64}
+                >
+                  <option value={0}>Server default · {server.quality?.audioBitrate ?? 64} kbps</option>
+                  {voiceRates(server).map((rate) => (
+                    <option key={rate} value={rate}>
+                      {rate} kbps
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>Higher bitrates use more data for clearer voice.</p>
+            </>
+          ) : (
+            <label>
+              <input
+                name="silentChannel"
+                type="checkbox"
+                defaultChecked={localStorage.getItem('silent:' + me + ':' + edited.id) === 'true'}
+              />{' '}
+              Mute desktop alerts for this channel
+            </label>
+          )}
+        </div>
         <button className="primary">{manager || edited.type === 'text' ? 'Save changes' : 'Done'}</button>
         {edited.type === 'voice' && (
           <button className="secondary" type="button" onClick={audioSettings}>

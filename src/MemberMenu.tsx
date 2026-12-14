@@ -1,3 +1,4 @@
+import { Activity } from './activity'
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import {
   Ban,
@@ -220,6 +221,11 @@ export default function MemberMenu({
             <span>@{user.username}</span>
             {copied === 'username' ? <Check size={13} /> : <Copy size={12} />}
           </button>
+          {(user.game || (!user.online && user.lastSeen)) && (
+            <div className="game-detail">
+              <Activity user={user} detail />
+            </div>
+          )}
           {user.status && (
             <p title={user.status} dir="auto">
               {user.status}
@@ -257,7 +263,7 @@ export default function MemberMenu({
             <input
               type="range"
               min="0"
-              max="100"
+              max="200"
               step="1"
               value={volume}
               aria-label="User volume"

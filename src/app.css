@@ -480,18 +480,6 @@ button svg {
 .channel-row .channel {
   flex: 1;
 }
-.channel-settings {
-  color: #858994;
-  width: 28px;
-  height: 28px;
-}
-.channel-settings svg {
-  width: 15px;
-  height: 15px;
-}
-.channel-row:hover .channel-settings {
-  color: #d3d5df;
-}
 .avatar {
   transition: box-shadow 0.15s ease;
 }

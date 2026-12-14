@@ -109,6 +109,11 @@ function updateTray(state = {}) {
 }
 
 async function start() {
+  if (app.isPackaged && process.env.APPDATA)
+    require('./identity.cjs').separateDevShortcut(
+      shell,
+      path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    )
   const folder = app.getPath('userData'),
     sessionFile = path.join(folder, 'account.bin'),
     inviteFile = path.join(folder, 'owner-invite'),
@@ -293,6 +298,29 @@ async function start() {
     })
     layer.loadFile(path.join(__dirname, '../dist/index.html')).catch(finish)
   }
+  let stopGames
+  function stopActivity() {
+    stopGames?.()
+    stopGames = undefined
+  }
+  win.webContents.on('render-process-gone', stopActivity)
+  win.webContents.on('did-start-loading', stopActivity)
+  app.on('before-quit', stopActivity)
+  on('game-watch', (custom) => {
+    stopActivity()
+    if (!custom || typeof custom !== 'object') return
+    stopGames = require('./games.cjs').observe(custom, (title) => {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('game-title', title)
+    })
+  })
+  handle('chooseGame', async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Choose a game',
+      properties: ['openFile'],
+      filters: [{ name: 'Windows game', extensions: ['exe'] }],
+    })
+    return result.canceled ? null : path.basename(result.filePaths[0]).toLowerCase()
+  })
   on('tray-state', (state) => updateTray(state && typeof state === 'object' ? state : {}))
   const loginItem = (values) =>
     appSettings.loginItem(values, {
