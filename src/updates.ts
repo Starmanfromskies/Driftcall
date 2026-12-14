@@ -62,7 +62,7 @@ export async function checkForUpdates(manual = true) {
   }
 }
 
-// Installing restarts Driftcall, which ends any active call.
+// Installing restarts Lucid, which ends any active call.
 export function installEndsCall() {
   return isInCall()
 }

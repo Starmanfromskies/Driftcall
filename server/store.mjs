@@ -492,7 +492,7 @@ export function createStore(config, events) {
       case 'file': {
         requireValue(row.filename, 'No attachment.', 404)
         const { attachment } = get('SELECT attachment FROM messages WHERE id=?', mid)
-        requireValue(attachment, 'Update Driftcall to download this large attachment.')
+        requireValue(attachment, 'Update Lucid to download this large attachment.')
         return { name: row.filename, data: Buffer.from(attachment).toString('base64') }
       }
       case 'pin':

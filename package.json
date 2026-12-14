@@ -1,10 +1,10 @@
 {
   "name": "driftcall",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "type": "module",
   "description": "Voice, streams and messages for friends",
-  "author": "Driftcall",
+  "author": "Lucid",
   "main": "desktop/main.cjs",
   "scripts": {
     "dev": "vite build && electron .",
@@ -19,7 +19,7 @@
   },
   "build": {
     "appId": "app.driftcall.desktop",
-    "productName": "Driftcall",
+    "productName": "Lucid",
     "files": [
       "dist/**/*",
       "desktop/*.cjs",

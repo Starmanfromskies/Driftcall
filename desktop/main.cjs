@@ -12,6 +12,7 @@ const {
   Tray,
   Menu,
   nativeImage,
+  systemPreferences,
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -19,13 +20,20 @@ const fs = require('node:fs'),
 const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
+const { trayAnimator } = require('./tray.cjs')
 const { host, pin } = require('./host.json')
-app.setName('Driftcall')
+app.setName('Lucid')
+// Keep the existing account, preferences, Chromium storage and single-instance lock.
+const profile = path.join(app.getPath('appData'), 'Driftcall')
+fs.mkdirSync(profile, { recursive: true })
+app.setPath('userData', profile)
+app.setPath('sessionData', profile)
 app.on('window-all-closed', () => app.quit())
 app.setAppUserModelId('app.driftcall.desktop')
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 let win,
   tray,
+  wave,
   quitting = false,
   selection,
   available = [],
@@ -34,14 +42,17 @@ let win,
   settings = { ...appSettings.defaults }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  // A sign-in launch while Driftcall is already running leaves the window as it is.
+  // A sign-in launch while Lucid is already running leaves the window as it is.
   app.on('second-instance', (_event, argv) => {
     if (!appSettings.launchedHidden(argv)) showWindow()
   })
   app.on('before-quit', () => {
     quitting = true
   })
-  app.on('will-quit', () => tray?.destroy())
+  app.on('will-quit', () => {
+    wave?.stop()
+    tray?.destroy()
+  })
   app.whenReady().then(start)
 }
 
@@ -52,13 +63,15 @@ function showWindow() {
   win.focus()
 }
 
-function updateTray({ signedIn, inCall, channelName, muted, deafened, sharing } = {}) {
-  const items = [{ label: 'Open Driftcall', click: showWindow }]
+function updateTray(state = {}) {
+  wave.update(state)
+  const { signedIn, inCall, channelName, muted, deafened, sharing } = state
+  const items = [{ label: 'Open Lucid', click: showWindow }]
   const send = (action) => () => {
     if (action === 'settings' || action === 'show-call') showWindow()
     win.webContents.send('tray-action', action)
   }
-  const status = ['Driftcall']
+  const status = ['Lucid']
   if (signedIn && inCall) {
     const channel = String(channelName ?? '').replace(/[\r\n]/g, ' ')
     status.push(channel, deafened ? 'Deafened' : muted ? 'Mic muted' : 'Mic on')
@@ -74,7 +87,7 @@ function updateTray({ signedIn, inCall, channelName, muted, deafened, sharing } 
   }
   if (signedIn)
     items.push({ type: 'separator' }, { label: 'Voice and video settings', click: send('settings') })
-  items.push({ type: 'separator' }, { label: 'Quit Driftcall', click: () => app.quit() })
+  items.push({ type: 'separator' }, { label: 'Quit Lucid', click: () => app.quit() })
   tray.setToolTip(status.join(' · '))
   tray.setContextMenu(Menu.buildFromTemplate(items))
 }
@@ -108,7 +121,7 @@ async function start() {
     done({ video: choice.source, ...(choice.audio && req.audioRequested ? { audio: 'loopback' } : {}) })
   })
   win = new BrowserWindow({
-    title: 'Driftcall',
+    title: 'Lucid',
     width: 1260,
     height: 824,
     minWidth: 1000,
@@ -129,7 +142,9 @@ async function start() {
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   require('./tenor.cjs')(win)
   tray = new Tray(path.join(__dirname, 'icon.png'))
+  wave = trayAnimator(tray, () => systemPreferences.getAnimationSettings().prefersReducedMotion)
   tray.on('click', showWindow)
+  win.webContents.on('render-process-gone', () => updateTray())
   updateTray()
   // Windows can end the session without sending Electron's before-quit event.
   win.on('session-end', () => {
@@ -203,13 +218,20 @@ async function start() {
     } else fs.rmSync(sessionFile, { force: true })
   })
   handle('copy', (text) => clipboard.writeText(text))
-  handle('icon', (png) => {
+  handle('icon', (png, { frames, muted }) => {
     const icon = png
       ? nativeImage.createFromDataURL(png)
       : nativeImage.createFromPath(path.join(__dirname, 'icon.png'))
-    if (!icon.isEmpty()) {
+    const dots = nativeImage.createFromDataURL(muted)
+    const animation = frames.map((frame) => nativeImage.createFromDataURL(frame))
+    if (
+      !icon.isEmpty() &&
+      !dots.isEmpty() &&
+      animation.length &&
+      animation.every((frame) => !frame.isEmpty())
+    ) {
       win.setIcon(icon)
-      tray.setImage(icon)
+      wave.icons({ idle: icon, muted: dots, frames: animation })
     }
   })
   handle('download', async (id, name, token) => {

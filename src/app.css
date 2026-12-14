@@ -77,7 +77,6 @@ button svg {
 }
 .titlebar > svg {
   color: var(--green);
-  transform: skew(-10deg);
 }
 .titlebar button {
   height: 100%;
@@ -147,10 +146,7 @@ button svg {
   letter-spacing: -0.055em;
 }
 .wordmark svg {
-  color: #151712;
-  background: var(--green);
-  border-radius: 11px;
-  padding: 5px;
+  color: var(--green);
 }
 .headline {
   margin-top: clamp(48px, 10vh, 168px);
@@ -508,6 +504,7 @@ button svg {
 .speaker {
   padding: 5px 8px 5px 27px;
   font-size: 12px;
+  gap: 6px;
 }
 .speaker em {
   color: #ff8488;
@@ -553,6 +550,69 @@ button svg {
   font-size: 11px;
   margin-top: 3px;
   color: var(--quiet);
+}
+.details .member-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.member-name .dc-display {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.roster .person {
+  gap: 6px;
+}
+.clearwave {
+  flex: none;
+}
+.clearwave.voice-indicator {
+  color: var(--quiet);
+}
+.clearwave[data-state='muted'] {
+  color: #ff646d;
+}
+.clearwave[data-state='speaking'] {
+  color: var(--green);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .clearwave rect {
+    transition:
+      y 140ms,
+      height 140ms;
+  }
+  .clearwave[data-state='speaking'] rect {
+    animation: lucid-wave 760ms ease-in-out infinite;
+  }
+  .clearwave rect:nth-child(2) {
+    animation-delay: -530ms;
+  }
+  .clearwave rect:nth-child(3) {
+    animation-delay: -290ms;
+  }
+  .clearwave rect:nth-child(4) {
+    animation-delay: -110ms;
+  }
+}
+@keyframes lucid-wave {
+  0%,
+  100% {
+    y: 40px;
+    height: 20px;
+  }
+  30% {
+    y: 18px;
+    height: 64px;
+  }
+  65% {
+    y: 33px;
+    height: 34px;
+  }
+  82% {
+    y: 27px;
+    height: 46px;
+  }
 }
 .self {
   background: #131418;

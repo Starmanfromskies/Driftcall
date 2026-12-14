@@ -45,6 +45,27 @@ try {
   const url = origin + '/tests/ui/index.html'
   await page.goto(url)
   await $('.dc-row').first().waitFor()
+  const indicators = $('.roster .member-name .clearwave')
+  assert.equal(await indicators.count(), await $('.roster .person').count())
+  const dots = $('.roster [data-member-id="3"] .clearwave')
+  assert.equal(await dots.getAttribute('data-state'), 'muted')
+  assert.equal(await dots.locator('rect[height="10"]').count(), 4)
+  assert.equal(await $('.speaker .clearwave[data-state="muted"]').count(), 1)
+  const wave = $('.roster [data-member-id="2"] .clearwave')
+  assert.equal(await wave.getAttribute('data-state'), 'idle')
+  await wave.evaluate((el) => (el.dataset.state = 'speaking'))
+  assert.equal(
+    await wave.evaluate(
+      (el) => el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation).length,
+    ),
+    4,
+  )
+  await shot('clearwave')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await wave.evaluate((el) => el.getAnimations({ subtree: true }).length), 0)
+  await wave.evaluate((el) => (el.dataset.state = 'idle'))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  console.log('Clearwave indicators, mute dots and reduced motion passed')
   await page.evaluate(() => {
     const { messages } = window.__harness
     const event = () =>

@@ -738,9 +738,6 @@
   color: #151712;
   flex-shrink: 0;
 }
-.st-mark svg {
-  transform: skew(-10deg);
-}
 .st-about div {
   display: grid;
   gap: 3px;

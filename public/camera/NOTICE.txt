@@ -1,4 +1,4 @@
-Driftcall camera backgrounds
+Lucid camera backgrounds
 
 MediaPipe Tasks Vision and Selfie Segmenter, Google LLC
 https://github.com/google-ai-edge/mediapipe

@@ -52,11 +52,15 @@ const command = [
 const pack = spawn('tar', ['-cf', '-', '-C', dir, ...files, 'latest.json'], {
   stdio: ['ignore', 'pipe', 'inherit'],
 })
-const ssh = spawn('ssh', [user + '@' + host, command], { stdio: ['pipe', 'inherit', 'inherit'] })
+const knownHosts = process.env.DRIFTCALL_KNOWN_HOSTS
+const options = knownHosts
+  ? ['-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile="' + path.resolve(knownHosts) + '"']
+  : []
+const ssh = spawn('ssh', [...options, user + '@' + host, command], { stdio: ['pipe', 'inherit', 'inherit'] })
 pack.stdout.pipe(ssh.stdin)
 ssh.stdin.on('error', () => pack.kill())
 ssh.once('close', (code) => {
-  if (code === 0) console.log('Published Driftcall ' + manifest.version)
+  if (code === 0) console.log('Published Lucid ' + manifest.version)
   else {
     console.error('Upload incomplete. Retry with npm run publish:windows -- --upload-only')
     process.exitCode = 1

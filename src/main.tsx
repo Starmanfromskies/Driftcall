@@ -1,7 +1,8 @@
+import { Clearwave } from './Clearwave'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
-import { Minus, Square, X, ArrowRight, Download, RefreshCw, AudioLines, Eye, EyeOff } from 'lucide-react'
+import { Minus, Square, X, ArrowRight, Download, RefreshCw, Eye, EyeOff } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './app.css'
 import './settings.css'
@@ -22,8 +23,8 @@ function Art() {
   return (
     <section className="art">
       <div className="wordmark">
-        <AudioLines size={42} strokeWidth={3} />
-        Driftcall
+        <Clearwave size={42} />
+        lucid
       </div>
       <div className="headline">
         Your people.
@@ -148,7 +149,7 @@ function Auth({ invite, login }: { invite: string; login: (token: string) => Pro
     </main>
   )
 }
-// The title bar update button. During a call it asks first, because installing restarts Driftcall.
+// The title bar update button. During a call it asks first, because installing restarts Lucid.
 function TitleUpdate() {
   const { version, available, message, checking, progress } = useUpdates()
   const inCall = useInCall()
@@ -221,8 +222,8 @@ function TitleUpdate() {
             <b id="update-confirm-title">Install {available.version} now?</b>
             <p id="update-confirm-text">
               {inCall
-                ? 'Driftcall restarts to finish the update, which ends your current call.'
-                : 'Driftcall restarts to finish the update.'}
+                ? 'Lucid restarts to finish the update, which ends your current call.'
+                : 'Lucid restarts to finish the update.'}
             </p>
             <div>
               <button type="button" onClick={cancel}>
@@ -282,14 +283,14 @@ export function App() {
   return (
     <>
       <header className="titlebar">
-        <AudioLines size={17} strokeWidth={3} />
-        Driftcall
+        <Clearwave size={19} />
+        Lucid
         <span className="stretch" />
         <TitleUpdate />
         {['min', 'max', 'close'].map((a, i) => (
           <button
             key={a}
-            title={['Minimize', 'Maximize', closeToTray ? 'Hide in system tray' : 'Close Driftcall'][i]}
+            title={['Minimize', 'Maximize', closeToTray ? 'Hide in system tray' : 'Close Lucid'][i]}
             onClick={() => bridge.chrome(a)}
           >
             {[<Minus />, <Square />, <X />][i]}

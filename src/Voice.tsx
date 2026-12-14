@@ -1,3 +1,4 @@
+import { Clearwave } from './Clearwave'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ConnectionState,
@@ -11,7 +12,6 @@ import {
   type RemoteVideoTrack,
 } from 'livekit-client'
 import {
-  AudioLines,
   Camera,
   CameraOff,
   Check,
@@ -271,7 +271,7 @@ function Tile({
         ) : !person.isMicrophoneEnabled ? (
           <MicOff size={13} />
         ) : (
-          person.isSpeaking && <AudioLines color="#b5f369" size={15} />
+          person.isSpeaking && <Clearwave speaking size={17} />
         )}
         <span>
           {user ? (

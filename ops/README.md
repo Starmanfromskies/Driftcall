@@ -1,4 +1,4 @@
-# Driftcall operations
+# Lucid operations (project name driftcall)
 
 ## First installation
 
@@ -25,6 +25,8 @@ If validation fails before rollout, stop driftcall, restore the previous server 
 
 ## Desktop updates
 
+Starting with 1.0.8 the installed application is Lucid. Publish the full setup and block map on GitHub as `Lucid-Setup-<version>.exe` and `Lucid-Setup-<version>.exe.blockmap`. The optional compact download is `Lucid-Update-<version>.exe`. Keep the original `Driftcall-Setup-` filenames in the local build archive and on the update host for compatibility with existing clients and delta builds. Rename downloaded GitHub pairs back to this prefix when restoring the archive. If the SSH host key is kept in a dedicated known_hosts file, set `DRIFTCALL_KNOWN_HOSTS` to its path before publishing.
+
 On Windows x64, `npm run release:windows` builds the complete installer and block map in `release/`. Keep both for each release, including a copy on GitHub. On a replacement build PC, restore these pairs before building the next release. The compact updater uses the .NET Framework compiler in `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319` and the Windows .NET Framework runtime.
 
 - [The delta builder](delta.cjs) checks up to three recent setups, starting with the newest. The update contains changed blocks and offsets for common blocks. It stops adding bases if the patch reaches 75% of the installer or grows more than 60% in one step. With no suitable base the release uses the full installer. Each compact build reconstructs and hashes the result for every included base before signing.
@@ -34,7 +36,7 @@ On Windows x64, `npm run release:windows` builds the complete installer and bloc
 - Keep each previous manifest with all matching payloads for rollback. Restoring it stops the new rollout. Already updated clients require a higher version for corrections. No chat or media service restart is needed.
 - The 1.0.7 client saves an interrupted download as a digest-specific .part file in the temporary folder. A retry requests the remaining bytes. A full HTTP 200 response restarts from zero. The compact updater can resume its own full fallback twice during a run. Both paths verify the entire file.
 - From 1.0.7 the client starts the downloaded updater with a visible window, so the compact updater's prompts and the NSIS progress appear on screen. Earlier clients started it hidden.
-- The Windows build sets Electron fuses through `build.electronFuses` in package.json. `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect` have no effect on the installed app, and Electron loads only the bundled app.asar after checking its embedded integrity hash. Check a build with `npx @electron/fuses read --app <win-unpacked>/Driftcall.exe`. Debug with `npm run dev`, which uses the unmodified Electron from node_modules.
+- The Windows build sets Electron fuses through `build.electronFuses` in package.json. `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect` have no effect on the installed app, and Electron loads only the bundled app.asar after checking its embedded integrity hash. Check a build with `npx @electron/fuses read --app <win-unpacked>/Lucid.exe`. Debug with `npm run dev`, which uses the unmodified Electron from node_modules.
 
 ## Publishing account
 

@@ -9,7 +9,7 @@ export function currentSession() {
   return token
 }
 
-const unreachable = 'Could not reach Driftcall. Check your connection and try again.'
+const unreachable = 'Could not reach Lucid. Check your connection and try again.'
 
 // Turns a failed response into a readable error. `data` is undefined when the body was not
 // JSON, for example a proxy error page during a restart. A 401 for the session that sent the
@@ -19,7 +19,7 @@ export function responseError(status: number, data: unknown, sentWith: string) {
   const error = (data as { error?: unknown } | null | undefined)?.error
   if (typeof error === 'string' && error) return Error(error)
   if (data === undefined)
-    return Error('Driftcall is unavailable right now (HTTP ' + status + '). Please try again shortly.')
+    return Error('Lucid is unavailable right now (HTTP ' + status + '). Please try again shortly.')
   return Error('Request failed. Please try again.')
 }
 
@@ -28,7 +28,7 @@ export async function api<T = any>(action: string, payload: any = {}): Promise<T
   const failed = (e: unknown): never => {
     throw Error(
       e instanceof DOMException && e.name === 'TimeoutError'
-        ? 'Driftcall took too long to respond. Check your connection and try again.'
+        ? 'Lucid took too long to respond. Check your connection and try again.'
         : unreachable,
     )
   }
@@ -47,6 +47,6 @@ export async function api<T = any>(action: string, payload: any = {}): Promise<T
   }
   if (!res.ok) throw responseError(res.status, data, before)
   if (data === undefined)
-    throw Error('Driftcall sent an unreadable response (HTTP ' + res.status + '). Please try again.')
+    throw Error('Lucid sent an unreadable response (HTTP ' + res.status + '). Please try again.')
   return data
 }

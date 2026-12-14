@@ -25,13 +25,14 @@ interface Window {
     session(token: string): Promise<void>
     copy(text: string): Promise<void>
     check(): Promise<{ version: string; size: number } | null>
-    icon(png: string): Promise<void>
+    icon(png: string, icons: { frames: string[]; muted: string }): Promise<void>
     upgrade(): Promise<void>
     progress(cb: (percent: number) => void): () => void
     chrome(action: string): void
     trayState(state: {
       signedIn: boolean
       inCall: boolean
+      speaking: boolean
       muted: boolean
       deafened: boolean
       sharing: boolean

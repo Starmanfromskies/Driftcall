@@ -3,8 +3,9 @@ import { Check, Gem, RotateCcw } from 'lucide-react'
 import { lightColor } from './Avatar'
 import type { Server, State } from './model'
 import './appearance.css'
+import { iconImage, trayIcons } from './wave'
 const themes = [
-  ['Drift', '#b5f369', '#141519'],
+  ['Lucid', '#b5f369', '#141519'],
   ['Lagoon', '#7af2e1', '#0e252a'],
   ['Violet', '#c7a6ff', '#211931'],
   ['Glacier', '#93daff', '#101e30'],
@@ -29,31 +30,9 @@ const themes = [
   ['Peach', '#ffa4a0', '#291e24'],
   ['Quartz', '#e1e2ff', '#242334'],
 ]
-const icons = ['Original', 'Lagoon', 'Violet', 'Glacier', 'Ember', 'Rose']
-function iconImage(index: number) {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 128
-  const ctx = canvas.getContext('2d')!
-  const fill = ctx.createLinearGradient(0, 0, 128, 128)
-  fill.addColorStop(0, themes[index][1])
-  fill.addColorStop(1, themes[1 + (index % 5)][1])
-  ctx.fillStyle = fill
-  ctx.beginPath()
-  ctx.roundRect(0, 0, 128, 128, 38)
-  ctx.fill()
-  ctx.strokeStyle = '#101419'
-  ctx.lineCap = 'round'
-  ctx.lineWidth = 11
-  ;[9, 24, 34, 19, 10].forEach((h, i) => {
-    const x = 27 + i * 18.5
-    ctx.beginPath()
-    ctx.moveTo(x + 2, 64 - h)
-    ctx.lineTo(x - 2, 64 + h)
-    ctx.stroke()
-  })
-  return canvas.toDataURL()
-}
-const images = icons.map((_, i) => (i ? iconImage(i) : ''))
+const icons = ['Clearwave', 'Lagoon', 'Violet', 'Glacier', 'Ember', 'Rose']
+const endColor = (i: number) => themes[i ? 1 + (i % 5) : 0][1]
+const images = icons.map((_, i) => (i ? iconImage(themes[i][1], 128, undefined, endColor(i)) : ''))
 const defaultIcon = new URL('../desktop/icon.png', import.meta.url).href
 export function useAppearance() {
   const [custom, setCustom] = useState<string>(() =>
@@ -79,7 +58,7 @@ export function useAppearance() {
   }, [theme, custom])
   useEffect(() => {
     localStorage.icon = String(icon)
-    void window.drift.icon(images[icon])
+    void window.drift.icon(images[icon], trayIcons(themes[icon][1], endColor(icon)))
   }, [icon])
   return { theme, selectTheme, icon, selectIcon, custom, setCustom }
 }

@@ -1,4 +1,4 @@
-# Driftcall project map
+# Lucid project map (project name driftcall)
 
 This directory is the complete, independent Driftcall Git checkout. Opening the folder containing this file gives a chat the Windows client, server, media assets, tests and packaging tools. The desktop shortcut launches the installed client. It runs separately from the source here.
 
@@ -6,7 +6,7 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 
 - [README](README.md) covers the English interface, features and Windows build. [package.json](package.json) defines the client version, scripts and installer contents. `git status -sb`, `git log -1 --oneline` and `git describe --tags --abbrev=0` show the current checkout and latest reachable release tag.
 - [API](server/API.md) describes the client/server contract. [Operations](ops/README.md) covers deployment and recovery. [Release validation](ops/VALIDATION.md) records measured results and remaining hardware checks.
-- [GitHub](https://github.com/Starmanfromskies/Driftcall) holds source and history. [Releases](https://github.com/Starmanfromskies/Driftcall/releases) contains downloadable installers. The in-app updater reads a separate signed manifest from the application host.
+- [GitHub](https://github.com/Starmanfromskies/Lucid) holds source and history. [Releases](https://github.com/Starmanfromskies/Lucid/releases) contains downloadable installers. The in-app updater reads a separate signed manifest from the application host.
 
 ## Source map
 
@@ -20,7 +20,8 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Camera and sounds | [src/cameraBackground.ts](src/cameraBackground.ts), [public/camera](public/camera), [src/Soundboard.tsx](src/Soundboard.tsx) |
 | Profiles, frames and member menus | [src/Profile.tsx](src/Profile.tsx), [src/ProfileGallery.tsx](src/ProfileGallery.tsx), [src/ProfileArt.tsx](src/ProfileArt.tsx), [cosmetics](src/cosmetics), [picture cache](src/pictures.ts), [src/AvatarFrame.tsx](src/AvatarFrame.tsx), [src/MemberMenu.tsx](src/MemberMenu.tsx), [src/Appearance.tsx](src/Appearance.tsx) |
 | Messages, attachments and GIFs | [src/Chat.tsx](src/Chat.tsx), [src/useMessageHistory.ts](src/useMessageHistory.ts), [src/transfers.ts](src/transfers.ts), [src/Expressions.tsx](src/Expressions.tsx), [src/expressions](src/expressions), [src/Tenor.tsx](src/Tenor.tsx), [desktop/tenor.cjs](desktop/tenor.cjs) |
-| Electron, tray and capture sources | [desktop/main.cjs](desktop/main.cjs), [desktop/preload.cjs](desktop/preload.cjs), [src/env.d.ts](src/env.d.ts) |
+| Electron, tray and capture sources | [desktop/main.cjs](desktop/main.cjs), [desktop/tray.cjs](desktop/tray.cjs), [desktop/preload.cjs](desktop/preload.cjs), [src/env.d.ts](src/env.d.ts) |
+| Clearwave and speaking indicators | [src/Clearwave.tsx](src/Clearwave.tsx), [src/wave.ts](src/wave.ts), [src/Appearance.tsx](src/Appearance.tsx), [tests/tray.test.mjs](tests/tray.test.mjs) |
 | Installer and in-app updates | [desktop/update.cjs](desktop/update.cjs), [build/installer.nsh](build/installer.nsh), [ops/delta.cjs](ops/delta.cjs), [ops/Update.cs](ops/Update.cs), [ops/release.cjs](ops/release.cjs), [ops/publish.cjs](ops/publish.cjs), [ops/verify-update.cjs](ops/verify-update.cjs) |
 
 ## Working from this folder
@@ -40,6 +41,8 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 `src/`, `desktop/`, `public/` and `build/` supply the client source and assets. Vite generates `dist/`. Packaging generates `release/`, which also holds local previews and earlier installers on the development PC. The installed application, user profiles, update signing key and live chat database have separate storage. They are unnecessary for local type checking and standard tests.
 
 ## Behavior worth preserving
+
+- Lucid 1.0.8 keeps the Driftcall package name, Windows AppUserModelID, profile, updater cache and host filenames. These identifiers preserve upgrades. The installed executable is Lucid.exe. The tray follows the local LiveKit speaker only. Member rows follow the current call's active speakers.
 
 - Deploy the [1.0.7 server modules](ops/README.md#upgrade-to-107) before the clients. Preserve the SQLite ID counters across upgrades. Cached drafts, mutes and voice tokens refer to channel IDs. [Database backups](ops/backup.mjs) exclude the separate attachments folder.
 - Keep saved cosmetic IDs and palette indexes stable. Uploaded banners take priority over scenes. A blocked DM retains readable history. The server enforces the block.

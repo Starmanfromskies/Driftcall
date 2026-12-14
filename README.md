@@ -1,6 +1,10 @@
-# Driftcall
+# Lucid (project name driftcall)
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.7 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.8 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+
+[Download Lucid for Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
+
+The four Clearwave bars beside a member's name move when you hear them speaking in your call. Red dots indicate a muted microphone. The Windows tray icon follows your own microphone, including when you hide the window. It returns to your selected icon after you leave. Reduced motion keeps the bars still.
 
 ## Join a group
 
@@ -15,16 +19,16 @@ An English Windows x64 desktop app for hanging out with friends. Version 1.0.7 i
 Open the gear beside your account to manage your account, profile, privacy, appearance, voice and video, notifications, keybinds, Windows behavior and updates. Press **Esc** to close the page.
 
 - **My account** changes your password and ends other sessions. **Sign out everywhere** also signs out this PC. Choose **Privacy & safety** to unblock someone. A block removes the friendship and stops direct messages and calls in both directions. Existing history remains readable. Shared server conversations are separate.
-- **Voice & video** previews local devices. Apply changes to update an active call. Under **Keybinds**, select a replacement for Right Ctrl. Push to talk works while Driftcall has focus.
+- **Voice & video** previews local devices. Apply changes to update an active call. Under **Keybinds**, select a replacement for Right Ctrl. Push to talk works while Lucid has focus.
 - **Notifications** can mute individual text channels and DMs or all desktop alerts. **Windows** controls close to tray, startup at sign-in and starting hidden. **About** shares the update state with the title bar. Installing ends an active call and requires confirmation.
 - Owners can transfer ownership and become admins. Members and admins can leave. Deleting a server requires its name. The first server is protected and its owner manages VIP grants. Owners and admins can delete channels except the last text channel. Deletion removes the affected messages and attachments for everyone.
-- For interrupted updates received by 1.0.7 and later, retry from the title bar or **About**. Compatible servers resume the download. Driftcall verifies the complete payload before starting the installer.
+- For interrupted updates received by 1.0.7 and later, retry from the title bar or **About**. Compatible servers resume the download. Lucid verifies the complete payload before starting the installer.
 
 ## Stream quality
 
 The share picker offers **Sharp HD** for text and desktop apps (1080p, 60 FPS, 16 Mbps), **Smooth** for movement (1080p, 60 FPS, 12 Mbps), **Data saver** and **High detail**. Sharp HD replaces the old personal default of 720p, 60 FPS, 6 Mbps and Detail. Older profiles with that exact combination also move to Sharp HD. You can select the previous values again. Other personal combinations and saved server defaults stay in place.
 
-The overlay shows the encoded or received dimensions, FPS and video bitrate. The sender also sees CPU or network limits reported by WebRTC. Detail favors resolution even if frames arrive more slowly. Motion can reduce resolution in steps when the sender is under sustained pressure and increase it after recovery. Driftcall stops scaling down at 720p for HD sources. Small windows, hardware and network conditions can still limit delivered quality.
+The overlay shows the encoded or received dimensions, FPS and video bitrate. The sender also sees CPU or network limits reported by WebRTC. Detail favors resolution even if frames arrive more slowly. Motion can reduce resolution in steps when the sender is under sustained pressure and increase it after recovery. Lucid stops scaling down at 720p for HD sources. Small windows, hardware and network conditions can still limit delivered quality.
 
 ## Server settings
 
@@ -36,7 +40,7 @@ Select the gear beside the server name, next to the boost and invite icons. Ever
 
 ## Calls and settings
 
-- **Close to tray** is on by default. The window's **X** hides Driftcall while this option is enabled. Your microphone, camera and screen share keep their current state. Click the tray icon to reopen Driftcall or right-click for call controls, settings and **Quit Driftcall**.
+- **Close to tray** is on by default. The window's **X** hides Lucid while this option is enabled. Your microphone, camera and screen share keep their current state. Click the tray icon to reopen Lucid or right-click for call controls, settings and **Quit Lucid**.
 - A green ring around each speaking participant's avatar follows live voice activity in the current call. It remains visible in the sidebar while you browse messages.
 - Click the sliders next to your profile to choose your microphone and speakers before joining or during a call. **Test mic** shows a local level meter. **Test speakers** plays two tones. **Apply changes** saves the device selection and volume on this PC.
 - Click a channel's gear to see its settings. Owners and admins can edit its name, topic and voice bitrate. The bitrate sets the microphone encoder's upper limit for updated clients. Anyone can mute desktop alerts for a text channel on this PC.

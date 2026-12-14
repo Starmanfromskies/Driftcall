@@ -1,3 +1,9 @@
+# Lucid Windows release 1.0.8 validation
+
+On 14 December 2026, Windows x64 with Node 24.20.0 passed type checking, formatting, all 51 standard tests and the local Chromium suite. The 1000 × 660 fixture showed the four-bar mark, muted dots, simulated speaking animation and reduced motion. A separate hidden Electron window drove the native Windows tray through idle, speaking, muted and disconnected states using generated frames. The tray displayed 24 speaking frames in 1.1 seconds. These checks simulated state changes. They did not measure microphone detection in a live call.
+
+The full setup is 135,266,674 bytes with SHA-256 `4b65515338dc7de7ef6f50940d991ecd7db9994c487b729fdf1fcf6da668e40a`. The 16,655,872-byte signed update reconstructed it from 1.0.5, 1.0.6 and 1.0.7. Windows publisher signing remains disabled. The in-app update uses the existing Ed25519 verification key.
+
 # Windows release 1.0.7 validation
 
 Checked on Windows x64 on 14 December 2026 using Node 24.20.0. TypeScript, unused-symbol checks, Prettier, the local browser suite and the installer build passed. PowerShell `$env:DRIFTCALL_LARGE_TEST='1'` followed by `npm.cmd test` passed 50 checks, including the 1 GB round trip. The HTTPS and WebSocket tests use disposable SQLite, certificates and a simulated media service.

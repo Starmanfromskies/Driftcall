@@ -1,6 +1,6 @@
+import { Clearwave } from './Clearwave'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  AudioLines,
   Ban,
   Check,
   Copy,
@@ -43,7 +43,7 @@ import type { Channel, Panel, Server, State, Status, User } from './model'
 function friendlyError(e: unknown) {
   const text = e instanceof Error ? e.message : String(e)
   return text === 'Unknown action.'
-    ? 'This Driftcall server does not support that yet. It needs a server update.'
+    ? 'This Lucid server does not support that yet. It needs a server update.'
     : text
 }
 // Reconnect delays start near one second and double up to 30 seconds, with jitter
@@ -68,6 +68,8 @@ function Person({
   click,
   active,
   speaking,
+  showWave,
+  muted,
   sub,
   blocked,
 }: {
@@ -76,6 +78,8 @@ function Person({
   click: () => void
   active?: boolean
   speaking?: boolean
+  showWave?: boolean
+  muted?: boolean
   sub?: string
   blocked?: boolean
 }) {
@@ -91,8 +95,9 @@ function Person({
         <i className={user.online ? 'online' : ''} />
       </span>
       <span className="details">
-        <b>
+        <b className={showWave ? 'member-name' : undefined}>
           <DisplayName user={user} />
+          {showWave && <Clearwave indicator speaking={speaking} muted={muted} />}
         </b>
         <small>{sub || user.status || (user.online ? 'Online' : 'Offline')}</small>
       </span>
@@ -168,6 +173,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   function isSpeaking(u: User) {
     return !!call && status.connected && speakers.includes(String(u.id)) && (u.id !== me?.id || !status.muted)
   }
+  const localSpeaking = !!me && isSpeaking(me)
+  function isMuted(u: User) {
+    if (u.id === me?.id) return !!call && status.connected && (status.muted || status.deafened)
+    return u.voiceId != null && (u.muted || u.deafened)
+  }
   function openSettings(section: SettingsSection) {
     setMenu(undefined)
     modal(null)
@@ -186,17 +196,19 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     window.drift.trayState({
       signedIn: !!me,
       inCall: !!liveChannel,
+      speaking: localSpeaking,
       channelName: liveChannel?.name ?? '',
-      muted: status.muted,
-      deafened: status.deafened,
+      muted: status.connected && status.muted,
+      deafened: status.connected && status.deafened,
       sharing: status.sharing,
     })
-  }, [me?.id, liveChannel?.id, liveChannel?.name, status])
+  }, [me?.id, liveChannel?.id, liveChannel?.name, status, localSpeaking])
   useEffect(
     () => () => {
       window.drift.trayState({
         signedIn: false,
         inCall: false,
+        speaking: false,
         channelName: '',
         muted: true,
         deafened: false,
@@ -287,7 +299,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             !state?.blocked?.includes(event.userId)
           )
             window.drift.notify(
-              'Driftcall',
+              'Lucid',
               (state?.users.find((u) => u.id === event.userId)?.displayName || 'Someone') +
                 ' sent a message.',
             )
@@ -464,7 +476,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   if (!state || !me)
     return (
       <div className="loading">
-        {error || 'Connecting to Driftcall…'}
+        {error || 'Connecting to Lucid…'}
         {error && (
           <>
             <button className="primary" onClick={refresh}>
@@ -766,11 +778,16 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                                   speaking={call?.channel.id === c.id && isSpeaking(u)}
                                 />
                                 <DisplayName user={u} />
+                                <Clearwave
+                                  indicator
+                                  speaking={call?.channel.id === c.id && isSpeaking(u)}
+                                  muted={isMuted(u)}
+                                />
                                 {u.streaming && <em>LIVE</em>}
                                 {call?.channel.id === c.id && volumes[u.id] === 0 && (
                                   <VolumeX aria-label="Muted for you" />
                                 )}
-                                {u.deafened ? <HeadphoneOff /> : u.muted ? <MicOff /> : null}
+                                {u.deafened && <HeadphoneOff />}
                               </button>
                             ))}
                       </div>
@@ -814,7 +831,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           <section className="dock">
             <div>
               <button className="dock-room" title={liveChannel?.name} onClick={() => focusCall(true)}>
-                <AudioLines />
+                <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
                 <span>{liveChannel?.name}</span>
               </button>
               <span className="dock-ping" title="Voice server ping · Round-trip time">
@@ -958,7 +975,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     {flag ? 'Online' : 'Offline'} · {users.length}
                   </h4>
                   {users.map((u) => (
-                    <Person key={u.id} user={u} speaking={isSpeaking(u)} click={() => personButton(u.id)}>
+                    <Person
+                      key={u.id}
+                      user={u}
+                      showWave
+                      muted={isMuted(u)}
+                      speaking={isSpeaking(u)}
+                      click={() => personButton(u.id)}
+                    >
                       {server.boosts?.includes(u.id) && (
                         <Gem size={14} color="#f0aaff" aria-label="Server booster" />
                       )}

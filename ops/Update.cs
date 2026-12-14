@@ -56,7 +56,7 @@ internal static class Update {
 
     static void Download(string host, string version, string pin, int size, Stream output, bool verify) {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-        using (var form = new Form { Text = "Driftcall update", Width = 390, Height = 115,
+        using (var form = new Form { Text = "Lucid update", Width = 390, Height = 115,
             StartPosition = FormStartPosition.CenterScreen, ControlBox = false }) {
             var bar = new ProgressBar { Dock = DockStyle.Bottom, Maximum = size };
             form.Controls.Add(bar);
@@ -126,7 +126,7 @@ internal static class Update {
                     if (verify) return 3;
                     if (!testFull && MessageBox.Show("No compatible installer was found in the local cache.\n" +
                         "Download the full " + (size / 1000000.0).ToString("F1") + " MB update instead?",
-                        "Driftcall update", MessageBoxButtons.YesNo) != DialogResult.Yes) return 4;
+                        "Lucid update", MessageBoxButtons.YesNo) != DialogResult.Yes) return 4;
                     Download(host, version, pin, size, output, testFull);
                 }
                 if (output.Length != size || Hash(output) != expected)
@@ -139,7 +139,7 @@ internal static class Update {
             }
             return 0;
         } catch (Exception e) {
-            if (!verify && !testFull) MessageBox.Show(e.Message + "\nReopen Driftcall and retry.", "Driftcall update");
+            if (!verify && !testFull) MessageBox.Show(e.Message + "\nReopen Lucid and retry.", "Lucid update");
             return 1;
         } finally {
             if (created) try { File.Delete(file); } catch (IOException) {} catch (UnauthorizedAccessException) {}

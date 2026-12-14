@@ -3,7 +3,7 @@ import type { AudioProcessorOptions, LocalAudioTrack } from 'livekit-client'
 // LiveKit owns the capture track and AudioContext, including re-acquisition
 // after changing inputs. Only the gain graph and its output belong to us.
 class InputGain {
-  readonly name = 'Driftcall input volume'
+  readonly name = 'Lucid input volume'
   processedTrack?: MediaStreamTrack
   private source?: MediaStreamAudioSourceNode
   private node?: GainNode

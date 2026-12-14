@@ -236,7 +236,7 @@ export function VoiceSettingsForm({
         Push to talk
       </label>
       <p className="vc-help">
-        Hold {keyName(talkKey(prefs))} to speak while Driftcall has focus.
+        Hold {keyName(talkKey(prefs))} to speak while Lucid has focus.
         {embedded && ' Change the key in Keybinds.'}
       </p>
     </>

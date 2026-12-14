@@ -1,3 +1,4 @@
+import { Clearwave } from './Clearwave'
 import {
   useEffect,
   useId,
@@ -13,7 +14,6 @@ import {
 import {
   AppWindow,
   AtSign,
-  AudioLines,
   Bell,
   BellOff,
   Download,
@@ -76,7 +76,7 @@ const groups: { title: string; items: Entry[] }[] = [
         icon: UserRound,
         blurb: 'Your sign-in details, password and sessions.',
       },
-      { id: 'profile', label: 'Profile', icon: IdCard, blurb: 'How other people see you across Driftcall.' },
+      { id: 'profile', label: 'Profile', icon: IdCard, blurb: 'How other people see you across Lucid.' },
       { id: 'privacy', label: 'Privacy & safety', icon: ShieldCheck, blurb: 'People you have blocked.' },
     ],
   },
@@ -112,13 +112,13 @@ const groups: { title: string; items: Entry[] }[] = [
   {
     title: 'Desktop',
     items: [
-      { id: 'app', label: 'Windows', icon: AppWindow, blurb: 'How Driftcall starts and closes on this PC.' },
+      { id: 'app', label: 'Windows', icon: AppWindow, blurb: 'How Lucid starts and closes on this PC.' },
       { id: 'about', label: 'About', icon: Info, blurb: 'Version, updates and release notes.' },
     ],
   },
 ]
 const entries = groups.flatMap((g) => g.items)
-const releases = 'https://github.com/Starmanfromskies/Driftcall/releases'
+const releases = 'https://github.com/Starmanfromskies/Lucid/releases'
 const focusable =
   'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), ' +
   'textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
@@ -126,9 +126,7 @@ const focusable =
 // Old servers answer new actions with "Unknown action." Explain that instead.
 function failure(error: unknown, task: string) {
   const text = (error as Error)?.message || 'Request failed. Please try again.'
-  return /unknown (action|route)/i.test(text)
-    ? 'Update the Driftcall server to ' + task + ' from the app.'
-    : text
+  return /unknown (action|route)/i.test(text) ? 'Update the Lucid server to ' + task + ' from the app.' : text
 }
 
 export default function SettingsPage(props: SettingsPageProps) {
@@ -239,7 +237,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             ))}
           </div>
         ))}
-        <small className="st-nav-foot">Driftcall{version && ' ' + version}</small>
+        <small className="st-nav-foot">Lucid{version && ' ' + version}</small>
       </nav>
       <div className="st-main" ref={main}>
         <div className="st-content" key={section}>
@@ -522,7 +520,7 @@ function Sessions({ onLogout }: { onLogout: () => void }) {
   }
   return (
     <Card title="Sessions">
-      <Row title="Sign out" detail="Sign out of Driftcall on this PC.">
+      <Row title="Sign out" detail="Sign out of Lucid on this PC.">
         <button type="button" className="st-button" onClick={onLogout}>
           <LogOut size={15} />
           Sign out
@@ -548,8 +546,7 @@ function Sessions({ onLogout }: { onLogout: () => void }) {
       {confirming && (
         <div className="st-confirm" role="group" aria-label="Confirm signing out everywhere">
           <p>
-            Sign out of Driftcall on every device, including this PC? You will need your password to sign back
-            in.
+            Sign out of Lucid on every device, including this PC? You will need your password to sign back in.
           </p>
           <div>
             <button
@@ -644,7 +641,7 @@ function PrivacySection({ state, refresh }: { state: State; refresh: () => Promi
     return (
       <Card title="Blocked people">
         <Note>
-          Your Driftcall server does not support blocking yet. Update the server to block and unblock people.
+          Your Lucid server does not support blocking yet. Update the server to block and unblock people.
         </Note>
       </Card>
     )
@@ -750,7 +747,7 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
       <Card>
         <Toggle
           title="Mute desktop notifications"
-          detail="Turns off alerts for new messages and incoming calls on this PC. Alerts only appear while Driftcall is in the background."
+          detail="Turns off alerts for new messages and incoming calls on this PC. Alerts only appear while Lucid is in the background."
           checked={silent}
           onChange={(value) => write(() => (localStorage.silent = String(value)))}
         />
@@ -878,7 +875,7 @@ function KeybindsSection() {
       <Card>
         <Toggle
           title="Push to talk"
-          detail="Your microphone stays muted in calls until you hold the push-to-talk key. Works while Driftcall has focus."
+          detail="Your microphone stays muted in calls until you hold the push-to-talk key. Works while Lucid has focus."
           checked={prefs.pushToTalk}
           onChange={(value) => save({ pushToTalk: value })}
         />
@@ -977,20 +974,20 @@ function WindowsSection() {
     [
       'closeToTray',
       'Close to tray',
-      'Closing the window keeps Driftcall running in the system tray, so calls and streams continue. Turn it off to quit when you close the window.',
+      'Closing the window keeps Lucid running in the system tray, so calls and streams continue. Turn it off to quit when you close the window.',
     ],
-    ['openAtLogin', 'Open at login', 'Start Driftcall when you sign in to Windows.'],
+    ['openAtLogin', 'Open at login', 'Start Lucid when you sign in to Windows.'],
     [
       'startHidden',
       'Start hidden in tray',
-      'When Driftcall opens at login, it waits in the tray instead of showing the window. Needs Open at login.',
+      'When Lucid opens at login, it waits in the tray instead of showing the window. Needs Open at login.',
     ],
   ]
   return (
     <>
       {desktop.state === 'missing' && (
         <Note>
-          This copy of Driftcall cannot change Windows options. Install the latest update from About, then try
+          This copy of Lucid cannot change Windows options. Install the latest update from About, then try
           again.
         </Note>
       )}
@@ -1028,18 +1025,18 @@ function AboutSection() {
     <>
       <section className="st-card st-about">
         <span className="st-mark" aria-hidden>
-          <AudioLines size={30} strokeWidth={3} />
+          <Clearwave size={56} />
         </span>
         <div>
-          <b>Driftcall</b>
+          <b>Lucid</b>
           <small>{version ? 'Version ' + version : 'Version unavailable'} · Windows x64</small>
         </div>
       </section>
       <Card title="Updates">
         {available ? (
           <Row
-            title={'Driftcall ' + available.version + ' is ready'}
-            detail={megabytes(available.size) + ' download. Installing restarts Driftcall.'}
+            title={'Lucid ' + available.version + ' is ready'}
+            detail={megabytes(available.size) + ' download. Installing restarts Lucid.'}
           >
             <button
               type="button"
@@ -1057,10 +1054,10 @@ function AboutSection() {
               checking
                 ? 'Checking for updates…'
                 : message === 'Up to date'
-                  ? 'Driftcall is up to date'
+                  ? 'Lucid is up to date'
                   : 'Get the latest version'
             }
-            detail="Driftcall looks for signed updates each time it starts."
+            detail="Lucid looks for signed updates each time it starts."
           >
             <button type="button" className="st-button" disabled={checking} onClick={() => checkForUpdates()}>
               <RefreshCw size={15} className={checking ? 'st-spin' : undefined} />
@@ -1084,8 +1081,8 @@ function AboutSection() {
           <div className="st-confirm" role="group" aria-label="Confirm update">
             <p>
               {inCall
-                ? 'You are in a call. Installing restarts Driftcall, which ends the call.'
-                : 'Installing restarts Driftcall.'}
+                ? 'You are in a call. Installing restarts Lucid, which ends the call.'
+                : 'Installing restarts Lucid.'}
             </p>
             <div>
               <button type="button" ref={cancel} className="st-button" onClick={() => setConfirming(false)}>

@@ -38,11 +38,11 @@ test('renderer changes accept only known boolean settings and never edit the cur
   assert.throws(() => settings.merge(current, JSON.parse('{"__proto__":true}')), /__proto__/)
 })
 
-test('the sign-in entry passes --hidden only when Driftcall should start in the tray', () => {
-  const host = { packaged: true, appPath: 'C:/app/resources/app.asar', execPath: 'C:/app/Driftcall.exe' }
+test('the sign-in entry passes --hidden only when Lucid should start in the tray', () => {
+  const host = { packaged: true, appPath: 'C:/app/resources/app.asar', execPath: 'C:/app/Lucid.exe' }
   assert.deepEqual(settings.loginItem({ ...defaults, openAtLogin: true }, host), {
     openAtLogin: true,
-    path: 'C:/app/Driftcall.exe',
+    path: 'C:/app/Lucid.exe',
     args: [],
   })
   assert.deepEqual(settings.loginItem({ ...defaults, openAtLogin: true, startHidden: true }, host).args, [
@@ -54,9 +54,9 @@ test('the sign-in entry passes --hidden only when Driftcall should start in the 
     'C:/src/driftcall',
     '--hidden',
   ])
-  assert.equal(settings.launchedHidden(['C:/app/Driftcall.exe', '--hidden']), true)
-  assert.equal(settings.launchedHidden(['C:/app/Driftcall.exe']), false)
-  assert.equal(settings.launchedHidden(['C:/app/Driftcall.exe', '--hidden=false']), false)
+  assert.equal(settings.launchedHidden(['C:/app/Lucid.exe', '--hidden']), true)
+  assert.equal(settings.launchedHidden(['C:/app/Lucid.exe']), false)
+  assert.equal(settings.launchedHidden(['C:/app/Lucid.exe', '--hidden=false']), false)
 })
 
 test('settings survive a save and reload, and an unreadable file falls back to the defaults', (t) => {
