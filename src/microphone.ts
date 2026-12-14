@@ -1,5 +1,25 @@
 import type { AudioProcessorOptions, LocalAudioTrack } from 'livekit-client'
 
+type Capture = { input: string; noiseMode: string }
+
+export function micOptions(prefs: Capture) {
+  return {
+    deviceId: prefs.input || 'default',
+    noiseSuppression: prefs.noiseMode === 'system',
+    echoCancellation: true,
+    autoGainControl: true,
+  }
+}
+
+// Chromium can resolve applyConstraints while keeping the old filter. Never
+// send a system-suppressed stream through a second neural suppression pass.
+export async function syncMicMode(track: LocalAudioTrack, prefs: Capture) {
+  const actual = track.getSourceTrackSettings().noiseSuppression
+  const wanted = prefs.noiseMode === 'system'
+  if (actual === undefined || actual === wanted) return
+  await track.restartTrack({ ...micOptions(prefs), noiseSuppression: { exact: wanted } })
+}
+
 // LiveKit owns the capture track and AudioContext, including re-acquisition
 // after changing inputs. Only the gain graph and its output belong to us.
 class InputGain {
@@ -7,7 +27,7 @@ class InputGain {
   private graph?: { output: AudioNode; close(): void }
   readonly settings: import('./audioEngine').Processing
   constructor(settings: import('./audioEngine').Processing) {
-    this.settings = settings
+    this.settings = { noiseMode: settings.noiseMode }
   }
   processedTrack?: MediaStreamTrack
   private source?: MediaStreamAudioSourceNode
@@ -50,17 +70,12 @@ export async function setInputVolume(
   settings: import('./audioEngine').Processing,
 ) {
   const current = track.getProcessor()
-  if (
-    current instanceof InputGain &&
-    current.settings.noiseMode === settings.noiseMode &&
-    current.settings.enhancement === settings.enhancement
-  )
+  if (current instanceof InputGain && current.settings.noiseMode === settings.noiseMode)
     current.setVolume(percent)
   else if (
     current instanceof InputGain ||
     percent !== 100 ||
-    settings.enhancement !== 'off' ||
-    ['rnnoise', 'gtcrn'].includes(settings.noiseMode)
+    ['rnnoise', 'gtcrn', 'dfn3'].includes(settings.noiseMode)
   ) {
     const gain = new InputGain(settings)
     gain.setVolume(percent)

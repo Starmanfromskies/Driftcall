@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Mic, Square, Volume2 } from 'lucide-react'
+import { createMonitor, openMonitorInput } from './micMonitor'
 
 type Props = {
   input: string
@@ -16,20 +17,31 @@ export function DeviceTests({
   output,
   inputVolume,
   outputVolume,
-  noiseMode,
-  enhancement,
+  noiseMode: selectedNoise,
+  enhancement: selectedEnhancement,
   refresh,
 }: Props) {
   const [testing, test] = useState<'input' | 'output' | null>(null)
   const [bypass, setBypass] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const noiseMode = listening ? 'off' : selectedNoise
+  const enhancement = listening ? selectedEnhancement : 'off'
   const [error, setError] = useState('')
   const meter = useRef<HTMLDivElement>(null)
-  const comparison = useRef<((before: boolean) => void) | undefined>(undefined)
-  const levels = useRef({ inputVolume, outputVolume, bypass })
-  levels.current = { inputVolume, outputVolume, bypass }
+  const monitor = useRef<ReturnType<typeof createMonitor> | undefined>(undefined)
+  const system = noiseMode === 'system' && !bypass
+  const settings = useRef({ inputVolume, outputVolume, bypass, noiseMode, enhancement })
+  settings.current = { inputVolume, outputVolume, bypass, noiseMode, enhancement }
   useEffect(() => {
-    comparison.current?.(bypass)
+    monitor.current?.select(bypass)
   }, [bypass])
+  useEffect(() => {
+    void monitor.current?.configure({ noiseMode, enhancement })
+  }, [noiseMode, enhancement])
+  useEffect(() => {
+    monitor.current?.setVolume(inputVolume, outputVolume)
+  }, [inputVolume, outputVolume])
   useEffect(() => {
     const hidden = () => {
       if (document.hidden || document.documentElement.hasAttribute('data-art-paused')) test(null)
@@ -42,11 +54,6 @@ export function DeviceTests({
       document.removeEventListener('visibilitychange', hidden)
     }
   }, [])
-  const gain = useRef<GainNode | undefined>(undefined)
-  useEffect(() => {
-    const n = gain.current
-    if (n) n.gain.setTargetAtTime(((inputVolume / 100) * outputVolume) / 100, n.context.currentTime, 0.015)
-  }, [inputVolume, outputVolume])
 
   useEffect(() => {
     if (!testing) return
@@ -54,71 +61,44 @@ export function DeviceTests({
     let stream: MediaStream | undefined
     let context: AudioContext | undefined
     let frame = 0
-    let graph: { close(): void } | undefined
+    function fail(e: unknown) {
+      if (!active) return
+      setError(e instanceof Error ? e.message : 'Device test failed.')
+      test(null)
+    }
     setError('')
     async function run() {
       if (testing === 'input') {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: input ? { exact: input } : undefined,
-            noiseSuppression: !bypass && noiseMode === 'system',
-            echoCancellation: true,
-            autoGainControl: true,
-          },
-        })
+        setLoading(true)
+        stream = await openMonitorInput(input, system)
         if (!active) {
           stream.getTracks().forEach((track) => track.stop())
           return
         }
         refresh()
-        context = new AudioContext({ sampleRate: 48000 })
-        const analyser = context.createAnalyser()
-        analyser.fftSize = 1024
+        const track = stream.getAudioTracks()[0]
+        track.onended = () =>
+          fail(new Error('Microphone disconnected. Select an available input and try again.'))
+        context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
         if (output)
           await (context as AudioContext & { setSinkId: (id: string) => Promise<void> }).setSinkId(output)
         if (!active) return
-        const src = context.createMediaStreamSource(stream)
-        const engine = await import('./audioEngine')
-        if (!active) return
-        const chain = await engine.voiceChain(context, src, { noiseMode, enhancement })
-        if (!active) {
-          chain.close()
-          return
-        }
-        graph = chain
-        const monitor = context.createGain()
-        gain.current = monitor
-        monitor.gain.value = (levels.current.inputVolume * levels.current.outputVolume) / 10000
-        const original = context.createGain(),
-          processed = context.createGain()
-        src.connect(original).connect(analyser)
-        chain.output.connect(processed).connect(analyser)
-        const track = stream.getAudioTracks()[0]
-        const select = (before: boolean) => {
-          // The system filter is a capture constraint. Neural and tone filters run in parallel with dry audio.
-          if (noiseMode === 'system')
-            void track
-              .applyConstraints({ noiseSuppression: !before, autoGainControl: true, echoCancellation: true })
-              .catch(() => {
-                if (active) setError('Could not switch system noise cancellation.')
-              })
-          const now = monitor.context.currentTime
-          original.gain.setTargetAtTime(before ? 1 : 0, now, 0.008)
-          processed.gain.setTargetAtTime(before ? 0 : 1, now, 0.008)
-        }
-        original.gain.value = levels.current.bypass ? 1 : 0
-        processed.gain.value = levels.current.bypass ? 0 : 1
-        comparison.current = select
-        select(levels.current.bypass)
-        analyser.connect(monitor).connect(context.destination)
+        const preview = createMonitor(context, stream, fail, setLoading)
+        monitor.current = preview
+        const latest = settings.current
+        preview.setVolume(latest.inputVolume, latest.outputVolume)
+        preview.select(latest.bypass)
+        void preview.configure(latest)
+        const { analyser } = preview
         await context.resume()
+        if (!active) return
         const data = new Float32Array(analyser.fftSize)
         function measure() {
           if (!active) return
           analyser.getFloatTimeDomainData(data)
           let peak = 0
           for (const sample of data) peak = Math.max(peak, Math.abs(sample))
-          const level = Math.min(1, Math.sqrt((peak * levels.current.inputVolume) / 100))
+          const level = Math.min(1, Math.sqrt((peak * settings.current.inputVolume) / 100))
           if (meter.current) meter.current.style.transform = 'scaleX(' + level + ')'
           frame = requestAnimationFrame(measure)
         }
@@ -144,22 +124,16 @@ export function DeviceTests({
         tone.stop(now + 0.65)
       }
     }
-    run().catch((e) => {
-      if (active) {
-        setError(e instanceof Error ? e.message : 'Device test failed.')
-        test(null)
-      }
-    })
+    run().catch(fail)
     return () => {
       active = false
       cancelAnimationFrame(frame)
-      comparison.current = undefined
-      gain.current = undefined
-      graph?.close()
+      monitor.current?.close()
+      monitor.current = undefined
       stream?.getTracks().forEach((track) => track.stop())
       void context?.close()
     }
-  }, [testing, input, noiseMode, enhancement, output, refresh])
+  }, [testing, input, system, output, refresh])
 
   return (
     <>
@@ -169,6 +143,7 @@ export function DeviceTests({
           aria-pressed={testing === 'input'}
           onClick={() => {
             setBypass(false)
+            setListening(false)
             test(testing === 'input' ? null : 'input')
           }}
         >
@@ -193,14 +168,36 @@ export function DeviceTests({
         </button>
       </div>
       {testing === 'input' && (
-        <div className="vc-tests">
-          <button type="button" aria-pressed={bypass} onClick={() => setBypass(true)}>
-            Before · Original
-          </button>
-          <button type="button" aria-pressed={!bypass} onClick={() => setBypass(false)}>
-            After · Processed
-          </button>
-        </div>
+        <>
+          <div className="vc-tests">
+            <select
+              aria-label="Test path"
+              value={listening ? 'playback' : 'mic'}
+              onChange={(event) => {
+                setListening(event.target.value === 'playback')
+                setBypass(false)
+              }}
+            >
+              <option value="mic">Mic · Noise cancellation</option>
+              <option value="playback">Playback · Enhancement</option>
+            </select>
+          </div>
+          <div className="vc-tests">
+            <button type="button" aria-pressed={bypass} onClick={() => setBypass(true)}>
+              Before · Original
+            </button>
+            <button type="button" aria-pressed={!bypass} onClick={() => setBypass(false)}>
+              After · Processed
+            </button>
+          </div>
+          <p className="vc-help" role="status">
+            {loading
+              ? 'Preparing audio…'
+              : listening
+                ? 'Preview the listening effect on your voice. Noise cancellation is off.'
+                : 'Compare your microphone with and without noise cancellation.'}
+          </p>
+        </>
       )}
       {error && (
         <p role="alert" className="vc-error">

@@ -14,7 +14,6 @@ export const defaults = {
   denoise: true,
   noiseMode: 'rnnoise',
   enhancement: 'off',
-  enhancePlayback: false,
   pushToTalk: false,
   pushToTalkKey: 'ControlRight',
   ...streamValues(sharpHD),
@@ -26,7 +25,9 @@ export const settingsKey = 'driftcall.av'
 
 export function getPreferences(): Preferences {
   try {
-    const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}')
+    const { enhancePlayback, ...saved } = JSON.parse(localStorage.getItem(settingsKey) || '{}')
+    // Keep an explicit opt-out from 1.0.18 when moving EQ to playback only.
+    if (enhancePlayback === false) saved.enhancement = 'off'
     return {
       ...defaults,
       ...saved,

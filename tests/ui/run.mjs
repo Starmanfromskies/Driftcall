@@ -11,7 +11,11 @@ const executablePath = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
 ].find((p) => p && existsSync(p))
 if (!executablePath) throw Error('Set DRIFTCALL_BROWSER to your Chromium executable.')
-const browser = await chromium.launch({ executablePath, headless: true })
+const browser = await chromium.launch({
+  executablePath,
+  headless: true,
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'],
+})
 const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, ws: false, watch: null },
   logLevel: 'error',
@@ -220,39 +224,83 @@ try {
     if (label === 'Voice & video') {
       const noise = page.getByLabel('Noise cancellation')
       await noise.selectOption('gtcrn')
-      await page.getByLabel('Voice enhancement').selectOption('studio')
-      await page.evaluate(() => {
-        const test = new AudioContext()
-        const tone = test.createOscillator(),
-          sink = test.createMediaStreamDestination()
-        tone.connect(sink)
-        tone.start()
-        window.__harness.monitor = sink.stream
-        window.__harness.opens = 0
-        navigator.mediaDevices.getUserMedia = async () => {
-          window.__harness.opens++
-          return sink.stream
-        }
-        // Route monitor output away from hardware.
-        const Context = window.AudioContext
-        window.AudioContext = class extends Context {
-          get destination() {
-            return this.createMediaStreamDestination()
-          }
-        }
+      await page.getByLabel('Listening enhancement').selectOption('studio')
+      await page.evaluate(async () => {
+        await import('/tests/ui/sounds.ts')
+        window.__harness.installMonitor()
       })
       await button('Test mic').click()
       await page.waitForFunction(() => document.querySelector('.vc-meter div')?.style.transform)
       await button('Before · Original').click()
+      await page.waitForFunction(() => window.__harness.monitor.peak() > 0.18)
       await button('After · Processed').click()
       await page.waitForTimeout(300)
       await shot('voice-processing')
+      const mode = page.getByLabel('Listening enhancement')
+      await noise.selectOption('rnnoise')
+      await mode.selectOption('clarity')
+      await noise.selectOption('off')
+      await mode.selectOption('off')
+      // The reference is a 0.2 peak tone. A stale filter, double playback or
+      // complete drop-out must fail even when the controls appear correct.
+      await page.waitForFunction(() => Math.abs(window.__harness.monitor.peak() - 0.2) < 0.003)
+      await mode.selectOption('clarity')
+      await page.waitForTimeout(140)
+      assert.ok(await page.evaluate(() => Math.abs(window.__harness.monitor.peak() - 0.2) < 0.003))
+      await page.getByLabel('Test path').selectOption('playback')
+      await page.waitForFunction(() => window.__harness.monitor.peak() > 0.24)
+      await noise.selectOption('dfn3')
+      await page.waitForTimeout(120)
+      assert.ok(await page.evaluate(() => window.__harness.monitor.peak() > 0.24))
+      await button('Before · Original').click()
+      await page.waitForFunction(() => Math.abs(window.__harness.monitor.peak() - 0.2) < 0.003)
+      await button('After · Processed').click()
+      await page.waitForFunction(() => window.__harness.monitor.peak() > 0.24)
+      await page.getByLabel('Test path').selectOption('mic')
+      await page.waitForFunction(() => {
+        const level = window.__harness.monitor.peak()
+        return level > 0 && level < 0.15 && !document.body.innerText.includes('Preparing audio…')
+      })
+      assert.equal(await page.evaluate(() => window.__harness.monitor.tracks.length), 1)
+      // Use Chromium's virtual capture, including its real constraints. The
+      // old applyConstraints path reported success but left suppression on.
+      await noise.selectOption('system')
+      const checkFilter = async (count, value) => {
+        await page.waitForFunction(
+          ([n, expected]) => {
+            const tracks = window.__harness.monitor.tracks
+            if (tracks.length !== n || tracks.at(-1).readyState !== 'live') return false
+            const s = tracks.at(-1).getSettings()
+            return (
+              s.echoCancellation === false &&
+              s.autoGainControl === false &&
+              s.noiseSuppression === expected &&
+              tracks.slice(0, -1).every((t) => t.readyState === 'ended')
+            )
+          },
+          [count, value],
+        )
+      }
+      await checkFilter(2, true)
+      await button('Before · Original').click()
+      await checkFilter(3, false)
+      await button('After · Processed').click()
+      await checkFilter(4, true)
       await button('Stop test').click()
-      await page.waitForFunction(() => !window.__harness.monitor.active)
-      assert.equal(await page.evaluate(() => window.__harness.opens), 1)
+      await page.waitForFunction(() => window.__harness.monitor.tracks.every((t) => t.readyState === 'ended'))
+      await page.evaluate(() => window.__harness.monitor.restore())
+      assert.deepEqual(await page.evaluate(() => window.__harness.captureModes()), [
+        false,
+        true,
+        false,
+        false,
+        true,
+        true,
+      ])
+      console.log('Live monitor levels, filter changes, dry/system capture and LiveKit switches passed')
       await button('Revert').click()
       assert.equal(await noise.inputValue(), 'rnnoise')
-      assert.equal(await page.getByLabel('Voice enhancement').inputValue(), 'off')
+      assert.equal(await page.getByLabel('Listening enhancement').inputValue(), 'off')
       await page.getByLabel('Push to talk', { exact: true }).check()
       await button('Apply changes').click()
       await page.getByText('Changes saved.', { exact: true }).waitFor()

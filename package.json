@@ -1,6 +1,6 @@
 {
   "name": "driftcall",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "private": true,
   "type": "module",
   "description": "Voice, streams and messages for friends",
@@ -30,6 +30,10 @@
       "desktop/server.crt"
     ],
     "extraResources": [
+      {
+        "from": "node_modules/@lofcz/deepfilternet-web/LICENSE-MIT",
+        "to": "licenses/DeepFilterNet-MIT.txt"
+      },
       {
         "from": "node_modules/@sapphi-red/web-noise-suppressor/LICENSE",
         "to": "licenses/web-noise-suppressor.txt"
@@ -88,6 +92,7 @@
     "ws": "^8.23.2"
   },
   "dependencies": {
+    "@lofcz/deepfilternet-web": "0.1.0",
     "@sapphi-red/web-noise-suppressor": "^0.4.2"
   }
 }

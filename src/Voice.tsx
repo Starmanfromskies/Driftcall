@@ -39,7 +39,7 @@ import { voicePing } from './voicePing'
 import { callCue, type CallSnapshot } from './cues'
 import { playCue } from './sounds'
 import { enhance } from './enhance'
-import { keyName, setInputVolume, setMicBitrate } from './microphone'
+import { keyName, micOptions, setInputVolume, setMicBitrate, syncMicMode } from './microphone'
 import { VoiceSettingsForm } from './VoiceSettings'
 import Soundboard from './Soundboard'
 import { setCameraBackground } from './cameraBackground'
@@ -87,14 +87,6 @@ type VideoTrack = LocalVideoTrack | RemoteVideoTrack
 
 function message(e: unknown) {
   return e instanceof Error ? e.message : String(e)
-}
-function micOptions(prefs: Preferences) {
-  return {
-    deviceId: prefs.input || 'default',
-    noiseSuppression: prefs.noiseMode === 'system',
-    echoCancellation: true,
-    autoGainControl: true,
-  }
 }
 
 function Sound({
@@ -764,6 +756,12 @@ export default function Voice({
         }
         if (!connected) return
         if (existing) {
+          // A settings-page save also queues applyDevices. Let it finish
+          // before deciding whether this track needs a new processor.
+          await settingsJob.current
+          if (cancelled) return
+          if (existing.isMuted) await syncMicMode(existing, prefs)
+          if (cancelled) return
           await setInputVolume(existing, prefs.inputVolume, prefs)
           if (cancelled) return
           await existing.unmute()
@@ -799,7 +797,7 @@ export default function Voice({
     return () => {
       cancelled = true
     }
-  }, [local, room, enabled, connected, prefs.input, prefs.noiseMode, prefs.enhancement, prefs.inputVolume])
+  }, [local, room, enabled, connected, prefs.input, prefs.noiseMode, prefs.inputVolume])
 
   // Apply step: moves the call's live tracks from `old` to `next`. A microphone or camera that
   // is not running yet starts with the saved values instead. Push to talk and speaker volume
@@ -812,19 +810,9 @@ export default function Voice({
     if (next.output !== old.output) await room.switchActiveDevice('audiooutput', next.output)
     if (mic && next.input !== old.input)
       await room.switchActiveDevice('audioinput', next.input || 'default', !!next.input)
-    if (
-      mic &&
-      (next.inputVolume !== old.inputVolume ||
-        next.enhancement !== old.enhancement ||
-        next.noiseMode !== old.noiseMode)
-    )
+    if (mic && next.noiseMode !== old.noiseMode && !mic.isMuted) await syncMicMode(mic, next)
+    if (mic && (next.inputVolume !== old.inputVolume || next.noiseMode !== old.noiseMode))
       await setInputVolume(mic, next.inputVolume, next)
-    if (mic && next.noiseMode !== old.noiseMode)
-      await mic.applyConstraints({
-        noiseSuppression: next.noiseMode === 'system',
-        echoCancellation: true,
-        autoGainControl: true,
-      })
     if (webcam && old.camera !== next.camera) await webcam.setDeviceId(next.camera || 'default')
     if (webcam && next.background !== old.background) await setCameraBackground(webcam, next.background)
   }
@@ -1072,9 +1060,7 @@ export default function Voice({
               <Sound
                 key={pub.trackSid}
                 context={(room!.options.webAudioMix as { audioContext: AudioContext }).audioContext}
-                enhancement={
-                  prefs.enhancePlayback && pub.source === Track.Source.Microphone ? prefs.enhancement : 'off'
-                }
+                enhancement={pub.source === Track.Source.Microphone ? prefs.enhancement : 'off'}
                 track={pub.audioTrack as RemoteAudioTrack}
                 muted={deafened}
                 volume={

@@ -14,7 +14,6 @@ const formFields = [
   'denoise',
   'noiseMode',
   'enhancement',
-  'enhancePlayback',
   'pushToTalk',
 ] as const
 const sameForm = (a: Preferences, b: Preferences) => formFields.every((key) => a[key] === b[key])
@@ -169,10 +168,11 @@ export function VoiceSettingsForm({
             <option value="system">System · Low CPU</option>
             <option value="rnnoise">RNNoise · Balanced</option>
             <option value="gtcrn">GTCRN · Neural isolation</option>
+            <option value="dfn3">DeepFilterNet 3 · Full band</option>
           </select>
         </label>
         <label>
-          Voice enhancement
+          Listening enhancement
           <select
             value={prefs.enhancement}
             onChange={(e) => setPrefs({ ...prefs, enhancement: e.target.value })}
@@ -183,16 +183,11 @@ export function VoiceSettingsForm({
           </select>
         </label>
       </div>
-      <label className="vc-check">
-        <input
-          type="checkbox"
-          checked={prefs.enhancePlayback}
-          onChange={(e) => setPrefs({ ...prefs, enhancePlayback: e.target.checked })}
-        />
-        Also enhance incoming voices
-      </label>
       <p className="vc-help">
-        Use headphones for live monitoring. Start at low volume. The test stays on this device.
+        Noise cancellation filters your mic. Listening enhancement only affects other voices on this device.
+      </p>
+      <p className="vc-help">
+        Use headphones at low volume. The local test turns off echo cancellation and automatic gain.
       </p>
       <DeviceTests
         input={prefs.input}

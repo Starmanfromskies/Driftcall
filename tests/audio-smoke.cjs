@@ -14,34 +14,55 @@ async function exercise(url) {
   const audio = new AudioContext({ sampleRate: 48000 })
   await audio.resume()
   const results = []
-  for (const noiseMode of ['off', 'system', 'rnnoise', 'gtcrn']) {
-    for (const enhancement of ['off', 'clarity', 'studio']) {
+  // Chromium applies System suppression at capture, covered by the virtual
+  // microphone in test:ui. Buffer sources exercise the resampler and DSP.
+  for (const noiseMode of ['off', 'rnnoise', 'gtcrn', 'dfn3']) {
+    const bus = audio.createGain()
+    const graph = await voiceChain(audio, bus, { noiseMode })
+    const analyser = audio.createAnalyser()
+    analyser.fftSize = 16384
+    graph.output.connect(analyser).connect(audio.createMediaStreamDestination())
+    for (const rate of [8000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 192000]) {
       const source = audio.createBufferSource()
-      const buffer = audio.createBuffer(1, 48000, 48000)
+      const buffer = audio.createBuffer(1, rate, rate)
       const values = buffer.getChannelData(0)
+      // Continuous voiced harmonics plus a repeating sweep from 100 Hz up
+      // to 20 kHz or below the input Nyquist limit, whichever is lower.
+      const ceiling = Math.min(20000, rate * 0.45)
       for (let i = 0; i < values.length; i++) {
-        const t = i / 48000,
-          phase = 2 * Math.PI * (125 * t + 14 * t * t)
+        const t = i / rate,
+          phase = 2 * Math.PI * (125 * t + 14 * t * t),
+          u = t % 0.125
         values[i] =
           0.11 *
-          (1 + 0.5 * Math.sin(30 * t)) *
-          (Math.sin(phase) + 0.6 * Math.sin(4 * phase) + 0.2 * Math.sin(13 * phase))
+            (1 + 0.5 * Math.sin(30 * t)) *
+            (Math.sin(phase) + 0.6 * Math.sin(4 * phase) + 0.2 * Math.sin(13 * phase)) +
+          0.016 * Math.sin(2 * Math.PI * (100 * u + 4 * (ceiling - 100) * u * u))
       }
       source.buffer = buffer
       source.loop = true
-      const graph = await voiceChain(audio, source, { noiseMode, enhancement })
-      const analyser = audio.createAnalyser()
-      graph.output.connect(analyser).connect(audio.createMediaStreamDestination())
+      source.connect(bus)
       source.start()
-      await new Promise((resolve) => setTimeout(resolve, 450))
+      const end = audio.currentTime + 0.55
+      while (audio.currentTime < end) await new Promise((resolve) => setTimeout(resolve, 50))
       const data = new Float32Array(analyser.fftSize)
       analyser.getFloatTimeDomainData(data)
-      const peak = Math.max(...data.map((x) => Math.abs(x)))
-      results.push({ noiseMode, enhancement, peak })
+      let peak = 0,
+        gap = 0,
+        maxGap = 0,
+        power = 0
+      for (const x of data) {
+        power += x * x
+        peak = Math.max(peak, Math.abs(x))
+        gap = x === 0 ? gap + 1 : 0
+        maxGap = Math.max(maxGap, gap)
+      }
+      results.push({ noiseMode, rate, ceiling, peak, rms: Math.sqrt(power / data.length), maxGap })
       source.stop()
-      analyser.disconnect()
-      graph.close()
+      source.disconnect()
     }
+    analyser.disconnect()
+    graph.close()
   }
   await audio.close()
   return results
@@ -69,7 +90,9 @@ app
     )
     fs.writeFileSync(report, JSON.stringify({ rows, errors }))
     app.exit(
-      rows.length === 12 && rows.every((r) => r.peak > 0 && Number.isFinite(r.peak)) && !errors.length
+      rows.length === 40 &&
+        rows.every((r) => r.peak > 0 && r.peak < 1 && Number.isFinite(r.rms) && r.maxGap < 128) &&
+        !errors.length
         ? 0
         : 1,
     )

@@ -1,6 +1,6 @@
 // Observe real Web Audio nodes in the local fixture. No live call, camera or microphone.
 import { LocalAudioTrack, RemoteAudioTrack, Room, ConnectionState, RoomEvent } from 'livekit-client'
-import { setInputVolume } from '../../src/microphone'
+import { micOptions, setInputVolume, syncMicMode } from '../../src/microphone'
 import { enhance } from '../../src/enhance'
 const harness = (window as any).__harness
 const starts: AudioBufferSourceNode[] = (harness.starts = [])
@@ -46,8 +46,15 @@ harness.audioGraph = async () => {
   const input = new LocalAudioTrack(sink.stream.getAudioTracks()[0], undefined, true, context)
   const levels = []
   try {
+    const listeningOnly = { noiseMode: 'off', enhancement: 'studio' }
+    await setInputVolume(input, 100, listeningOnly)
+    if (input.getProcessor()) throw Error('Listening enhancement must not affect a dry microphone')
     for (const noiseMode of ['rnnoise', 'gtcrn', 'off']) {
-      await setInputVolume(input, 100, { noiseMode, enhancement: 'studio' })
+      const settings = { noiseMode, enhancement: 'studio' }
+      await setInputVolume(input, 100, settings)
+      const previous = input.getProcessor()
+      await setInputVolume(input, 100, { noiseMode })
+      if (previous !== input.getProcessor()) throw Error('Playback effects replaced the mic processor')
       levels.push(input.getProcessor()?.processedTrack?.readyState)
     }
     const silent = context.createMediaStreamDestination()
@@ -67,6 +74,72 @@ harness.audioGraph = async () => {
     return levels
   } finally {
     input.stop()
+    await context.close()
+  }
+}
+
+// Capture one calibrated tone for filter and gain checks. Further opens use
+// Chromium's fake input device, configured by the headless test runner.
+harness.installMonitor = () => {
+  const Context = window.AudioContext
+  const test = new Context({ sampleRate: 48000 })
+  const tone = test.createOscillator()
+  tone.frequency.value = 3100
+  const gain = test.createGain()
+  gain.gain.value = 0.2
+  const sink = test.createMediaStreamDestination()
+  tone.connect(gain).connect(sink)
+  tone.start()
+  const tracks: MediaStreamTrack[] = []
+  const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+  navigator.mediaDevices.getUserMedia = async (constraints) => {
+    const stream = tracks.length ? await open(constraints) : sink.stream
+    tracks.push(stream.getAudioTracks()[0])
+    return stream
+  }
+  let output: AnalyserNode
+  window.AudioContext = class extends Context {
+    get destination() {
+      output = this.createAnalyser()
+      output.connect(this.createMediaStreamDestination())
+      return output as unknown as AudioDestinationNode
+    }
+  }
+  harness.monitor = {
+    tracks,
+    peak: () => {
+      if (!output) return 0
+      const samples = new Float32Array(output.fftSize)
+      output.getFloatTimeDomainData(samples)
+      return Math.max(...samples)
+    },
+    restore: async () => {
+      window.AudioContext = Context
+      navigator.mediaDevices.getUserMedia = open
+      tone.stop()
+      await test.close()
+    },
+  }
+}
+
+harness.captureModes = async () => {
+  const context = new AudioContext({ sampleRate: 48000 })
+  const prefs = { input: '', noiseMode: 'rnnoise', enhancement: 'off' }
+  const opts = micOptions(prefs)
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: opts })
+  const local = new LocalAudioTrack(stream.getAudioTracks()[0], opts, false, context)
+  const actual = []
+  try {
+    for (const noiseMode of ['rnnoise', 'system', 'gtcrn', 'dfn3']) {
+      const settings = { ...prefs, noiseMode }
+      await syncMicMode(local, settings)
+      await setInputVolume(local, 100, settings)
+      actual.push(local.getSourceTrackSettings().noiseSuppression)
+    }
+    const { autoGainControl, echoCancellation } = local.getSourceTrackSettings()
+    return [...actual, autoGainControl, echoCancellation]
+  } finally {
+    local.stop()
     await context.close()
   }
 }

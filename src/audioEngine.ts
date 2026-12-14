@@ -1,4 +1,5 @@
-import { enhance } from './enhance'
+import { deepFilter } from './deepFilter'
+import deepURL from './deepFilter.worklet.js?url&no-inline'
 import { RnnoiseWorkletNode, GtcrnWorkletNode } from '@sapphi-red/web-noise-suppressor'
 import rnURL from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url&no-inline'
 import gtURL from '@sapphi-red/web-noise-suppressor/gtcrnWorklet.js?url&no-inline'
@@ -6,13 +7,18 @@ import rnData from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url&inline'
 import gtData from '@sapphi-red/web-noise-suppressor/gtcrn.wasm?url&inline'
 
 const modules = new WeakMap<AudioContext, Map<string, Promise<void>>>()
-export type Processing = { noiseMode: string; enhancement: string }
+export type Processing = { noiseMode: string }
+// This graph feeds the published microphone. Playback EQ must stay downstream
+// of remote microphones or in the separate local listening preview.
 export async function voiceChain(ctx: AudioContext, source: AudioNode, settings: Processing) {
   const nodes: AudioNode[] = []
   let model: RnnoiseWorkletNode | GtcrnWorkletNode | undefined
+  let deep: Awaited<ReturnType<typeof deepFilter>> | undefined
+  const df = settings.noiseMode === 'dfn3'
   const gt = settings.noiseMode === 'gtcrn'
-  if (gt || settings.noiseMode === 'rnnoise') {
-    const url = gt ? gtURL : rnURL
+  if (df || gt || settings.noiseMode === 'rnnoise') {
+    if (ctx.sampleRate !== 48000) throw new Error('Voice processing needs a 48 kHz audio context.')
+    const url = df ? deepURL : gt ? gtURL : rnURL
     const loaded = modules.get(ctx) ?? new Map<string, Promise<void>>()
     modules.set(ctx, loaded)
     if (!loaded.has(url))
@@ -25,17 +31,21 @@ export async function voiceChain(ctx: AudioContext, source: AudioNode, settings:
       )
     await loaded.get(url)
     if (ctx.state === 'closed') throw new Error('Audio closed')
-    const data = gt ? gtData : rnData
-    const wasmBinary = data.startsWith('data:')
-      ? Uint8Array.from(atob(data.split(',')[1]), (c) => c.charCodeAt(0)).buffer
-      : await (await fetch(data)).arrayBuffer()
-    const Model = gt ? GtcrnWorkletNode : RnnoiseWorkletNode
-    model = new Model(ctx, { maxChannels: 1, wasmBinary })
-    model.channelCountMode = 'explicit'
-    model.channelCount = 1
-    nodes.push(model)
+    if (df) {
+      deep = await deepFilter(ctx)
+      nodes.push(deep.node)
+    } else {
+      const data = gt ? gtData : rnData
+      const wasmBinary = data.startsWith('data:')
+        ? Uint8Array.from(atob(data.split(',')[1]), (c) => c.charCodeAt(0)).buffer
+        : await (await fetch(data)).arrayBuffer()
+      const Model = gt ? GtcrnWorkletNode : RnnoiseWorkletNode
+      model = new Model(ctx, { maxChannels: 1, wasmBinary })
+      model.channelCountMode = 'explicit'
+      model.channelCount = 1
+      nodes.push(model)
+    }
   }
-  nodes.push(...enhance(ctx, settings.enhancement))
   const output = nodes.reduce((from, to) => from.connect(to), source)
   return {
     output,
@@ -43,6 +53,7 @@ export async function voiceChain(ctx: AudioContext, source: AudioNode, settings:
       source.disconnect()
       for (const n of nodes) n.disconnect()
       model?.destroy()
+      deep?.destroy()
     },
   }
 }
