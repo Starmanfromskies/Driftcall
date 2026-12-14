@@ -139,8 +139,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const [busy, work] = useState(false),
     [copied, mark] = useState(false),
     [formError, invalid] = useState('')
-  const [pings,setPings]=useState<Record<number,number>>({})
-  const [call, changeCall] = useState<{ channel: Channel; token: string; outgoing: boolean; url:string; nodeId:number }>(),
+  const [pings, setPings] = useState<Record<number, number>>({})
+  const [call, changeCall] = useState<{
+      channel: Channel
+      token: string
+      outgoing: boolean
+      url: string
+      nodeId: number
+    }>(),
     [watch, focusCall] = useState(false)
   const [status, setStatus] = useState<Status>(emptyStatus),
     [pending, connecting] = useState(false)
@@ -249,26 +255,26 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   function send(data: unknown) {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
   }
-  const targets=JSON.stringify(state?.nodes??[])
-  async function measure(){
-    const nodes=latest.current.state?.nodes
-    if(!nodes?.length||!window.drift.probeNodes)return
-    const result=await window.drift.probeNodes()
-    const sample:Record<number,number>={}
-    for(const node of nodes){
-      const ms=result[node.host??core.host]
-      if(node.online&&Number.isFinite(ms))sample[node.id]=ms
+  const targets = JSON.stringify(state?.nodes ?? [])
+  async function measure() {
+    const nodes = latest.current.state?.nodes
+    if (!nodes?.length || !window.drift.probeNodes) return
+    const result = await window.drift.probeNodes()
+    const sample: Record<number, number> = {}
+    for (const node of nodes) {
+      const ms = result[node.host ?? core.host]
+      if (node.online && Number.isFinite(ms)) sample[node.id] = ms
     }
     setPings(sample)
-    send({type:'pings',pings:sample})
+    send({ type: 'pings', pings: sample })
     return sample
   }
-  useEffect(()=>{
-    if(!state?.nodes?.length)return
+  useEffect(() => {
+    if (!state?.nodes?.length) return
     void measure()
-    const timer=setInterval(()=>void measure(),30000)
-    return ()=>clearInterval(timer)
-  },[targets])
+    const timer = setInterval(() => void measure(), 30000)
+    return () => clearInterval(timer)
+  }, [targets])
   function presence() {
     const { call, status } = latest.current
     send({
@@ -314,9 +320,15 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           wire(true)
           setStarted(true)
           presence()
-          if(latest.current.state?.nodes)void measure()
+          if (latest.current.state?.nodes) void measure()
         }
-        if(event.type==='disconnected')leave()
+        if (event.type === 'disconnected') leave()
+        if (
+          event.type === 'moveCall' &&
+          latest.current.call?.channel.id === event.channelId &&
+          latest.current.call?.nodeId !== event.nodeId
+        )
+          reconnect()
         if (event.type === 'state') void refresh()
         const { state, active, watch, status } = latest.current
         if (event.type === 'messages' && event.action === 'send' && event.userId !== state?.me) {
@@ -486,9 +498,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     }
     connecting(true)
     try {
-      const sample=await measure()
-      if(n!==joinSeq.current)return
-      const { token,host,nodeId=0 } = await api('voice', { channelId: channel.id,pings:sample })
+      const sample = await measure()
+      if (n !== joinSeq.current) return
+      const { token, host, nodeId = 0 } = await api('voice', { channelId: channel.id, pings: sample })
       if (n !== joinSeq.current) return
       setStatus(emptyStatus)
       setSpeakers([])
@@ -501,7 +513,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         !reconnect &&
         !same &&
         !latest.current.state?.users.some((u) => u.id !== me?.id && u.voiceId === channel.id)
-      changeCall({channel,token,outgoing,url:host?'wss://'+host:ws,nodeId})
+      changeCall({ channel, token, outgoing, url: host ? 'wss://' + host : ws, nodeId })
       if (!reconnect) focusCall(true)
       fail('')
     } catch (e) {
@@ -900,7 +912,13 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                 <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
                 <span>{liveChannel?.name}</span>
               </button>
-              <span className="dock-ping" title="Voice server ping · Round-trip time">
+              <span
+                className="dock-ping"
+                title={
+                  (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server') +
+                  ' · Round-trip time'
+                }
+              >
                 <Signal aria-hidden="true" />
                 {status.connected && ping !== null ? ping : '—'} ms
               </span>
@@ -1301,7 +1319,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           users={st.users}
           nodes={state.nodes}
           pings={pings}
-          refreshPings={()=>void measure()}
+          refreshPings={() => void measure()}
           ping={status.connected && callServer?.id === server.id ? ping : null}
           busy={busy}
           error={formError}

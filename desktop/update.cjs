@@ -3,14 +3,19 @@ const https = require('node:https')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
-const network=require('./network.cjs')
+const network = require('./network.cjs')
 const { publicKey } = require('./host.json')
-async function download(name, offset=0){
+async function download(name, offset = 0) {
   let problem
-  for(const endpoint of network.origins())try{return await fetchFile(endpoint,name,offset)}catch(e){problem=e}
+  for (const endpoint of network.origins())
+    try {
+      return await fetchFile(endpoint, name, offset)
+    } catch (e) {
+      problem = e
+    }
   throw problem
 }
-function fetchFile({host,ca}, name, offset) {
+function fetchFile({ host, ca }, name, offset) {
   const headers = offset ? { Range: 'bytes=' + offset + '-' } : {}
   return new Promise((resolve, reject) => {
     const req = https.get(
@@ -25,7 +30,7 @@ function fetchFile({host,ca}, name, offset) {
     req.on('error', reject)
   })
 }
-function verify(info, current, admin=false) {
+function verify(info, current, admin = false) {
   const { version, sha256, size, signature } = info
   if (
     !/^\d+\.\d+\.\d+$/.test(version) ||
@@ -34,7 +39,7 @@ function verify(info, current, admin=false) {
     size <= 0 ||
     !crypto.verify(
       null,
-      Buffer.from([...(admin?['lucid-admin']:[]),version, sha256, size].join('\n')),
+      Buffer.from([...(admin ? ['lucid-admin'] : []), version, sha256, size].join('\n')),
       publicKey,
       Buffer.from(signature, 'base64'),
     )
@@ -48,20 +53,20 @@ function verify(info, current, admin=false) {
       .find((n) => n !== 0) > 0
   )
 }
-async function check(current,admin=false) {
+async function check(current, admin = false) {
   await network.refresh(true)
-  const res = await download(admin?'admin-latest.json':'latest.json')
+  const res = await download(admin ? 'admin-latest.json' : 'latest.json')
   let text = ''
   for await (const part of res) {
     text += part
     if (text.length > 16384) throw Error('Invalid release information')
   }
   const info = JSON.parse(text)
-  return verify(info, current,admin) ? info : null
+  return verify(info, current, admin) ? info : null
 }
 // A partial download is only useful for this signed digest. Verify all bytes,
 // including the cached prefix, before giving the file an executable extension.
-async function install(info, dir, onProgress, get = download,admin=false) {
+async function install(info, dir, onProgress, get = download, admin = false) {
   const { size, version, sha256 } = info
   if (
     !/^[a-f0-9]{64}$/.test(sha256) ||
@@ -70,7 +75,7 @@ async function install(info, dir, onProgress, get = download,admin=false) {
     size <= 0
   )
     throw Error('Invalid release information')
-  const name = (admin?'LucidAdmin-Setup-':'Driftcall-Setup-') + version
+  const name = (admin ? 'LucidAdmin-Setup-' : 'Driftcall-Setup-') + version
   const partial = path.join(dir, 'Driftcall-' + sha256 + '.part')
   const target = path.join(dir, name + '-' + crypto.randomUUID() + '.exe')
   const cached = await fs.promises.lstat(partial).catch((e) => {

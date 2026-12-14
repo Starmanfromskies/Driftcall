@@ -10,6 +10,11 @@ const look = (extra: Record<string, string>) => ({
 const state: any = {
   me: 1,
   ownerId: 1,
+  nodes: [
+    { id: 0, name: 'Core', online: true },
+    { id: 1, name: 'Frankfurt', host: 'media.example.org', online: true },
+    { id: 2, name: 'Offline node', host: 'spare.example.org', online: false },
+  ],
   canShare: true,
   passes: [],
   users: [
@@ -226,6 +231,7 @@ class FakeSocket extends EventTarget {
 ;(window as any).WebSocket = FakeSocket
 let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
 ;(window as any).drift = {
+  probeNodes: async () => ({ [config.host]: 98, 'media.example.org': 37 }),
   init: async () => ({ version: '1.0.7', token: 'a'.repeat(43), invite: '' }),
   session: async () => {},
   copy: async () => {},

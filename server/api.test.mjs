@@ -21,7 +21,20 @@ import { randomBytes, createHash } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 import { TokenVerifier } from 'livekit-server-sdk'
 import { start } from './index.mjs'
+import { startNode } from './node.mjs'
+import { bestRoute } from './fleet.mjs'
 
+test('automatic routing minimizes worst latency over the intersection', () => {
+  const nodes = [{ id: 0 }, { id: 1 }, { id: 2 }]
+  const samples = [
+    { 0: 80, 1: 11, 2: 4 },
+    { 0: 60, 1: 190 },
+  ]
+  assert.equal(bestRoute(nodes, samples, -1).id, 0)
+  assert.equal(bestRoute(nodes, samples, 2).id, 0)
+  assert.equal(bestRoute(nodes, samples, 1).id, 1)
+  assert.equal(bestRoute(nodes, [{ 0: 8 }, { 1: 4 }]), undefined)
+})
 const random = () => randomBytes(32).toString('hex')
 
 test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
@@ -917,4 +930,106 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
     assert.equal(unknown.error.replace(/\d+/g, 'N'), locked.error.replace(/\d+/g, 'N'))
     await login('ada', password)
   })
+  await t.test('owner-only panel, scoped session, moderation and private fields', async () => {
+    app.close()
+    await once(app, 'close')
+    app = start(config)
+    await once(app, 'listening')
+    await ada('admin', { op: 'dashboard' }, 403)
+    await anon('adminLogin', { username: 'kai', password }, 403)
+    const panel = call((await anon('adminLogin', { username: 'ada', password })).token)
+    const admin = (op, b = {}, status = 200) => panel('admin', { op, ...b }, status)
+    const group = (await ada('state')).servers[0]
+    await admin('create', { username: 'test-user', password, serverId: group.id })
+    const dashboard = await admin('dashboard')
+    const userId = dashboard.users.find((u) => u.username === 'test-user').id
+    assert.ok(!JSON.stringify(dashboard).includes(password))
+    assert.ok(!dashboard.users.some((u) => 'salt' in u || 'hash' in u))
+    const user = call((await anon('login', { username: 'test-user', password })).token)
+    await user('admin', { op: 'suspend', userId: a }, 403)
+    await admin('suspend', { userId: a }, 400)
+    await admin('vip', { userId, vip: true })
+    await admin('profile', { userId, displayName: 'Test' })
+    await admin('role', { userId, serverId: group.id, role: 'admin' })
+    assert.equal((await user('state')).users.find((u) => u.id === userId).vip, true)
+    await admin('suspend', { userId })
+    await user('state', {}, 401)
+    await anon('login', { username: 'test-user', password }, 403)
+    await admin('resume', { userId })
+    const next = random()
+    await admin('password', { userId, password: next })
+    await anon('login', { username: 'test-user', password }, 401)
+    await anon('login', { username: 'test-user', password: next })
+    await admin('transfer', { userId, serverId: group.id })
+    await admin('dashboard', {}, 403)
+    const nextOwner = call((await anon('adminLogin', { username: 'test-user', password: next })).token)
+    await nextOwner('admin', { op: 'transfer', serverId: group.id, userId: a })
+    await admin('dashboard', {}, 403)
+  })
+  await t.test(
+    'remote gateway checks membership, shares a reachable DM host and honors removal',
+    async () => {
+      const panel = call((await anon('adminLogin', { username: 'ada', password })).token)
+      const admin = (op, b = {}, status = 200) => panel('admin', { op, ...b }, status)
+      const host = '127.0.0.1',
+        lk = 'DC' + random().slice(0, 20),
+        secret = random()
+      await admin('nodeAdd', { host, lk, secret, name: 'Test node', cert: ca.toString() })
+      const node = startNode({
+        ...config,
+        CORE: host + ':' + app.address().port,
+        CORE_CERT: config.TLS_CERT,
+        LK_KEY: lk,
+        LK_SECRET: secret,
+      })
+      await once(node, 'listening')
+      const sockets = []
+      try {
+        await eventually(async () => (await admin('dashboard')).nodes[1]?.online, 'media heartbeat')
+        const nodes = (await ada('state')).nodes
+        const nodeId = nodes[1].id
+        assert.equal(nodes.length, 2)
+        await admin('updates', { nodeId })
+        const routes = await fetch('/routes')
+        assert.equal(JSON.parse(routes).nodes[0].updates, 1)
+        assert.ok(!routes.includes(secret) && !JSON.stringify(nodes).includes(secret))
+        const client = call((await anon('login', { username: 'kai', password })).token)
+        const peer = await connect((await anon('login', { username: 'kai', password })).token)
+        sockets.push(peer)
+        peer.send(JSON.stringify({ type: 'pings', pings: { 0: 200, [nodeId]: 35 } }))
+        const { channelId } = await ada('dm', { userId: k })
+        const first = await ada('voice', { channelId, pings: { 0: 15, [nodeId]: 45 } })
+        assert.equal(first.nodeId, nodeId)
+        assert.equal((await client('voice', { channelId, pings: { 0: 1, [nodeId]: 30 } })).nodeId, nodeId)
+        const signal = async () => {
+          const socket = new WebSocket(
+            'wss://127.0.0.1:' + node.address().port + '/rtc?access_token=' + first.token,
+            { ca },
+          )
+          sockets.push(socket)
+          await once(socket, 'open')
+          return socket
+        }
+        const remote = await signal()
+        const echo = once(remote, 'message')
+        remote.send('call')
+        assert.equal(String((await echo)[0]), 'call')
+        remote.close()
+        await admin('updates', { nodeId: 0 })
+        await admin('nodeRemove', { nodeId }, 400)
+        await ada('block', { userId: k, block: true })
+        await assert.rejects(signal(), /403/)
+        const serverId = (await ada('state')).servers[0].id
+        await ada('editServer', { serverId, nodeId })
+        assert.equal((await ada('state')).servers[0].nodeId, nodeId)
+        await admin('nodeRemove', { nodeId })
+        assert.equal((await ada('state')).servers[0].nodeId, -1)
+        assert.equal((await ada('state')).nodes.length, 1)
+      } finally {
+        for (const s of sockets) s.terminate()
+        node.close()
+        await once(node, 'close')
+      }
+    },
+  )
 })

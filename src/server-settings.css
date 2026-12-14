@@ -309,4 +309,32 @@
   flex-shrink: 0;
   padding: 5px 8px;
 }
-.sq-nodes{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px}.sq-nodes strong{color:var(--green)} .sq-nodes button{margin-left:auto} .sq-dialog .sq-rate select{max-width:245px}
+.sq-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+}
+.sq-nodes strong {
+  color: var(--green);
+}
+.sq-nodes .offline strong {
+  color: #b4bac8;
+}
+.sq-dialog .sq-nodes button.secondary {
+  margin: 0 0 0 auto;
+  padding: 6px 12px;
+  width: auto;
+  height: auto;
+  font-size: 12px;
+}
+.sq-dialog .sq-rate select[aria-label='Call server'] {
+  width: 220px;
+}
+.sq-dialog .sq-nodes {
+  margin-top: 12px;
+}
+.sq-nodes span {
+  overflow-wrap: anywhere;
+}

@@ -58,6 +58,13 @@ type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,ex
 | react | {messageId,emoji} | Toggle up to 32 UTF-16 code units. An exclamation mark prefix selects a super reaction. A message holds at most 20 different emoji strings, and a super reaction counts separately. Adding a 21st returns 400. Adding or removing an emoji already on the message still works. |
 | voice | {channelId} | {token:string} LiveKit, use same wss host root, identity = String(user.id) |
 
+## Owner administration and regional calls (1.0.10)
+
+- POST `/api/adminLogin` with username and password. Only the current owner of the first community receives an eight-hour administrative session. POST `/api/admin` with that bearer and `{"op":"dashboard"}` for account, community, machine and audit data. Regular sessions get 403, including the owner's chat session. The server checks ownership on each command and clears panel grants on an ownership change. Mutations are enumerated in [admin.mjs](admin.mjs). No SSH password or key travels through this API.
+- State adds `nodes` with id, name, optional host and online status. Server.nodeId is -1 for automatic, 0 for core or a registered positive ID. Pass nodeId to editServer to change the preferred host. GET `/routes` returns the enabled public endpoints, certificates and update selection. No node credentials appear in state, routes or dashboard.
+- A signed-in socket can send `{"type":"pings","pings":{"0":90,"1":35}}`. The desktop probes every 30 seconds and before joining. Missing keys mean unavailable. Peer reports expire after 90 seconds. Voice accepts channelId and pings and returns token, nodeId and optional host. The server keeps an in-memory room assignment with a 30-second join reservation and live socket presence. A direct call can receive moveCall if the other participant loses access to its host. The disconnected event tells a removed participant to leave.
+- Each media gateway connects to the core at `/node` over WSS, authenticates with its own secret, reports resource counters and checks authorization for signaling upgrades. Kick and room closure travel over the same connection. Health reports require a reachable local LiveKit TCP listener on the gateway. This check does not exercise UDP.
+
 ## Server quality
 
 The initial server quality is `{"audioBitrate":64,"stream":null}`. All voice channels without an explicit rate follow the server, including new channels. The state returns the effective rate for each voice channel and `usesServerBitrate` to distinguish inheritance from a channel override. Existing overrides stay in place unless `editServer` receives `applyToAll: true`, which clears voice overrides on that server and preserves channel names and topics.

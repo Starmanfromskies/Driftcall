@@ -66,7 +66,7 @@ export function start(config) {
   }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })
-  const agents=new WebSocketServer({noServer:true,maxPayload:4096,perMessageDeflate:false})
+  const agents = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })
   function broadcast(event, channelId) {
     const data = JSON.stringify(event)
     for (const ws of wss.clients) {
@@ -99,12 +99,23 @@ export function start(config) {
     message(channelId, userId, messageId, action) {
       broadcast({ type: 'messages', channelId, userId, messageId, action }, channelId)
     },
-    inRoom(uid,cid){
-      for(const ws of wss.clients)if(ws.session?.userId===uid&&ws.voice?.voiceId===cid&&ws.readyState===1)return true
+    moveCall(cid, old, nodeId) {
+      if (old) store.fleet.command(old, { type: 'close', cid })
+      else rtc.closeRoom(cid)
+      for (const ws of wss.clients)
+        if (ws.voice?.voiceId === cid && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'moveCall', channelId: cid, nodeId }))
+        }
+    },
+    inRoom(uid, cid) {
+      for (const ws of wss.clients)
+        if (ws.session?.userId === uid && ws.voice?.voiceId === cid && ws.readyState === 1) return true
       return false
     },
-    pings(uid){
-      for(const ws of wss.clients)if(ws.session?.userId===uid&&ws.measured>Date.now()-90000&&ws.readyState===1)return ws.pings
+    pings(uid) {
+      for (const ws of wss.clients)
+        if (ws.session?.userId === uid && ws.measured > Date.now() - 90000 && ws.readyState === 1)
+          return ws.pings
     },
     presence(uid) {
       let online = false
@@ -120,22 +131,22 @@ export function start(config) {
     },
     kick(uid, channelIds) {
       for (const ws of wss.clients) {
-        if (ws.session?.userId === uid && channelIds.includes(ws.voice?.voiceId)){
+        if (ws.session?.userId === uid && channelIds.includes(ws.voice?.voiceId)) {
           ws.voice = null
-          ws.send(JSON.stringify({type:'disconnected'}))
+          ws.send(JSON.stringify({ type: 'disconnected' }))
         }
       }
-      store.fleet.moderate(uid,channelIds)
+      store.fleet.moderate(uid, channelIds)
       rtc.kick(uid, channelIds)
     },
     closeRooms(channelIds) {
       for (const ws of wss.clients) if (channelIds.includes(ws.voice?.voiceId)) ws.voice = null
-      store.fleet.moderate(null,channelIds)
+      store.fleet.moderate(null, channelIds)
       for (const cid of channelIds) rtc.closeRoom(cid)
     },
   })
-  const access=(uid,cid,nid)=>store.voiceAccess(uid,cid)&&store.fleet.allowed(uid,cid,nid)
-  const rtc = livekit(config, {voiceAccess:(uid,cid)=>access(uid,cid,0)})
+  const access = (uid, cid, nid) => store.voiceAccess(uid, cid) && store.fleet.allowed(uid, cid, nid)
+  const rtc = livekit(config, { voiceAccess: (uid, cid) => access(uid, cid, 0) })
   const attempts = new Map()
   const heartbeat = setInterval(() => {
     const now = Date.now()
@@ -181,12 +192,13 @@ export function start(config) {
       }
       const userId = ws.session.userId
       const channelId = event?.channelId
-      if(event?.type==='pings'&&event.pings){
-        ws.pings=event.pings
-        ws.measured=Date.now()
+      if (event?.type === 'pings' && event.pings) {
+        ws.pings = event.pings
+        ws.measured = Date.now()
         return
       }
-      if(event?.type==='voice'&&ws.voice&&ws.voice.voiceId!==channelId)store.fleet.release(userId,ws.voice.voiceId)
+      if (event?.type === 'voice' && ws.voice && ws.voice.voiceId !== channelId)
+        store.fleet.release(userId, ws.voice.voiceId, ws.voice.nodeId)
       if (event?.type === 'voice' && channelId === null) {
         ws.voice = null
         changed()
@@ -201,6 +213,7 @@ export function start(config) {
       } else if (event.type === 'voice' && channel.type !== 'text') {
         ws.voice = {
           voiceId: channelId,
+          nodeId: store.fleet.assigned(channelId),
           streaming: !!event.streaming,
           muted: !!event.muted,
           deafened: !!event.deafened,
@@ -228,14 +241,14 @@ export function start(config) {
         if (req.method === 'OPTIONS') return res.writeHead(204).end()
         if (req.method === 'GET' || req.method === 'HEAD') {
           if (path === '/health') return json(res, { ok: true })
-          if(path==='/routes')return json(res,store.fleet.directory())
+          if (path === '/routes') return json(res, store.fleet.directory())
           const update = /^\/updates\/((?:admin-)?latest\.json|[A-Za-z0-9._-]+\.exe)$/.exec(path)
           if (update) return await serveUpdate(req, res, config.UPDATES, update[1])
           if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
         }
         const action = /^\/api\/([a-zA-Z]+)$/.exec(path)?.[1]
         if (!action || req.method !== 'POST') throw new RequestError('Unknown route.', 404)
-        if (action === 'register' || action === 'login'||action==='adminLogin') {
+        if (action === 'register' || action === 'login' || action === 'adminLogin') {
           const ip = req.socket.remoteAddress
           let record = attempts.get(ip)
           if (!record || record.until <= Date.now()) {
@@ -244,7 +257,10 @@ export function start(config) {
           }
           if (++record.count > 30)
             throw new RequestError('Too many login attempts. Try again in one minute.', 429)
-          return json(res, await store.login(await readJson(req, 16384), action === 'register',action==='adminLogin'))
+          return json(
+            res,
+            await store.login(await readJson(req, 16384), action === 'register', action === 'adminLogin'),
+          )
         }
         const bearer = /^Bearer (\S+)$/i.exec(req.headers.authorization)?.[1]
         const session = store.authenticate(bearer)
@@ -311,20 +327,19 @@ export function start(config) {
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy())
     const path = req.url.split('?')[0]
-    if(path==='/node'){
-      const secret=/^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization)?.[1]
-      if(!secret)return socket.destroy()
-      agents.handleUpgrade(req,socket,head,ws=>{
-        ws.on('error',()=>ws.terminate())
-        store.fleet.attach(ws,secret,access)
+    if (path === '/node') {
+      const secret = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization)?.[1]
+      if (!secret) return socket.destroy()
+      agents.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('error', () => ws.terminate())
+        store.fleet.attach(ws, secret, access)
       })
-    }
-    else if (path === '/ws') wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
+    } else if (path === '/ws') wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
     else if (/^\/rtc(?:\/v1)?$/.test(path)) rtc.upgrade(req, socket, head).catch(() => socket.destroy())
     else socket.destroy()
   })
   server.on('close', () => {
-    for(const ws of agents.clients)ws.terminate()
+    for (const ws of agents.clients) ws.terminate()
     clearInterval(heartbeat)
     clearTimeout(stateTimer)
     stateTimer = null

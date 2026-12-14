@@ -1,0 +1,19 @@
+{
+  "name": "lucid-admin",
+  "version": "1.0.0",
+  "description": "Lucid administration console",
+  "author": "Lucid",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dev": "vite build && electron .",
+    "build": "node ../node_modules/electron/install.js && npm run typecheck && vite build && electron-builder --config builder.cjs --win nsis --x64 --publish never",
+    "release": "npm run build && node release.cjs",
+    "test": "node --test remote.test.mjs",
+    "test:ui": "vite build && node ui.test.mjs"
+  },
+  "dependencies": {
+    "ssh2": "1.17.0"
+  }
+}

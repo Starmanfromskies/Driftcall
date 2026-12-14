@@ -1,3 +1,11 @@
+# Lucid Admin 1.0.0 and Lucid 1.0.10 local validation
+
+On 14 December 2026 the Windows x64 builds passed both TypeScript checks, 57 root tests, two SSH tests and both local Chromium fixtures. A temporary HTTPS core, media gateway and simulated LiveKit signaling peer verified shared route selection, remote authorization, revocation after blocking and removal of the preferred host. The owner tests covered ordinary-session denial, non-owner denial, password replacement, suspension, role changes and loss of panel privileges after ownership transfer. The SSH fixture checked rejection before password authentication and byte delivery over a loopback connection. Generated Bash passed syntax checks. The simulated installer upload used a test manifest. The final signed artifacts were verified separately.
+
+The panel setup contains 121,957,974 bytes with SHA-256 `88310795a5128145f4d07ce6a77d26d51573cb70fc0fbb2718139467f96d81f1`. Its signed update uses the same full file. The 135,271,166-byte client setup has SHA-256 `39477330db5b68404e23631a778494e012db38e68977d2ebe03bade64fc175c6`. The 16,105,472-byte differential update reconstructed that client from versions 1.0.7, 1.0.8 and 1.0.9. Both update manifests passed Ed25519 verification and rejected cross-product substitution and altered sizes. The Windows binaries have no Authenticode signature.
+
+Pending checks include installation and restart in a separate Windows profile, an Ubuntu 24.04 deployment, production migration and rollback, publishing to a live update origin, hardware media, and a real two-network call. HTTPS latency is a connectivity estimate, not proof of an open media path. No production service or public release was changed during these checks.
+
 # Lucid Windows release 1.0.9 validation
 
 On 14 December 2026 the Windows x64 build passed TypeScript, formatting and 54 standard tests. The local browser fixture used real Web Audio nodes and simulated signaling to check the sound picker, volume, muted direct messages, incoming dismissal, outgoing answer, streams, mic toggles and leaving voice. Tests checked 18 distinct waveforms, peak levels and silent ends. The cues last 0.31 to 1.42 seconds before any ringing interval. Physical headsets, live two-person calls and system audio capture remain unverified for this change.
