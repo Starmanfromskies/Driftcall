@@ -1,14 +1,12 @@
 (() => {
   const REPO = 'Starmanfromskies/Lucid'
-  const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=8`
+  const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=6`
   const STORAGE_KEY = 'lucid.site.lang'
 
-  // Baked-in snapshot so downloads work immediately even if GitHub API is unreachable or rate-limited.
+  // Latest verified release snapshot so downloads work instantly even without GitHub API access.
   const FALLBACK_RELEASES = [
     {
       tag_name: 'v1.0.23',
-      published_at: '2026-12-14T21:21:09Z',
-      html_url: `https://github.com/${REPO}/releases/tag/v1.0.23`,
       assets: [
         {
           name: 'Lucid-Setup-1.0.23.exe',
@@ -20,28 +18,11 @@
           size: 24628224,
           browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.23/Lucid-Update-1.0.23.exe`,
         },
-        {
-          name: 'Lucid-Setup-1.0.23.exe.blockmap',
-          size: 152708,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.23/Lucid-Setup-1.0.23.exe.blockmap`,
-        },
       ],
     },
     {
       tag_name: 'v1.0.22',
-      published_at: '2026-12-14T20:31:45Z',
-      html_url: `https://github.com/${REPO}/releases/tag/v1.0.22`,
       assets: [
-        {
-          name: 'Lucid-Setup-1.0.22.exe',
-          size: 146404537,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.22/Lucid-Setup-1.0.22.exe`,
-        },
-        {
-          name: 'Lucid-Update-1.0.22.exe',
-          size: 24785408,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.22/Lucid-Update-1.0.22.exe`,
-        },
         {
           name: 'Lucid-1.0.22-linux-amd64.deb',
           size: 127181728,
@@ -59,60 +40,6 @@
         },
       ],
     },
-    {
-      tag_name: 'v1.0.21',
-      published_at: '2026-12-14T19:23:04Z',
-      html_url: `https://github.com/${REPO}/releases/tag/v1.0.21`,
-      assets: [
-        {
-          name: 'Lucid-Setup-1.0.21.exe',
-          size: 146402389,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.21/Lucid-Setup-1.0.21.exe`,
-        },
-        {
-          name: 'Lucid-Update-1.0.21.exe',
-          size: 25464320,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.21/Lucid-Update-1.0.21.exe`,
-        },
-        {
-          name: 'Lucid-1.0.21-linux-amd64.deb',
-          size: 127179712,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.21/Lucid-1.0.21-linux-amd64.deb`,
-        },
-        {
-          name: 'Lucid-1.0.21-linux-x86_64.AppImage',
-          size: 154700027,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.21/Lucid-1.0.21-linux-x86_64.AppImage`,
-        },
-      ],
-    },
-    {
-      tag_name: 'v1.0.20',
-      published_at: '2026-12-14T17:55:17Z',
-      html_url: `https://github.com/${REPO}/releases/tag/v1.0.20`,
-      assets: [
-        {
-          name: 'Lucid-Setup-1.0.20.exe',
-          size: 146398468,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.20/Lucid-Setup-1.0.20.exe`,
-        },
-        {
-          name: 'Lucid-Update-1.0.20.exe',
-          size: 25460224,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.20/Lucid-Update-1.0.20.exe`,
-        },
-        {
-          name: 'Lucid-1.0.20-linux-amd64.deb',
-          size: 127175468,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.20/Lucid-1.0.20-linux-amd64.deb`,
-        },
-        {
-          name: 'Lucid-1.0.20-linux-x86_64.AppImage',
-          size: 154700711,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.20/Lucid-1.0.20-linux-x86_64.AppImage`,
-        },
-      ],
-    },
   ]
 
   const I18N = {
@@ -122,7 +49,6 @@
         'لوسید (Lucid) یک اپلیکیشن دسکتاپ سریع و اختصاصی برای مکالمه صوتی با حذف نویز هوش مصنوعی، استریم صفحه تا 4K/60FPS، چت و انتقال فایل تا ۱ گیگابایت روی ویندوز و لینوکس است.',
       'nav.features': 'امکانات',
       'nav.download': 'دانلود',
-      'nav.versions': 'نسخه‌ها',
       'nav.faq': 'سوالات متداول',
       'nav.github': 'گیت‌هاب',
       'nav.cta': 'دانلود لوسید',
@@ -131,8 +57,8 @@
         'لوسید یک اپلیکیشن دسکتاپ سبک و اختصاصی برای ویس، ویدیو، اسکرین‌شیر تا 4K و چت خصوصی است — با حذف نویز عصبی روی سیستم شما، مسیریابی هوشمند رله و بدون نیاز به اشتراک پولی.',
       'hero.primaryWin': 'دانلود برای ویندوز (x64)',
       'hero.primaryLinux': 'دانلود برای لینوکس (.deb)',
-      'hero.secondaryCta': 'همه نسخه‌ها و لینوکس',
-      'hero.secondaryWin': 'همه نسخه‌ها و ویندوز',
+      'hero.secondaryCta': 'دانلود برای لینوکس',
+      'hero.secondaryWin': 'دانلود برای ویندوز',
       'hero.metaTrust': 'آپدیت درون‌برنامه‌ای امضاشده با Ed25519',
       'demo.label': 'فیلتر نویز میکروفون:',
       'demo.rnnoise': 'حذف نویز متعادل و کم‌مصرف در ۴۸ کیلوهرتز روی سیستم شما',
@@ -143,9 +69,9 @@
       'stats.files': 'ارسال فایل استریم‌شده بدون محدودیت',
       'stats.free': 'همه قابلیت‌ها، فریم‌ها و کیفیت‌ها رایگان',
       'download.kicker': 'دریافت مستقیم',
-      'download.title': 'دانلود لوسید برای دسکتاپ',
+      'download.title': 'دانلود آخرین نسخه لوسید',
       'download.subtitle':
-        'آخرین نسخه‌های رسمی مستقیم از GitHub Releases بارگذاری می‌شوند. همه آپدیت‌های بعدی درون خود برنامه به‌صورت خودکار و کم‌حجم نصب می‌شوند.',
+        'فایل‌های رسمی آخرین نسخه مستقیم از GitHub Releases بارگذاری می‌شوند. همه آپدیت‌های بعدی درون خود برنامه به‌صورت خودکار و کم‌حجم نصب می‌شوند.',
       'download.recommended': 'پیشنهادی برای سیستم شما',
       'download.win.title': 'ویندوز ۱۰ و ۱۱ (x64)',
       'download.win.desc':
@@ -194,13 +120,6 @@
       'start.s3.title': 'ورود به ویس و استریم',
       'start.s3.desc':
         'وارد Lounge شوید، میکروفون را با تست زنده تنظیم کنید و صفحه یا وب‌کم خود را با کیفیت بالا به اشتراک بگذارید.',
-      'versions.kicker': 'آرشیو رسمی',
-      'versions.title': 'نسخه‌ها و فایل‌های انتشار',
-      'versions.allLink': 'مشاهده همه در GitHub ↗',
-      'versions.loading': 'در حال دریافت آخرین نسخه‌ها از GitHub...',
-      'versions.live': 'به‌روزشده به‌صورت زنده از GitHub Releases',
-      'versions.cached': 'نمایش آخرین نسخه‌های ثبت‌شده (برای کل آرشیو GitHub را ببینید)',
-      'versions.latestBadge': 'جدیدترین',
       'faq.kicker': 'پاسخ به سوالات رایج',
       'faq.title': 'سوالات متداول',
       'faq.q1.q': 'چرا ویندوز هنگام اجرای فایل نصب هشدار SmartScreen نشان می‌دهد؟',
@@ -227,7 +146,6 @@
         'Lucid is a fast, private desktop app for Windows and Linux x64 featuring local neural noise cancellation, 4K/60 FPS screen sharing, smart relay routing, and 1 GB file transfers.',
       'nav.features': 'Features',
       'nav.download': 'Download',
-      'nav.versions': 'Releases',
       'nav.faq': 'FAQ',
       'nav.github': 'GitHub',
       'nav.cta': 'Download Lucid',
@@ -236,8 +154,8 @@
         'Lucid is a lightweight private desktop app for voice, video, up to 4K/60 FPS screen sharing, and chat — with local neural noise suppression, smart relay routing, and zero paywalls.',
       'hero.primaryWin': 'Download for Windows (x64)',
       'hero.primaryLinux': 'Download for Linux (.deb)',
-      'hero.secondaryCta': 'All downloads & Linux',
-      'hero.secondaryWin': 'All downloads & Windows',
+      'hero.secondaryCta': 'Download for Linux',
+      'hero.secondaryWin': 'Download for Windows',
       'hero.metaTrust': 'Ed25519-signed differential in-app updates',
       'demo.label': 'Mic noise filter:',
       'demo.rnnoise': 'Balanced low-CPU 48 kHz speech noise suppression on your PC',
@@ -248,7 +166,7 @@
       'stats.files': 'Streamed file transfers without compression',
       'stats.free': 'Every frame, theme and bitrate unlocked',
       'download.kicker': 'Direct Downloads',
-      'download.title': 'Download Lucid for desktop',
+      'download.title': 'Download the latest Lucid',
       'download.subtitle':
         'Official installers are fetched live from GitHub Releases. Future updates install cleanly inside Lucid with compact signed downloads.',
       'download.recommended': 'Recommended for your OS',
@@ -299,13 +217,6 @@
       'start.s3.title': 'Join voice & share',
       'start.s3.desc':
         'Hop into Lounge, preview your mic with live before/after noise filtering, and stream in Sharp HD.',
-      'versions.kicker': 'Official Archive',
-      'versions.title': 'Releases & downloads',
-      'versions.allLink': 'View all on GitHub ↗',
-      'versions.loading': 'Fetching latest releases from GitHub...',
-      'versions.live': 'Live from GitHub Releases',
-      'versions.cached': 'Showing verified release snapshot (visit GitHub for full history)',
-      'versions.latestBadge': 'Latest',
       'faq.kicker': 'Common Questions',
       'faq.title': 'Frequently asked questions',
       'faq.q1.q': 'Why does Windows SmartScreen warn on the first install?',
@@ -337,7 +248,6 @@
   let lang = detectInitialLang()
   let currentMode = 'dfn3'
   let releases = FALLBACK_RELEASES
-  let releaseStatusKey = 'versions.loading'
   const isLinux = /linux/i.test(navigator.userAgent || '') && !/android/i.test(navigator.userAgent || '')
 
   function detectInitialLang() {
@@ -361,7 +271,7 @@
       const parsed = new URL(url)
       if (parsed.protocol === 'https:' && parsed.hostname === 'github.com') return parsed.href
     } catch {}
-    return `https://github.com/${REPO}/releases`
+    return `https://github.com/${REPO}/releases/latest`
   }
 
   function findLatestForPlatform(list) {
@@ -410,7 +320,6 @@
     const badgeEl = document.querySelector('[data-i18n="hero.badge"]')
     if (badgeEl) badgeEl.textContent = dict.badgeText(topVersion)
 
-    // Windows download card
     if (winRelease && winSetup) {
       const winVer = document.getElementById('win-version-line')
       if (winVer) winVer.textContent = `${winRelease.tag_name} · Windows x64`
@@ -429,7 +338,6 @@
       }
     }
 
-    // Linux download card
     if (linuxRelease) {
       const linuxVer = document.getElementById('linux-version-line')
       if (linuxVer) linuxVer.textContent = `${linuxRelease.tag_name} · Debian / Ubuntu & AppImage`
@@ -453,7 +361,6 @@
       }
     }
 
-    // Hero primary CTA & OS highlighting
     const heroBtn = document.getElementById('hero-download')
     const heroLabel = document.getElementById('hero-download-label')
     const heroSec = document.querySelector('[data-i18n="hero.secondaryCta"]')
@@ -482,83 +389,6 @@
       linuxCard?.classList.remove('featured')
       linuxBadge?.classList.add('hidden')
     }
-
-    renderReleaseArchive()
-  }
-
-  function renderReleaseArchive() {
-    const statusEl = document.getElementById('release-status')
-    const listEl = document.getElementById('release-list')
-    if (!listEl) return
-    const dict = I18N[lang]
-    if (statusEl) statusEl.textContent = dict[releaseStatusKey] || ''
-
-    listEl.textContent = ''
-    const dateFormatter = new Intl.DateTimeFormat(lang === 'fa' ? 'fa-IR' : 'en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    })
-
-    releases.slice(0, 6).forEach((rel, idx) => {
-      const assets = (rel.assets || []).filter(
-        (a) =>
-          /\.(exe|deb|AppImage)$/i.test(a.name) ||
-          /SHA256SUMS\.txt$/i.test(a.name),
-      )
-      if (!assets.length) return
-
-      const row = document.createElement('article')
-      row.className = 'release-row'
-
-      const top = document.createElement('div')
-      top.className = 'release-top'
-
-      const tagWrap = document.createElement('div')
-      tagWrap.className = 'release-tag-wrap'
-
-      const tagLink = document.createElement('a')
-      tagLink.className = 'release-tag'
-      tagLink.href = safeGitHubUrl(rel.html_url || `https://github.com/${REPO}/releases/tag/${rel.tag_name}`)
-      tagLink.target = '_blank'
-      tagLink.rel = 'noopener noreferrer'
-      tagLink.textContent = rel.tag_name
-      tagWrap.appendChild(tagLink)
-
-      if (idx === 0) {
-        const latestBadge = document.createElement('span')
-        latestBadge.className = 'release-latest'
-        latestBadge.textContent = dict['versions.latestBadge']
-        tagWrap.appendChild(latestBadge)
-      }
-
-      const dateEl = document.createElement('span')
-      dateEl.className = 'release-date'
-      if (rel.published_at) {
-        const d = new Date(rel.published_at)
-        if (!Number.isNaN(d.getTime())) dateEl.textContent = dateFormatter.format(d)
-      }
-
-      top.append(tagWrap, dateEl)
-
-      const chips = document.createElement('div')
-      chips.className = 'asset-chips'
-      for (const asset of assets) {
-        const chip = document.createElement('a')
-        chip.className = 'asset-chip'
-        chip.href = safeGitHubUrl(asset.browser_download_url)
-        chip.append(document.createTextNode(asset.name))
-        if (asset.size) {
-          const size = document.createElement('small')
-          size.textContent = formatBytes(asset.size)
-          chip.appendChild(size)
-        }
-        chips.appendChild(chip)
-      }
-
-      row.append(top, chips)
-      listEl.appendChild(row)
-    })
   }
 
   function applyLanguage(nextLang) {
@@ -602,7 +432,17 @@
     })
   }
 
-  // Event bindings
+  // Cursor-tracking specular highlight on Liquid Glass surfaces
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.querySelectorAll('.glass-surface').forEach((el) => {
+      el.addEventListener('pointermove', (e) => {
+        const rect = el.getBoundingClientRect()
+        el.style.setProperty('--mx', `${Math.round(e.clientX - rect.left)}px`)
+        el.style.setProperty('--my', `${Math.round(e.clientY - rect.top)}px`)
+      })
+    })
+  }
+
   document.querySelectorAll('.lang-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyLanguage(btn.getAttribute('data-lang')))
   })
@@ -625,10 +465,8 @@
     })
   }
 
-  // Initial render with baked-in latest snapshot
   applyLanguage(lang)
 
-  // Live refresh from GitHub Releases
   fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
     .then((res) => {
       if (!res.ok) throw new Error('HTTP ' + res.status)
@@ -640,14 +478,8 @@
         : []
       if (clean.length) {
         releases = clean
-        releaseStatusKey = 'versions.live'
-      } else {
-        releaseStatusKey = 'versions.cached'
+        applyReleases()
       }
-      applyReleases()
     })
-    .catch(() => {
-      releaseStatusKey = 'versions.cached'
-      renderReleaseArchive()
-    })
+    .catch(() => {})
 })()

@@ -30,13 +30,11 @@ xvfb-run -a node_modules/electron/dist/electron tests/audio-smoke.cjs --packaged
 
 Copy both packages and checksums to the signing workstation's release/ directory. Run `npm run sign:linux` with the release key outside the checkout. Upload all four Linux files including Lucid-1.0.23-linux-update.json to the matching GitHub version tag. Future versions must substitute their own version in every filename. Without a matching manifest the client skips that release. For rollback, quit Lucid and reinstall a previously verified package or restore the earlier AppImage. The Linux profile lives in `$XDG_CONFIG_HOME/lucid` or `~/.config/lucid`. Keep a backup before downgrading.
 
-## Lucid Admin and call routing
+## Call routing
 
-Install the separate **Lucid Admin** Windows app and sign in with the account that owns the first community. Accounts controls access, names, sessions, memberships, boosts and VIP. Communities manages invites and channels. Servers shows health, traffic, memory, disk and active rooms. Lucid Admin 1.0.2 includes automatic port selection, service recovery, an SSH key guide and a live installation log in **Servers → Add server**. Use Lucid 1.0.11 or newer for media gateways using a custom port. See [deployment and rollback](ops/README.md#lucid-admin-and-call-servers) before upgrading an existing core.
+Under **Server settings → Call server**, owners and admins can prefer a location or choose Automatic. The listed milliseconds measure HTTPS reachability from this PC. During a call, the dock measures the actual media connection. Lucid tests the direct path and registered gateways before sign-in. It prefers a responsive low-latency path and keeps the current one through small changes. This works with VPNs without collecting location or detecting VPN software. When relaying, the title bar identifies the gateway and the Iran core. The voice header identifies relayed media separately.
 
-Under **Server settings → Call server**, owners and admins can prefer a location or choose Automatic. The listed milliseconds measure HTTPS reachability from this PC. During a call, the dock measures the actual media connection. Lucid 1.0.21 tests the direct path and registered gateways before sign-in. It prefers a responsive low-latency path and keeps the current one through small changes. This works with VPNs without collecting location or detecting VPN software. When relaying, the title bar identifies the gateway and the Iran core. The voice header identifies relayed media separately.
-
-Automatic calls on the upgraded service use a shared core room. Participants can use different relays for voice, video and streams. A reachable manually selected call server can still host the room. Install the core and gateway updates before relying on relays. See [rollout and tests](ops/README.md#relay-rollout).
+Automatic calls use a shared core room. Participants can use different relays for voice, video and streams. A reachable manually selected call server can still host the room.
 
 ## Join a group
 

@@ -4,8 +4,8 @@ Static bilingual landing page for **Lucid** — Persian (RTL) by default with in
 
 ## Files
 
-- `index.html` — Semantic page layout (Hero + interactive app preview, Windows/Linux Download Hub, Feature Bento Grid, Quick Start, Release Archive, FAQ).
-- `styles.css` — Lucid dark palette (`#0e0f13` / `#14161c` / `#b5f369` Clearwave accent), RTL/LTR responsive styling, reduced-motion support.
+- `index.html` — Semantic page layout (Hero + interactive app preview, Windows/Linux Download Hub, Feature Bento Grid, Quick Start, FAQ).
+- `styles.css` — Lucid Liquid Glass dark palette (`#090b10` + translucent frosted glass + `#b5f369` Clearwave accent), RTL/LTR responsive styling, reduced-motion support.
 - `app.js` — Bilingual `fa` (default) / `en` switching (`localStorage` + `?lang=fa|en`), OS detection, live GitHub Releases fetch with baked-in fallback snapshot, and interactive noise-filter showcase.
 - `favicon.svg` — Lucid Clearwave icon.
 

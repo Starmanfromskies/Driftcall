@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#0b0d12" />
     <title>لوسید — ویس شفاف، استریم روان و چت خصوصی برای دوستان</title>
     <meta
       name="description"
@@ -26,13 +26,18 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="ambient" aria-hidden="true"></div>
+    <div class="liquid-bg" aria-hidden="true">
+      <span class="orb orb-1"></span>
+      <span class="orb orb-2"></span>
+      <span class="orb orb-3"></span>
+      <span class="orb orb-4"></span>
+    </div>
 
     <header class="nav-wrap">
-      <nav class="nav container" aria-label="Primary navigation">
+      <nav class="nav glass-pill container" aria-label="Primary navigation">
         <a class="brand" href="#top">
           <span class="brand-mark" aria-hidden="true">
-            <svg class="clearwave" viewBox="0 0 100 100" width="24" height="24" fill="currentColor">
+            <svg class="clearwave" viewBox="0 0 100 100" width="22" height="22" fill="currentColor">
               <rect class="bar b1" x="22" y="21" width="10" height="58" rx="5" />
               <rect class="bar b2" x="37" y="33" width="10" height="34" rx="5" />
               <rect class="bar b3" x="52" y="26" width="10" height="48" rx="5" />
@@ -44,9 +49,8 @@
         </a>
 
         <div class="nav-links" id="nav-links">
-          <a href="#features" data-i18n="nav.features">امکانات</a>
           <a href="#download" data-i18n="nav.download">دانلود</a>
-          <a href="#versions" data-i18n="nav.versions">نسخه‌ها</a>
+          <a href="#features" data-i18n="nav.features">امکانات</a>
           <a href="#faq" data-i18n="nav.faq">سوالات متداول</a>
           <a
             href="https://github.com/Starmanfromskies/Lucid"
@@ -71,7 +75,7 @@
       <!-- HERO -->
       <section class="hero container">
         <div class="hero-copy">
-          <div class="eyebrow">
+          <div class="eyebrow glass-chip">
             <span class="pulse-dot" aria-hidden="true"></span>
             <span data-i18n="hero.badge">نسخه ۱.۰.۲۳ منتشر شد · ویندوز و لینوکس x64</span>
           </div>
@@ -92,11 +96,11 @@
               </svg>
               <span id="hero-download-label" data-i18n="hero.primaryCta">دانلود برای ویندوز (x64)</span>
             </a>
-            <a class="btn btn-ghost btn-lg" href="#download" data-i18n="hero.secondaryCta">همه نسخه‌ها و لینوکس</a>
+            <a class="btn btn-glass btn-lg" href="#download" data-i18n="hero.secondaryCta">دانلود برای لینوکس</a>
           </div>
 
           <div class="hero-meta">
-            <span id="hero-file-meta">Lucid-Setup-1.0.23.exe · 146.4 MB</span>
+            <span id="hero-file-meta">Lucid-Setup-1.0.23.exe · 139.6 MB</span>
             <span class="dot" aria-hidden="true">•</span>
             <span data-i18n="hero.metaTrust">آپدیت درون‌برنامه‌ای امضاشده با Ed25519</span>
           </div>
@@ -104,7 +108,7 @@
 
         <!-- INTERACTIVE APP PREVIEW -->
         <div class="hero-stage" aria-label="Lucid desktop interface preview">
-          <div class="app-window" dir="ltr">
+          <div class="app-window glass-surface" dir="ltr">
             <div class="app-titlebar">
               <div class="app-title-left">
                 <svg class="clearwave sm" viewBox="0 0 100 100" width="16" height="16" fill="currentColor" aria-hidden="true">
@@ -183,7 +187,7 @@
                     </div>
                     <div class="stream-caption">
                       <strong id="demo-mode-title">DeepFilterNet 3 · Full band</strong>
-                      <small id="demo-mode-desc" dir="auto" data-i18n="demo.dfn3">48 kHz local neural speech isolation + Chrome-wide AEC</small>
+                      <small id="demo-mode-desc" dir="auto" data-i18n="demo.dfn3">مدل تمام‌باند DeepFilterNet 3 (۴۸ کیلوهرتز) + حذف اکوی Chrome-wide</small>
                     </div>
                   </div>
                 </div>
@@ -203,7 +207,7 @@
       </section>
 
       <!-- METRICS STRIP -->
-      <section class="stats-strip container" aria-label="Highlights">
+      <section class="stats-strip glass-surface container" aria-label="Highlights">
         <div class="stat-item">
           <strong>48 kHz</strong>
           <span data-i18n="stats.audio">پردازش صدای عصبی + حذف اکو</span>
@@ -226,15 +230,15 @@
       <section id="download" class="section container">
         <div class="section-head">
           <span class="section-kicker" data-i18n="download.kicker">دریافت مستقیم</span>
-          <h2 data-i18n="download.title">دانلود لوسید برای دسکتاپ</h2>
+          <h2 data-i18n="download.title">دانلود آخرین نسخه لوسید</h2>
           <p data-i18n="download.subtitle">
-            آخرین نسخه‌های رسمی مستقیم از GitHub Releases بارگذاری می‌شوند. همه آپدیت‌های بعدی درون خود برنامه به‌صورت خودکار و کم‌حجم نصب می‌شوند.
+            فایل‌های رسمی آخرین نسخه مستقیم از GitHub Releases بارگذاری می‌شوند. همه آپدیت‌های بعدی درون خود برنامه به‌صورت خودکار و کم‌حجم نصب می‌شوند.
           </p>
         </div>
 
         <div class="download-grid">
           <!-- WINDOWS CARD -->
-          <article class="dl-card" id="card-windows">
+          <article class="dl-card glass-surface" id="card-windows">
             <div class="dl-card-top">
               <div class="os-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
@@ -257,11 +261,11 @@
             <div class="dl-buttons">
               <a class="btn btn-primary btn-block" id="dl-win-full" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.23/Lucid-Setup-1.0.23.exe">
                 <span data-i18n="download.win.full">دانلود فایل نصب کامل (.exe)</span>
-                <small id="dl-win-full-size">146.4 MB</small>
+                <small id="dl-win-full-size">139.6 MB</small>
               </a>
-              <a class="btn btn-secondary btn-block" id="dl-win-update" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.23/Lucid-Update-1.0.23.exe">
+              <a class="btn btn-glass btn-block" id="dl-win-update" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.23/Lucid-Update-1.0.23.exe">
                 <span data-i18n="download.win.compact">آپدیتر کم‌حجم (برای کاربران فعلی)</span>
-                <small id="dl-win-update-size">24.6 MB</small>
+                <small id="dl-win-update-size">23.5 MB</small>
               </a>
             </div>
 
@@ -272,7 +276,7 @@
           </article>
 
           <!-- LINUX CARD -->
-          <article class="dl-card" id="card-linux">
+          <article class="dl-card glass-surface" id="card-linux">
             <div class="dl-card-top">
               <div class="os-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -298,11 +302,11 @@
             <div class="dl-buttons">
               <a class="btn btn-primary btn-block" id="dl-linux-deb" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.22/Lucid-1.0.22-linux-amd64.deb">
                 <span data-i18n="download.linux.deb">بسته Debian / Ubuntu (.deb)</span>
-                <small id="dl-linux-deb-size">127.2 MB</small>
+                <small id="dl-linux-deb-size">121.3 MB</small>
               </a>
-              <a class="btn btn-secondary btn-block" id="dl-linux-appimage" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.22/Lucid-1.0.22-linux-x86_64.AppImage">
+              <a class="btn btn-glass btn-block" id="dl-linux-appimage" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.22/Lucid-1.0.22-linux-x86_64.AppImage">
                 <span data-i18n="download.linux.appimage">فایل مستقل AppImage</span>
-                <small id="dl-linux-appimage-size">154.7 MB</small>
+                <small id="dl-linux-appimage-size">147.5 MB</small>
               </a>
             </div>
 
@@ -331,7 +335,7 @@
         </div>
 
         <div class="bento">
-          <article class="bento-card span-2">
+          <article class="bento-card glass-surface span-2">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
@@ -352,7 +356,7 @@
             </div>
           </article>
 
-          <article class="bento-card">
+          <article class="bento-card glass-surface">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="2" y="3" width="20" height="14" rx="2" />
@@ -366,7 +370,7 @@
             </p>
           </article>
 
-          <article class="bento-card">
+          <article class="bento-card glass-surface">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="6" cy="19" r="3" />
@@ -380,7 +384,7 @@
             </p>
           </article>
 
-          <article class="bento-card">
+          <article class="bento-card glass-surface">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8-4.9-3.6h6.1z" />
@@ -392,7 +396,7 @@
             </p>
           </article>
 
-          <article class="bento-card">
+          <article class="bento-card glass-surface">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -404,7 +408,7 @@
             </p>
           </article>
 
-          <article class="bento-card">
+          <article class="bento-card glass-surface">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -426,21 +430,21 @@
         </div>
 
         <div class="steps-grid">
-          <div class="step-card">
+          <div class="step-card glass-surface">
             <span class="step-num">01</span>
             <h3 data-i18n="start.s1.title">دانلود و نصب</h3>
             <p data-i18n="start.s1.desc">
               فایل نصب ویندوز یا بسته لینوکس را دانلود و اجرا کنید. روی ویندوز با یک کلیک بدون نیاز به تنظیم اضافه نصب می‌شود.
             </p>
           </div>
-          <div class="step-card">
+          <div class="step-card glass-surface">
             <span class="step-num">02</span>
             <h3 data-i18n="start.s2.title">ساخت حساب با کد دعوت</h3>
             <p data-i18n="start.s2.desc">
               گزینه Create account را بزنید و کد دعوتی که از دوستانتان گرفته‌اید وارد کنید تا مستقیم عضو سرور شوید.
             </p>
           </div>
-          <div class="step-card">
+          <div class="step-card glass-surface">
             <span class="step-num">03</span>
             <h3 data-i18n="start.s3.title">ورود به ویس و استریم</h3>
             <p data-i18n="start.s3.desc">
@@ -448,29 +452,6 @@
             </p>
           </div>
         </div>
-      </section>
-
-      <!-- ALL VERSIONS / RELEASES ARCHIVE -->
-      <section id="versions" class="section container">
-        <div class="section-head row-head">
-          <div>
-            <span class="section-kicker" data-i18n="versions.kicker">آرشیو رسمی</span>
-            <h2 data-i18n="versions.title">نسخه‌ها و فایل‌های انتشار</h2>
-          </div>
-          <a
-            class="btn btn-ghost btn-sm"
-            href="https://github.com/Starmanfromskies/Lucid/releases"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-i18n="versions.allLink"
-            >مشاهده همه در GitHub ↗</a
-          >
-        </div>
-
-        <div class="release-status" id="release-status" data-i18n="versions.loading">
-          در حال دریافت آخرین نسخه‌ها از GitHub...
-        </div>
-        <div class="release-list" id="release-list"></div>
       </section>
 
       <!-- FAQ -->
@@ -481,31 +462,31 @@
         </div>
 
         <div class="faq-list">
-          <details class="faq-item">
+          <details class="faq-item glass-surface">
             <summary data-i18n="faq.q1.q">چرا ویندوز هنگام اجرای فایل نصب هشدار SmartScreen نشان می‌دهد؟</summary>
             <p data-i18n="faq.q1.a">
               نسخه ویندوز لوسید گواهی تجاری Authenticode ندارد؛ روی «More info» و سپس «Run anyway» کلیک کنید. آپدیت‌های درون‌برنامه‌ای لوسید به‌طور جداگانه با کلید Ed25519 و هش SHA-256 بررسی و تایید می‌شوند.
             </p>
           </details>
-          <details class="faq-item">
+          <details class="faq-item glass-surface">
             <summary data-i18n="faq.q2.q">فرق فایل نصب کامل (Setup) با فایل آپدیت (Update) در ویندوز چیست؟</summary>
             <p data-i18n="faq.q2.a">
               برای نصب اول حتماً فایل کامل Lucid-Setup را دانلود کنید. فایل کم‌حجم Lucid-Update (حدود ۲۵ مگابایت) فقط تغییرات نسخه جدید نسبت به نسخه‌های قبلی نصب‌شده روی سیستم شما را دارد.
             </p>
           </details>
-          <details class="faq-item">
+          <details class="faq-item glass-surface">
             <summary data-i18n="faq.q3.q">چطور می‌توانم عضو سرور شوم؟ آیا نیاز به ایمیل یا شماره تلفن هست؟</summary>
             <p data-i18n="faq.q3.a">
               خیر. لوسید مخصوص گروه‌های خصوصی دوستان است؛ فقط با یک نام کاربری، رمز عبور و کد دعوت از یکی از اعضای سرور می‌توانید ثبت‌نام کنید.
             </p>
           </details>
-          <details class="faq-item">
+          <details class="faq-item glass-surface">
             <summary data-i18n="faq.q4.q">روی لینوکس نسخه .deb بهتر است یا AppImage؟</summary>
             <p data-i18n="faq.q4.a">
               روی اوبونتو و دبیان، بسته .deb راحت‌تر و سازگارتر است (بدون نیاز به FUSE 2). روی سایر توزیع‌ها می‌توانید از AppImage استفاده کنید. هر دو از نسخه ۱.۰.۲۲ به بعد از آپدیت امضاشده درون‌برنامه‌ای پشتیبانی می‌کنند.
             </p>
           </details>
-          <details class="faq-item">
+          <details class="faq-item glass-surface">
             <summary data-i18n="faq.q5.q">آیا هنگام اختلال اینترنت یا با VPN هم کار می‌کند؟</summary>
             <p data-i18n="faq.q5.a">
               بله. لوسید به‌صورت خودکار مسیر مستقیم و گیت‌وی‌های رله تاییدشده را تست می‌کند و کم‌تاخیرترین مسیر پایدار را انتخاب می‌کند؛ بدون جمع‌آوری موقعیت مکانی و بدون قطع تماس هنگام تغییر مسیرهای جدید.
@@ -534,9 +515,8 @@
       <div class="footer-links">
         <a href="#download" data-i18n="nav.download">دانلود</a>
         <a href="#features" data-i18n="nav.features">امکانات</a>
-        <a href="#versions" data-i18n="nav.versions">نسخه‌ها</a>
+        <a href="#faq" data-i18n="nav.faq">سوالات متداول</a>
         <a href="https://github.com/Starmanfromskies/Lucid" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/Starmanfromskies/Lucid/releases" target="_blank" rel="noopener noreferrer">Releases</a>
       </div>
     </footer>
 
