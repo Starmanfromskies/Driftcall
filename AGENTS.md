@@ -13,6 +13,7 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Area | Entry points |
 | --- | --- |
 | Sign-in, title bar and navigation | [src/main.tsx](src/main.tsx), [src/Workspace.tsx](src/Workspace.tsx), [src/app.css](src/app.css) |
+| Launch animation and initial readiness | [desktop/launch.cjs](desktop/launch.cjs), [src/Launch.tsx](src/Launch.tsx), [src/launch.css](src/launch.css), [src/launchPhrases.ts](src/launchPhrases.ts), [tests/launch.test.mjs](tests/launch.test.mjs) |
 | Settings and local state | [src/Settings.tsx](src/Settings.tsx), [src/VoiceSettings.tsx](src/VoiceSettings.tsx), [src/preferences.ts](src/preferences.ts), [src/callState.ts](src/callState.ts), [src/updates.ts](src/updates.ts), [desktop/settings.cjs](desktop/settings.cjs) |
 | State and network protocol | [src/model.ts](src/model.ts), [src/api.ts](src/api.ts), [server/index.mjs](server/index.mjs), [server/store.mjs](server/store.mjs) |
 | Server and channel quality | [src/ServerSettings.tsx](src/ServerSettings.tsx), [src/ChannelSettings.tsx](src/ChannelSettings.tsx), [src/StreamQualityFields.tsx](src/StreamQualityFields.tsx), [server/customization.mjs](server/customization.mjs) |
@@ -54,6 +55,7 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 - Keep saved cosmetic IDs and palette indexes stable. Uploaded banners take priority over scenes. A blocked DM retains readable history. The server enforces the block.
 - The voice bitrate follows the active call's server. A missing channel rate or stored zero selects the server default. Dedicated channel overrides stay separate. Screen-share defaults are captured when the picker opens. Device choices and system audio stay local.
 - The tray keeps calls and streams running when the window closes. Installing an update restarts the client.
+- Lucid 1.0.12 uses one native window. Only visible launches get the intro bridge. Count five seconds from the first committed sign-in screen, workspace without a channel, initial message history or recoverable error. Hidden login and tray restore skip the intro. Keep the renderer mounted across expansion.
 - Local event sounds use Web Audio on the saved output. LiveKit membership and screen publications drive voice cues. DM presence drives incoming calls. Keep these cues separate from shared soundboard clips, manual mute separate from push-to-talk edges, and native Windows notification audio silent.
 - Keep earlier full installers and block maps in `release/` for differential builds. GitHub uses the full setup. The signed in-app payload in `release/updates/` may have the same filename but different bytes. See [desktop updates](ops/README.md#desktop-updates).
 - Tenor runs in a separate Electron session. An explicit send uploads the chosen GIF as a chat attachment. The local library works independently.

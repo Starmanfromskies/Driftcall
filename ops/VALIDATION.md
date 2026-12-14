@@ -1,3 +1,11 @@
+# Lucid 1.0.12
+
+On 14 December 2026 Windows x64 passed type checking, formatting, 62 standard tests and the local Chromium suite. The UI fixture held the first message request open, checked that the splash stayed in its loading phase and measured 5,118 ms from releasing the response to the resize request. It also checked the rotating line and input lock.
+
+An isolated Electron launch used the built renderer, a fresh profile and no live account. One window changed from 420 × 310 to 1260 × 824 with 36 resize events, keeping the same center on a 2560 × 1392 work area. The minimum size returned to 1000 × 660. A second run with `--hidden` stayed invisible with zero resize events. Small and negative-origin work areas and reduced motion were tested in code. Physical multi-monitor setups were not tested.
+
+The 14,860,288-byte signed update reconstructed the 135,273,238-byte full installer from 1.0.9, 1.0.10 and 1.0.11. The installer SHA-256 is `75a1eb92d18d5daab5b6baadfe928386da24632b3520ec0ce178872df99abe3d`.
+
 # Lucid Admin 1.0.1 and Lucid 1.0.11
 
 Windows x64 passed both TypeScript checks, all 59 client/server and publishing tests, three admin tests and both local UI fixtures. An HTTPS fixture tested a real certificate with a custom URI port, legacy fallback and rejection of an invalid port or hostname. Loopback SSH tested host validation, denied password login, encrypted Ed25519 login and a distinct sudo prompt. The panel fixture tested the guide and a retry. The packaged scripts and port helper matched source. The client update reconstructed the full installer from 1.0.8, 1.0.9 and 1.0.10.

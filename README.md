@@ -1,8 +1,10 @@
 # Lucid (project name driftcall)
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.11 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.12 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 [Download Lucid for Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
+
+On a visible launch, Lucid opens in a small window with the Clearwave logo and a shuffled selection of 53 phrases. Once the sign-in screen or your first conversation is ready, the progress bar fills for five seconds. The same window then expands to show the app. Windows reduced motion skips the animated resize. Starting hidden at login and reopening from the tray skip the intro.
 
 The four Clearwave bars beside a member's name move when you hear them speaking in your call. Red dots indicate a muted microphone. The Windows tray icon follows your own microphone, including when you hide the window. It returns to your selected icon after you leave. Reduced motion keeps the bars still.
 

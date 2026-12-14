@@ -18,6 +18,7 @@ import {
   watchUpdateProgress,
 } from './updates'
 import Workspace from './Workspace'
+import { Launch, useLaunchReady } from './Launch'
 const bridge = window.drift
 function Art() {
   return (
@@ -251,20 +252,25 @@ export function App() {
     [version, setVersion] = useState(''),
     [invite, setInvite] = useState('')
   const [closeToTray, setCloseToTray] = useState(true)
+  const [initFailed, setInitFailed] = useState(false)
+  useLaunchReady(initFailed || (!!version && !token))
   function clear() {
     setToken('')
     session('')
     void bridge.session('')
   }
   useEffect(() => {
-    bridge.init().then((info) => {
-      setInvite(info.invite)
-      setToken(info.token)
-      session(info.token)
-      setVersion(info.version)
-      setAppVersion(info.version)
-      void checkForUpdates(false)
-    })
+    bridge.init().then(
+      (info) => {
+        setInvite(info.invite)
+        setToken(info.token)
+        session(info.token)
+        setVersion(info.version)
+        setAppVersion(info.version)
+        void checkForUpdates(false)
+      },
+      () => setInitFailed(true),
+    )
     if (typeof bridge.appSettings === 'function')
       bridge.appSettings().then(
         (settings) => setCloseToTray(settings.closeToTray !== false),
@@ -297,6 +303,14 @@ export function App() {
           </button>
         ))}
       </header>
+      {initFailed && (
+        <div className="loading">
+          Could not open Lucid.
+          <button className="primary" onClick={() => location.reload()}>
+            Retry
+          </button>
+        </div>
+      )}
       {version &&
         (token ? (
           <Workspace token={token} logout={clear} />
@@ -314,4 +328,8 @@ export function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <Launch>
+    <App />
+  </Launch>,
+)

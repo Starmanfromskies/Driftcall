@@ -4,6 +4,7 @@ const invoke =
   (...args) =>
     ipc.invoke(name, ...args)
 contextBridge.exposeInMainWorld('drift', {
+  expand: process.argv.includes('--lucid-intro') ? invoke('expand') : undefined,
   ...Object.fromEntries(
     [
       'init',

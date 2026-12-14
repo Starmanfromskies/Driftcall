@@ -1,4 +1,5 @@
 import { Clearwave } from './Clearwave'
+import { useLaunchReady } from './Launch'
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import {
   Ban,
@@ -552,6 +553,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     invalid('')
     mark(false)
   }
+  useLaunchReady(!!error || (!!me && (!active || watch)))
   if (!state || !me)
     return (
       <div className="loading">

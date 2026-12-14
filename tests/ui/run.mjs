@@ -56,6 +56,27 @@ try {
       await page.screenshot({ path: join(process.env.DRIFTCALL_SCREENSHOTS, name + '.png') })
   }
   const url = origin + '/tests/ui/index.html'
+  await page.setViewportSize({ width: 420, height: 310 })
+  await page.goto(url + '?intro')
+  await page.waitForFunction(() => window.__harness.showMessages)
+  assert.equal(await $('.launch').getAttribute('data-phase'), 'loading')
+  assert.equal(await $('#root').evaluate((el) => el.inert), true)
+  await page.waitForTimeout(650)
+  const released = await page.evaluate(() => {
+    window.__harness.showMessages()
+    return performance.now()
+  })
+  await $('.launch[data-phase="ready"]').waitFor()
+  const first = await $('.launch-phrase').innerText()
+  await page.waitForFunction((text) => document.querySelector('.launch-phrase')?.innerText !== text, first)
+  await page.waitForTimeout(550)
+  await shot('launch')
+  await $('.launch').waitFor({ state: 'detached', timeout: 7500 })
+  const delay = (await page.evaluate(() => window.__harness.expanded)) - released
+  assert.ok(delay >= 4990 && delay < 7500, 'Delay after initial history in ms ' + delay)
+  assert.equal(await $('#root').evaluate((el) => el.inert), false)
+  console.log('Launch hold after initial history', Math.round(delay), 'ms')
+  await page.setViewportSize({ width: 1000, height: 660 })
   await page.goto(url)
   await $('.dc-row').first().waitFor()
   const indicators = $('.roster .member-name .clearwave')

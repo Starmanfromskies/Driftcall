@@ -13,6 +13,7 @@ const {
   Menu,
   nativeImage,
   systemPreferences,
+  screen,
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -21,6 +22,7 @@ const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
 const { trayAnimator } = require('./tray.cjs')
+const { compact, normal, minimum, expandWindow } = require('./launch.cjs')
 const network = require('./network.cjs')
 app.setName('Lucid')
 // Keep the existing account, preferences, Chromium storage and single-instance lock.
@@ -135,17 +137,18 @@ async function start() {
     if (!choice || req.frame !== win.webContents.mainFrame) return done({})
     done({ video: choice.source, ...(choice.audio && req.audioRequested ? { audio: 'loopback' } : {}) })
   })
+  const startHidden = appSettings.launchedHidden(process.argv)
   win = new BrowserWindow({
     title: 'Lucid',
-    width: 1260,
-    height: 824,
-    minWidth: 1000,
-    minHeight: 660,
+    ...(startHidden
+      ? { ...normal, minWidth: minimum.width, minHeight: minimum.height }
+      : { ...compact, resizable: false, maximizable: false }),
     frame: false,
     show: false,
     backgroundColor: '#141519',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
+      additionalArguments: startHidden ? [] : ['--lucid-intro'],
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -172,7 +175,6 @@ async function start() {
     else app.quit()
   })
   // A sign-in launch with --hidden stays in the tray until the user opens it.
-  const startHidden = appSettings.launchedHidden(process.argv)
   win.once('ready-to-show', () => {
     if (!startHidden) win.show()
   })
@@ -187,6 +189,15 @@ async function start() {
     ipcMain.on(name, (event, ...args) => {
       if (trusted(event)) fn(...args)
     })
+  let expansion
+  handle('expand', () => {
+    if (startHidden) return
+    return (expansion ??= expandWindow(
+      win,
+      screen,
+      systemPreferences.getAnimationSettings().prefersReducedMotion,
+    ))
+  })
   on('tray-state', (state) => updateTray(state && typeof state === 'object' ? state : {}))
   const loginItem = (values) =>
     appSettings.loginItem(values, {

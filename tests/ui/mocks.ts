@@ -179,6 +179,9 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   let result: any = {}
   if (action === 'state') result = state
   else if (action === 'messages') {
+    if (location.search === '?intro') {
+      await new Promise((resolve) => ((window as any).__harness.showMessages = resolve))
+    }
     const matches = messages.filter(
       (m) =>
         m.channelId === body.channelId &&
@@ -231,6 +234,12 @@ class FakeSocket extends EventTarget {
 ;(window as any).WebSocket = FakeSocket
 let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
 ;(window as any).drift = {
+  expand:
+    location.search === '?intro'
+      ? async () => {
+          ;(window as any).__harness.expanded = performance.now()
+        }
+      : undefined,
   probeNodes: async () => ({ [config.host]: 98, 'media.example.org': 37 }),
   init: async () => ({ version: '1.0.7', token: 'a'.repeat(43), invite: '' }),
   session: async () => {},

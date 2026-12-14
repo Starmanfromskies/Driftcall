@@ -37,6 +37,7 @@ import {
 } from 'lucide-react'
 import { api } from './api'
 import { useMessageHistory, errorText, type Message } from './useMessageHistory'
+import { useLaunchReady } from './Launch'
 import { Avatar, DisplayName } from './Avatar'
 import { Expressions, Loop, type ExpressionKind } from './Expressions'
 import { saveLarge, sendLarge } from './transfers'
@@ -557,6 +558,7 @@ const Feed = memo(function Feed({
     setUnread,
     setAway,
   } = useMessageHistory(channel.id, search, pinned, sent)
+  useLaunchReady(!loading)
 
   const byId = new Map(users.map((user) => [user.id, user]))
   const author = (id: number) => byId.get(id)?.displayName ?? 'Former member'

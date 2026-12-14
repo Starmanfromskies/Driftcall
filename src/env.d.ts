@@ -7,6 +7,7 @@ type TenorEvent = { id: string } & (
 type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
 interface Window {
   drift: {
+    expand?(): Promise<void>
     tenor(
       command: { id: string } & (
         | { action: 'open'; query: string; bounds: TenorBounds }
