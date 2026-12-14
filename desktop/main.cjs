@@ -65,9 +65,16 @@ function showWindow() {
   win.focus()
 }
 
+let lastMenuKey
 function updateTray(state = {}) {
   wave.update(state)
   const { signedIn, inCall, channelName, muted, deafened, sharing } = state
+  const key = JSON.stringify([signedIn, inCall, channelName, muted, deafened, sharing])
+  if (key === lastMenuKey) return
+  lastMenuKey = key
+  // Keep call and capture timers responsive even in the tray.
+  if (!win.webContents.isDestroyed() && win.webContents.getBackgroundThrottling() === !!inCall)
+    win.webContents.setBackgroundThrottling(!inCall)
   const items = [{ label: 'Open Lucid', click: showWindow }]
   const send = (action) => () => {
     if (action === 'settings' || action === 'show-call') showWindow()
@@ -153,7 +160,7 @@ async function start() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -162,6 +169,13 @@ async function start() {
   tray = new Tray(path.join(__dirname, 'icon.png'))
   wave = trayAnimator(tray, () => systemPreferences.getAnimationSettings().prefersReducedMotion)
   tray.on('click', showWindow)
+  function syncMotion() {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return
+    const hidden = !win.isVisible() || win.isMinimized()
+    win.webContents.send('window-motion', hidden, !win.isFocused())
+  }
+  for (const event of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) win.on(event, syncMotion)
+  win.webContents.on('did-finish-load', syncMotion)
   win.webContents.on('render-process-gone', () => updateTray())
   updateTray()
   // Windows can end the session without sending Electron's before-quit event.

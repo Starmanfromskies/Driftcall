@@ -7,6 +7,7 @@ export function pauseOffscreen(element: Element | null) {
     for (const { target, isIntersecting } of entries)
       target.toggleAttribute('data-art-paused', !isIntersecting)
   })
+  element.setAttribute('data-cosmetic', '')
   observer.observe(element)
   return () => observer?.unobserve(element)
 }

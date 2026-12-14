@@ -296,11 +296,19 @@
   }
 }
 
+html[data-art-paused] body {
+  visibility: hidden;
+}
+
 [data-art-paused],
-[data-art-paused] *,
-[data-art-paused]::before,
-[data-art-paused]::after,
-[data-art-paused] *::before,
-[data-art-paused] *::after {
-  animation-play-state: paused !important;
+[data-inactive] [data-cosmetic],
+.dc-row:not(:hover, :focus-within) [data-cosmetic] {
+  &,
+  & *,
+  &::before,
+  &::after,
+  & *::before,
+  & *::after {
+    animation-play-state: paused !important;
+  }
 }

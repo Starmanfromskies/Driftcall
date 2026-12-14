@@ -270,6 +270,25 @@ try {
       .first()
       .evaluate((el) => el.getAnimations({ subtree: true }).every((a) => a.playState === 'paused')),
   )
+  const motion = await page.evaluate(() => {
+    const root = document.documentElement
+    const sample = document.createElement('span')
+    sample.className = 'dc-display'
+    sample.dataset.style = 'prism'
+    sample.dataset.cosmetic = ''
+    document.body.append(sample)
+    const read = () => sample.getAnimations()[0]?.playState
+    const states = [read()]
+    for (const attr of ['data-inactive', 'data-art-paused']) {
+      root.setAttribute(attr, '')
+      states.push(read())
+      root.removeAttribute(attr)
+      states.push(read())
+    }
+    sample.remove()
+    return states
+  })
+  assert.deepEqual(motion, ['running', 'paused', 'running', 'paused', 'running'])
   await checkGroups('Banner', '.pc-scenes button', 30)
   await choose('Deep space')
   await choose('Orbital station')

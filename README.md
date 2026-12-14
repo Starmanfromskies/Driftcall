@@ -1,6 +1,6 @@
 # Lucid (project name driftcall)
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.13 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English Windows x64 desktop app for hanging out with friends. Version 1.0.14 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
 [Download Lucid for Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 

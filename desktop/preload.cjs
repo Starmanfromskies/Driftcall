@@ -1,4 +1,8 @@
 const { contextBridge, ipcRenderer: ipc } = require('electron')
+ipc.on('window-motion', (_, hidden, inactive) => {
+  document.documentElement?.toggleAttribute('data-art-paused', hidden)
+  document.documentElement?.toggleAttribute('data-inactive', inactive)
+})
 const invoke =
   (name) =>
   (...args) =>

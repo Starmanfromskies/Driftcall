@@ -1,3 +1,7 @@
+# Lucid 1.0.14
+
+All 62 tests, formatting, type checking and the local UI suite passed. The fixture checks that a Prism name pauses and resumes for both inactive and hidden flags. A headless Chromium comparison rendered 30 untouched chat rows with Prism names and sampled the change in Performance.TaskDuration over two seconds twice per stylesheet. The 1.0.13 CSS kept 30 animations running and recorded 486 and 452 ms of renderer task time. The new CSS kept zero running and recorded 1 and 0 ms rounded. This isolated test measures neither total client CPU nor pointer latency. Hardware checks remain for live calls and screen sharing while minimized, restoring from tray and actual system CPU under the owner's workload.
+
 # Lucid 1.0.13
 
 The 1.0.12 opening animation dropped the logo as expansion started. The corrected transition keeps the mark visible and fades the whole overlay after expansion. A fresh isolated Electron recording measured an opaque logo throughout the resize. The local browser fixture now pauses expansion to assert visibility and measured 5,087 ms from releasing initial history to the expansion request. The server integration suite hit its one-minute timeout during the first concurrent build and recording. All 62 standard tests passed on rerun without changing the timeout.
