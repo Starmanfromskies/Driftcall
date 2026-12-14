@@ -35,7 +35,20 @@ try {
     errors.push('Unexpected request outside fixture')
     return route.abort()
   })
-  await page.routeWebSocket('**/*', (socket) => socket.close())
+  await page.routeWebSocket('**/*', (socket) => {
+    const url = new URL(socket.url())
+    // Vite can still inject its development client for CSS. Simulate only its
+    // loopback handshake so closing a pending socket cannot race page startup.
+    if (
+      url.origin === origin.replace('http:', 'ws:') &&
+      url.pathname === '/' &&
+      url.searchParams.has('token')
+    ) {
+      socket.send(JSON.stringify({ type: 'connected' }))
+      return
+    }
+    return socket.close()
+  })
   const $ = (selector) => page.locator(selector)
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
   const shot = async (name) => {
