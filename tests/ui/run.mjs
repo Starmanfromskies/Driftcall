@@ -95,6 +95,18 @@ try {
   await page.setViewportSize({ width: 1000, height: 660 })
   await page.goto(url)
   await $('.dc-row').first().waitFor()
+  await page.waitForFunction(() => window.__harness.tray?.signedIn && window.__harness.trayArt)
+  assert.equal(await page.evaluate(() => window.__harness.trayArt.frames.length), 24)
+  for (const [action, field, value] of [
+    ['mute', 'manualMute', true],
+    ['deafen', 'deafened', true],
+    ['deafen', 'deafened', false],
+    ['mute', 'manualMute', false],
+  ]) {
+    await page.evaluate((a) => window.__harness.trayAction(a), action)
+    await page.waitForFunction(([key, expected]) => window.__harness.tray[key] === expected, [field, value])
+  }
+  console.log('Pre-call tray microphone and speaker controls passed')
   const indicators = $('.roster .member-name .clearwave')
   assert.equal(await indicators.count(), await $('.roster .person').count())
   const dots = $('.roster [data-member-id="3"] .clearwave')

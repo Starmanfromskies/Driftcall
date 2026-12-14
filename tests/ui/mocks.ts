@@ -255,10 +255,19 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
   tenor: () => {},
   onTenor: () => () => {},
   download: async () => {},
-  icon: async () => {},
+  icon: async (_png: string, art: unknown) => {
+    ;(window as any).__harness.trayArt = art
+  },
   transferProgress: () => () => {},
-  trayState: () => {},
-  onTrayAction: () => () => {},
+  trayState: (s: unknown) => {
+    ;(window as any).__harness.tray = s
+  },
+  onTrayAction: (cb: unknown) => {
+    ;(window as any).__harness.trayAction = cb
+    return () => {
+      delete (window as any).__harness.trayAction
+    }
+  },
   notify: () => {},
   progress: () => () => {},
   appSettings: async () => settings,

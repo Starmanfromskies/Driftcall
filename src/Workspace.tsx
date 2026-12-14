@@ -112,6 +112,7 @@ function Badge({ n }: { n: number }) {
   return n ? <span className="badge">{n}</span> : null
 }
 const emptyStatus = { muted: true, deafened: false, sharing: false, connected: false }
+const silentStatus = { ...emptyStatus, deafened: true }
 function subscribeAlerts(onChange: () => void) {
   window.addEventListener('lucid-alerts', onChange)
   return () => window.removeEventListener('lucid-alerts', onChange)
@@ -149,8 +150,13 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       nodeId: number
     }>(),
     [watch, focusCall] = useState(false)
-  const [status, setStatus] = useState<Status>(emptyStatus),
+  const micControl = useState(false)
+  const speakerControl = useState(false)
+  const [manualMute, setManualMute] = micControl
+  const [deafened, setDeafened] = speakerControl
+  const [voiceStatus, setStatus] = useState<Status>(emptyStatus),
     [pending, connecting] = useState(false)
+  const status = call ? voiceStatus : deafened ? silentStatus : emptyStatus
   const [ping, setPing] = useState<number | null>(null)
   const [speakers, setSpeakers] = useState<string[]>([])
   // Each request remounts the settings page on the requested section.
@@ -209,14 +215,29 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   useEffect(() => {
     window.drift.trayState({
       signedIn: !!me,
+      online,
+      connected: status.connected,
+      manualMute,
+      serverName: call ? (callServer?.name ?? 'Direct call') : (server?.name ?? ''),
       inCall: !!liveChannel,
       speaking: localSpeaking,
       channelName: liveChannel?.name ?? '',
-      muted: status.connected && status.muted,
-      deafened: status.connected && status.deafened,
+      muted: manualMute || (status.connected && status.muted),
+      deafened,
       sharing: status.sharing,
     })
-  }, [me?.id, liveChannel?.id, liveChannel?.name, status, localSpeaking])
+  }, [
+    me?.id,
+    liveChannel?.id,
+    liveChannel?.name,
+    voiceStatus,
+    localSpeaking,
+    manualMute,
+    deafened,
+    online,
+    callServer?.name,
+    server?.name,
+  ])
   useEffect(
     () => () => {
       window.drift.trayState({
@@ -235,6 +256,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     () =>
       window.drift.onTrayAction((event) => {
         if (event === 'settings') return audioSettings()
+        if (event === 'deafen') return setDeafened((v) => !v)
+        if (event === 'mute') {
+          if (deafened) {
+            setDeafened(false)
+            setManualMute(false)
+          } else setManualMute((v) => !v)
+          return
+        }
         if (!call) return
         if (event === 'leave') return leave()
         if (event === 'show-call') {
@@ -249,7 +278,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         }
         window.dispatchEvent(new Event('voice-' + event))
       }),
-    [call, status.sharing],
+    [call, status.sharing, deafened],
   )
   const latest = useRef({ state, active, watch, call, status })
   latest.current = { state, active, watch, call, status }
@@ -994,6 +1023,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )}
         {call && (
           <Voice
+            micControl={micControl}
+            speakerControl={speakerControl}
             key={call.token}
             volumes={volumes}
             onVolume={volumeFor}

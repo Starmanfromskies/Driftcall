@@ -1,3 +1,9 @@
+# Lucid 1.0.17
+
+The reported Electron fallback was intermittent. The installed 1.0.16 executable, active window icons and native class icons already showed Lucid when sampled. Both windows now set explicit Windows relaunch details. Development uses a separate taskbar ID. An isolated off-screen sign-in fixture with test taskbar buttons hidden still completed the splash handoff. The icon release check accepted the ten Lucid icon images and rejected the unmodified Electron executable.
+
+All 67 tests, type checking, formatting and the browser UI suite passed. The fixture toggled manual mute and deafen before joining a call. A hidden Electron fixture built a native context menu with images on all nine non-separator rows for a connected screen share. The 16 px idle, muted, speaker and status assets were inspected. Live microphone, physical speaker output, mixed DPI monitors and Windows Explorer icon caching still require hardware checks.
+
 # Lucid 1.0.16
 
 The 1.0.15 Windows region check missed a visible gray frame outside the logo card. The new temporary splash uses a transparent background, no native frame or shadow, and a dedicated preload. Two isolated off-screen Electron sign-in runs used a fresh test directory separate from the installed profile. Both captured 130,064 nonzero-alpha pixels on the 1260 by 824 surface during the hold, consistent with a rounded 420 by 310 card. Corner alpha was zero and center alpha 255. Both runs ended with the main window visible and the splash destroyed. The browser fixture checked the compact and final dimensions, centering during expansion and a 5,061 ms hold. All 63 tests, type checking and formatting passed. Actual desktop composition on the user's display and multi-monitor dragging remain unverified.

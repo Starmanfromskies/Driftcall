@@ -1,6 +1,6 @@
 {
   "name": "driftcall",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "private": true,
   "type": "module",
   "description": "Voice, streams and messages for friends",
@@ -28,6 +28,12 @@
       "desktop/*.png",
       "!node_modules/**/*",
       "desktop/server.crt"
+    ],
+    "extraResources": [
+      {
+        "from": "build/icon.ico",
+        "to": "lucid.ico"
+      }
     ],
     "directories": {
       "output": "release"
@@ -72,6 +78,7 @@
     "prettier": "^3.10.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "resedit": "1.7.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "ws": "^8.23.2"

@@ -56,7 +56,10 @@ export { localStreamQuality } from './preferences'
 import './voice.css'
 
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
+type AudioControl = [boolean, React.Dispatch<React.SetStateAction<boolean>>]
 type Props = {
+  micControl: AudioControl
+  speakerControl: AudioControl
   users: User[]
   volumes: Record<string, number>
   onVolume: (identity: string, volume: number) => void
@@ -506,6 +509,8 @@ function Picker({
 
 // The fields the settings form edits. Stream quality and the push-to-talk key are kept as saved.
 export default function Voice({
+  micControl,
+  speakerControl,
   users,
   volumes,
   onVolume,
@@ -529,8 +534,8 @@ export default function Voice({
   const [rejoining, setRejoining] = useState(false)
   const [, refresh] = useState(0)
   const [prefs, setPrefs] = useState(getPreferences)
-  const [muted, setMuted] = useState(false)
-  const [deafened, setDeafened] = useState(false)
+  const [muted, setMuted] = micControl
+  const [deafened, setDeafened] = speakerControl
   const [pressed, setPressed] = useState(false)
   const [cameraBusy, setCameraBusy] = useState(false)
   const [shareBusy, setShareBusy] = useState(false)

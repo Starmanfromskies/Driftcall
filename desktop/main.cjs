@@ -21,9 +21,10 @@ const fs = require('node:fs'),
 const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
-const { trayAnimator } = require('./tray.cjs')
+const { trayAnimator, trayMenu } = require('./tray.cjs')
 const { normal, minimum, destination, splashOptions } = require('./launch.cjs')
 const network = require('./network.cjs')
+const { appId, taskbarDetails, brandWindow } = require('./identity.cjs')
 app.setName('Lucid')
 // Keep the existing account, preferences, Chromium storage and single-instance lock.
 const profile = path.join(app.getPath('appData'), 'Driftcall')
@@ -31,7 +32,7 @@ fs.mkdirSync(profile, { recursive: true })
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.on('window-all-closed', () => app.quit())
-app.setAppUserModelId('app.driftcall.desktop')
+app.setAppUserModelId(app.isPackaged ? appId : appId + '.dev')
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 let win,
   splash,
@@ -72,39 +73,38 @@ function showWindow() {
   win.focus()
 }
 
-let lastMenuKey
+let lastMenuKey,
+  trayState = {},
+  menuIcons = {},
+  trayArt
 function updateTray(state = {}) {
+  trayState = state
   wave.update(state)
   const { signedIn, inCall, channelName, muted, deafened, sharing } = state
-  const key = JSON.stringify([signedIn, inCall, channelName, muted, deafened, sharing])
+  const key = JSON.stringify([
+    signedIn,
+    inCall,
+    channelName,
+    muted,
+    deafened,
+    sharing,
+    state.connected,
+    state.online,
+    state.serverName,
+    state.manualMute,
+  ])
   if (key === lastMenuKey) return
   lastMenuKey = key
   // Keep call and capture timers responsive even in the tray.
   if (!win.webContents.isDestroyed() && win.webContents.getBackgroundThrottling() === !!inCall)
     win.webContents.setBackgroundThrottling(!inCall)
-  const items = [{ label: 'Open Lucid', click: showWindow }]
+
   const send = (action) => () => {
     if (action === 'settings' || action === 'show-call') showWindow()
     win.webContents.send('tray-action', action)
   }
-  const status = ['Lucid']
-  if (signedIn && inCall) {
-    const channel = String(channelName ?? '').replace(/[\r\n]/g, ' ')
-    status.push(channel, deafened ? 'Deafened' : muted ? 'Mic muted' : 'Mic on')
-    if (sharing) status.push('Sharing screen')
-    items.push(
-      { type: 'separator' },
-      { label: 'Show call · ' + channel.replaceAll('&', '&&'), click: send('show-call') },
-      { label: muted ? 'Unmute microphone' : 'Mute microphone', click: send('mute') },
-      { label: deafened ? 'Undeafen' : 'Deafen', click: send('deafen') },
-    )
-    if (sharing) items.push({ label: 'Stop sharing', click: send('stop-share') })
-    items.push({ label: 'Leave call', click: send('leave') })
-  }
-  if (signedIn)
-    items.push({ type: 'separator' }, { label: 'Voice and video settings', click: send('settings') })
-  items.push({ type: 'separator' }, { label: 'Quit Lucid', click: () => app.quit() })
-  tray.setToolTip(status.join(' · '))
+  const { items, tooltip } = trayMenu(state, menuIcons, showWindow, send, () => app.quit())
+  tray.setToolTip(tooltip)
   tray.setContextMenu(Menu.buildFromTemplate(items))
 }
 
@@ -152,6 +152,15 @@ async function start() {
     done({ video: choice.source, ...(choice.audio && req.audioRequested ? { audio: 'loopback' } : {}) })
   })
   const startHidden = appSettings.launchedHidden(process.argv)
+  const identity = taskbarDetails({
+    packaged: app.isPackaged,
+    resources: process.resourcesPath,
+    root: app.getAppPath(),
+    exe: process.execPath,
+    exists: fs.existsSync,
+  })
+  const defaultIcon = nativeImage.createFromPath(path.join(__dirname, 'icon.png'))
+  let currentIcon = defaultIcon
   const area = screen.getPrimaryDisplay().workArea
   win = new BrowserWindow({
     title: 'Lucid',
@@ -173,6 +182,7 @@ async function start() {
     },
   })
 
+  brandWindow(win, identity, () => currentIcon)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   require('./tenor.cjs')(win)
@@ -220,6 +230,7 @@ async function start() {
         sandbox: true,
       },
     }))
+    brandWindow(layer, identity, () => defaultIcon)
     let dismissed = false,
       revealed = false
     const reveal = () => {
@@ -330,20 +341,34 @@ async function start() {
     } else fs.rmSync(sessionFile, { force: true })
   })
   handle('copy', (text) => clipboard.writeText(text))
-  handle('icon', (png, { frames, muted }) => {
+  function refreshTrayArt() {
+    if (!trayArt || tray.isDestroyed()) return
+    const { frames, muted, idle, menu } = trayArt
+    const size = Math.round(16 * screen.getPrimaryDisplay().scaleFactor)
+    const raster = (data, width = size) =>
+      nativeImage.createFromDataURL(data).resize({ width, height: width, quality: 'best' })
+    const animation = frames.map((data) => raster(data))
+    const dots = raster(muted),
+      rest = raster(idle)
+    if (dots.isEmpty() || rest.isEmpty() || !animation.length || animation.some((frame) => frame.isEmpty()))
+      return
+    menuIcons = Object.fromEntries(
+      Object.entries({ ...menu, idle, muted }).map(([name, data]) => [name, raster(data, 16)]),
+    )
+    wave.icons({ idle: rest, muted: dots, frames: animation })
+    lastMenuKey = undefined
+    updateTray(trayState)
+  }
+  screen.on('display-metrics-changed', refreshTrayArt)
+  handle('icon', (png, art) => {
     const icon = png
       ? nativeImage.createFromDataURL(png)
       : nativeImage.createFromPath(path.join(__dirname, 'icon.png'))
-    const dots = nativeImage.createFromDataURL(muted)
-    const animation = frames.map((frame) => nativeImage.createFromDataURL(frame))
-    if (
-      !icon.isEmpty() &&
-      !dots.isEmpty() &&
-      animation.length &&
-      animation.every((frame) => !frame.isEmpty())
-    ) {
+    if (!icon.isEmpty()) {
+      currentIcon = icon
       win.setIcon(icon)
-      wave.icons({ idle: icon, muted: dots, frames: animation })
+      trayArt = art
+      refreshTrayArt()
     }
   })
   handle('download', async (id, name, token) => {

@@ -4,6 +4,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto')
 const { version } = require('../package.json')
 const { buildUpdate } = require('./delta.cjs')
+require('./verify-icons.cjs')()
 const folder = path.resolve('release', 'updates')
 fs.mkdirSync(folder, { recursive: true })
 const name = 'Driftcall-Setup-' + version + '.exe'

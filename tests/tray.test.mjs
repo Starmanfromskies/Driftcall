@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { trayAnimator } from '../desktop/tray.cjs'
+import { trayAnimator, trayMenu } from '../desktop/tray.cjs'
 
 const call = { signedIn: true, inCall: true, speaking: true }
 const icons = { idle: 'original', frames: ['a', 'b', 'c'], muted: 'red dots' }
@@ -43,4 +43,41 @@ test('reduced motion, changing palettes while muted and signing out', (t) => {
   assert.equal(images.at(-1), 'red dots')
   wave.update({ ...call, signedIn: false })
   assert.equal(images.at(-1), 'violet')
+})
+
+test('tray controls stay available between calls and show live server status', () => {
+  const clicks = []
+  const draw = (state) =>
+    trayMenu(
+      { signedIn: true, online: true, serverName: 'R&D', ...state },
+      { idle: 'Lucid', muted: 'dots', speaker: 'speaker', silent: 'silent' },
+      () => {},
+      (a) => () => clicks.push(a),
+      () => {},
+    ).items
+  const get = (rows, label) => rows.find((r) => r.label === label)
+  const idle = draw({})
+  assert.equal(get(idle, 'Server · Connected · R&&D').enabled, false)
+  assert.equal(get(idle, 'Mute microphone').icon, 'Lucid')
+  get(idle, 'Mute microphone').click()
+  get(idle, 'Mute speakers and mic').click()
+  assert.deepEqual(clicks, ['mute', 'deafen'])
+  const lost = draw({ online: false, manualMute: true, deafened: true })
+  assert.ok(get(lost, 'Server · Reconnecting… · R&&D'))
+  assert.equal(get(lost, 'Unmute microphone').icon, 'dots')
+  assert.equal(get(lost, 'Unmute speakers').icon, 'silent')
+  assert.ok(!get(idle, 'Leave call'))
+  const live = draw({ inCall: true, connected: true, sharing: true, channelName: 'Voice' })
+  for (const text of ['Show call · Voice', 'Stop sharing', 'Leave call']) get(live, text).click()
+  assert.deepEqual(clicks.slice(2), ['show-call', 'stop-share', 'leave'])
+  assert.ok(!get(draw({ signedIn: false }), 'Mute microphone'))
+})
+
+test('idle microphone preference shows dots until cleared', () => {
+  const seen = []
+  const wave = trayAnimator({ setImage: (i) => seen.push(i) }, () => true)
+  wave.icons(icons)
+  wave.update({ signedIn: true, manualMute: true })
+  wave.update({ signedIn: true, manualMute: false })
+  assert.deepEqual(seen, ['original', 'red dots', 'original'])
 })
