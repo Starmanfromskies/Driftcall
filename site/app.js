@@ -6,17 +6,17 @@
   // Latest verified release snapshot so downloads work instantly even without GitHub API access.
   const FALLBACK_RELEASES = [
     {
-      tag_name: 'v1.0.24',
+      tag_name: 'v1.0.25',
       assets: [
         {
-          name: 'Lucid-Setup-1.0.24.exe',
-          size: 146406358,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.24/Lucid-Setup-1.0.24.exe`,
+          name: 'Lucid-Setup-1.0.25.exe',
+          size: 146420417,
+          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.25/Lucid-Setup-1.0.25.exe`,
         },
         {
-          name: 'Lucid-Update-1.0.24.exe',
-          size: 24246784,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.24/Lucid-Update-1.0.24.exe`,
+          name: 'Lucid-Update-1.0.25.exe',
+          size: 24088064,
+          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.25/Lucid-Update-1.0.25.exe`,
         },
       ],
     },
@@ -114,9 +114,9 @@
       'start.s1.title': 'دانلود و نصب',
       'start.s1.desc':
         'فایل نصب ویندوز یا بسته لینوکس را دانلود و اجرا کنید. روی ویندوز با یک کلیک بدون نیاز به تنظیم اضافه نصب می‌شود.',
-      'start.s2.title': 'ساخت حساب با کد دعوت',
+      'start.s2.title': 'ساخت حساب رایگان (بتای باز)',
       'start.s2.desc':
-        'گزینه Create account را بزنید و کد دعوتی که از دوستانتان گرفته‌اید وارد کنید تا مستقیم عضو سرور شوید.',
+        'گزینه Create account را بزنید و بدون نیاز به کد دعوت حساب کاربری خود را بسازید. سپس می‌توانید سرور بسازید یا با کد دوستانتان عضو سرورشان شوید.',
       'start.s3.title': 'ورود به ویس و استریم',
       'start.s3.desc':
         'وارد Lounge شوید، میکروفون را با تست زنده تنظیم کنید و صفحه یا وب‌کم خود را با کیفیت بالا به اشتراک بگذارید.',
@@ -130,7 +130,7 @@
         'برای نصب اول حتماً فایل کامل Lucid-Setup را دانلود کنید. فایل کم‌حجم Lucid-Update (حدود ۲۵ مگابایت) فقط تغییرات نسخه جدید نسبت به نسخه‌های قبلی نصب‌شده روی سیستم شما را دارد.',
       'faq.q3.q': 'چطور می‌توانم عضو سرور شوم؟ آیا نیاز به ایمیل یا شماره تلفن هست؟',
       'faq.q3.a':
-        'خیر. لوسید مخصوص گروه‌های خصوصی دوستان است؛ فقط با یک نام کاربری، رمز عبور و کد دعوت از یکی از اعضای سرور می‌توانید ثبت‌نام کنید.',
+        'خیر. در نسخه بتای باز لوسید نیازی به ایمیل، شماره تلفن یا کد دعوت برای ساخت حساب نیست؛ فقط با یک نام کاربری و رمز عبور می‌توانید ثبت‌نام کنید.',
       'faq.q4.q': 'روی لینوکس نسخه .deb بهتر است یا AppImage؟',
       'faq.q4.a':
         'روی اوبونتو و دبیان، بسته .deb راحت‌تر و سازگارتر است (بدون نیاز به FUSE 2). روی سایر توزیع‌ها می‌توانید از AppImage استفاده کنید. هر دو از نسخه ۱.۰.۲۲ به بعد از آپدیت امضاشده درون‌برنامه‌ای پشتیبانی می‌کنند.',
@@ -138,7 +138,7 @@
       'faq.q5.a':
         'بله. لوسید به‌صورت خودکار مسیر مستقیم و گیت‌وی‌های رله تاییدشده را تست می‌کند و کم‌تاخیرترین مسیر پایدار را انتخاب می‌کند؛ بدون جمع‌آوری موقعیت مکانی و بدون قطع تماس هنگام تغییر مسیرهای جدید.',
       'footer.tagline': 'ویس، استریم و چت خصوصی برای دوستان',
-      badgeText: (v) => `نسخه ${v} منتشر شد · ویندوز و لینوکس x64`,
+      badgeText: (v) => `نسخه ${v} Beta منتشر شد · بتای باز ویندوز و لینوکس`,
     },
     en: {
       pageTitle: 'Lucid — Crystal-clear voice, streams and chat for friends',
@@ -211,9 +211,9 @@
       'start.s1.title': 'Download & install',
       'start.s1.desc':
         'Grab the Windows installer or Linux package above. On Windows, Lucid installs per-user with a single click.',
-      'start.s2.title': 'Sign up with an invite',
+      'start.s2.title': 'Create a free account (Open Beta)',
       'start.s2.desc':
-        'Click Create account and paste the invite code from your friend to join your private server immediately.',
+        'Click Create account to register immediately — no invite code required during open beta. Create your own server or join a friend’s.',
       'start.s3.title': 'Join voice & share',
       'start.s3.desc':
         'Hop into Lounge, preview your mic with live before/after noise filtering, and stream in Sharp HD.',
@@ -227,7 +227,7 @@
         'Use Lucid-Setup for fresh installations. Lucid-Update (~25 MB) is a compact differential updater for existing Lucid users that reconstructs the new build from your cached previous installer.',
       'faq.q3.q': 'Do I need an email address or phone number to join?',
       'faq.q3.a':
-        'No. Lucid is built for small private groups of friends — you only need a username, password, and an invite code from a member.',
+        'No. During Lucid Open Beta you do not need an email, phone number, or invite code to sign up — just pick a username and password.',
       'faq.q4.q': 'Should I pick .deb or AppImage on Linux?',
       'faq.q4.a':
         'On Debian and Ubuntu, the .deb package is recommended (no FUSE 2 needed). On other distros, use the AppImage. From 1.0.22 onward, both support signed in-app updates.',
@@ -235,7 +235,7 @@
       'faq.q5.a':
         'Yes. Lucid probes both the direct path and authenticated gateways before sign-in, picking the lowest-latency stable route without collecting location or dropping live sockets.',
       'footer.tagline': 'Voice, streams and messages for friends',
-      badgeText: (v) => `Version ${v} released · Windows & Linux x64`,
+      badgeText: (v) => `Version ${v} Beta · Open Beta for Windows & Linux`,
     },
   }
 
@@ -311,18 +311,18 @@
     const { winRelease, winSetup, winUpdate, linuxRelease, linuxDeb, linuxAppImage, linuxSums } =
       findLatestForPlatform(releases)
     const dict = I18N[lang]
-    const topTag = releases[0]?.tag_name || 'v1.0.24'
+    const topTag = releases[0]?.tag_name || 'v1.0.25'
     const topVersion = topTag.replace(/^v/, '')
 
     const navVer = document.getElementById('nav-version')
-    if (navVer) navVer.textContent = topTag
+    if (navVer) navVer.textContent = `${topTag} Beta`
 
     const badgeEl = document.querySelector('[data-i18n="hero.badge"]')
     if (badgeEl) badgeEl.textContent = dict.badgeText(topVersion)
 
     if (winRelease && winSetup) {
       const winVer = document.getElementById('win-version-line')
-      if (winVer) winVer.textContent = `${winRelease.tag_name} · Windows x64`
+      if (winVer) winVer.textContent = `${winRelease.tag_name} Beta · Windows x64`
       const fullLink = document.getElementById('dl-win-full')
       const fullSize = document.getElementById('dl-win-full-size')
       if (fullLink) fullLink.href = safeGitHubUrl(winSetup.browser_download_url)
