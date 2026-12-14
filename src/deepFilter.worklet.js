@@ -1,7 +1,7 @@
 // 48 kHz mono. Frame ids keep the clock fixed across 128-sample render
 // quanta and 480-sample inference frames, even if a worker reply is late.
 const size = 480
-const delay = 3
+const delay = 4
 class DeepFilterBridge extends AudioWorkletProcessor {
   constructor() {
     super()
@@ -11,6 +11,7 @@ class DeepFilterBridge extends AudioWorkletProcessor {
     this.id = 0
     this.pending = 0
     this.silent = 0
+    this.ready = false
     this.port.onmessage = ({ data }) => {
       if (!data) {
         this.stopped = true
@@ -20,6 +21,7 @@ class DeepFilterBridge extends AudioWorkletProcessor {
       this.worker = data
       this.worker.onmessage = ({ data: { id, samples } }) => {
         this.pending--
+        this.ready = true
         if (id >= this.id - delay) this.frames.set(id, samples)
       }
     }
@@ -35,8 +37,9 @@ class DeepFilterBridge extends AudioWorkletProcessor {
       const count = Math.min(size - this.offset, output.length - pos)
       const playback = this.frames.get(this.id - delay)
       for (let i = 0; i < count; i++) {
-        this.frame[this.offset + i] = input?.[pos + i] ?? 0
-        output[pos + i] = playback?.[this.offset + i] ?? 0
+        const sample = input?.[pos + i] ?? 0
+        this.frame[this.offset + i] = sample
+        output[pos + i] = playback ? playback[this.offset + i] : this.ready ? sample : 0
       }
       this.offset += count
       pos += count

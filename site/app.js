@@ -6,17 +6,17 @@
   // Latest verified release snapshot so downloads work instantly even without GitHub API access.
   const FALLBACK_RELEASES = [
     {
-      tag_name: 'v1.0.23',
+      tag_name: 'v1.0.24',
       assets: [
         {
-          name: 'Lucid-Setup-1.0.23.exe',
-          size: 146405704,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.23/Lucid-Setup-1.0.23.exe`,
+          name: 'Lucid-Setup-1.0.24.exe',
+          size: 146406358,
+          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.24/Lucid-Setup-1.0.24.exe`,
         },
         {
-          name: 'Lucid-Update-1.0.23.exe',
-          size: 24628224,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.23/Lucid-Update-1.0.23.exe`,
+          name: 'Lucid-Update-1.0.24.exe',
+          size: 24246784,
+          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.24/Lucid-Update-1.0.24.exe`,
         },
       ],
     },
@@ -311,7 +311,7 @@
     const { winRelease, winSetup, winUpdate, linuxRelease, linuxDeb, linuxAppImage, linuxSums } =
       findLatestForPlatform(releases)
     const dict = I18N[lang]
-    const topTag = releases[0]?.tag_name || 'v1.0.23'
+    const topTag = releases[0]?.tag_name || 'v1.0.24'
     const topVersion = topTag.replace(/^v/, '')
 
     const navVer = document.getElementById('nav-version')

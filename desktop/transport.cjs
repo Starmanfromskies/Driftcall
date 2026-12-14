@@ -51,6 +51,8 @@ function tunnel(edge, timeout = 4200) {
         return reject(Error('Gateway rejected tunnel'))
       }
       socket.on('error', () => socket.destroy())
+      socket.setNoDelay(true)
+      socket.setKeepAlive(true, 15000)
       socket.setTimeout(0)
       resolve(socket)
     })
@@ -94,6 +96,8 @@ async function bridge(core, open) {
   server.maxConnections = 96
   server.on('connect', async (req, client, head) => {
     client.on('error', () => client.destroy())
+    client.setNoDelay(true)
+    client.setKeepAlive(true, 15000)
     if (req.url !== core.host + ':' + (core.port || 443)) return client.destroy()
     try {
       const peer = await open()
@@ -125,6 +129,8 @@ function direct(core) {
     socket.on('error', reject)
     socket.setTimeout(4200, () => socket.destroy(Error('Core timeout')))
     socket.once('connect', () => {
+      socket.setNoDelay(true)
+      socket.setKeepAlive(true, 15000)
       socket.setTimeout(0)
       resolve(socket)
     })

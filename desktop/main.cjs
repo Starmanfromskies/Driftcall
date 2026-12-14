@@ -14,6 +14,7 @@ const {
   nativeImage,
   systemPreferences,
   screen,
+  powerSaveBlocker,
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -40,6 +41,12 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 // Route Chromium's AEC through the audio service so Web Audio playback
 // (webAudioMix, Soundboard and cues) is cancelled on open microphones.
 app.commandLine.appendSwitch('enable-features', 'ChromeWideEchoCancellation')
+// Keep voice, WebRTC keepalives and chat sockets responsive when Lucid is
+// minimized, in the tray or behind fullscreen games on Windows 11.
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess')
 let win,
   splash,
   tray,
@@ -49,6 +56,7 @@ let win,
   available = [],
   latest,
   updating = false,
+  powerBlocker = null,
   settings = { ...appSettings.defaults }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
@@ -60,6 +68,8 @@ else {
     quitting = true
   })
   app.on('will-quit', () => {
+    if (powerBlocker !== null && powerSaveBlocker.isStarted(powerBlocker)) powerSaveBlocker.stop(powerBlocker)
+    powerBlocker = null
     wave?.stop()
     tray?.destroy()
   })
@@ -101,14 +111,22 @@ function updateTray(state = {}) {
   ])
   if (key === lastMenuKey) return
   lastMenuKey = key
-  // Keep call and capture timers responsive even in the tray.
+  // Prevent OS app suspension during active calls while visual animations stay
+  // paused independently via `syncMotion` when the window is hidden.
+  if (inCall) {
+    if (powerBlocker === null || !powerSaveBlocker.isStarted(powerBlocker))
+      powerBlocker = powerSaveBlocker.start('prevent-app-suspension')
+  } else if (powerBlocker !== null) {
+    if (powerSaveBlocker.isStarted(powerBlocker)) powerSaveBlocker.stop(powerBlocker)
+    powerBlocker = null
+  }
   if (
     win &&
     !win.isDestroyed() &&
     !win.webContents.isDestroyed() &&
-    win.webContents.getBackgroundThrottling() === !!inCall
+    win.webContents.getBackgroundThrottling()
   )
-    win.webContents.setBackgroundThrottling(!inCall)
+    win.webContents.setBackgroundThrottling(false)
 
   const send = (action) => () => {
     if (action === 'settings' || action === 'show-call') showWindow()
@@ -207,7 +225,7 @@ async function start() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: true,
+      backgroundThrottling: false,
     },
   })
 
