@@ -22,7 +22,7 @@ const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
 const { trayAnimator } = require('./tray.cjs')
-const { compact, normal, minimum, expandWindow } = require('./launch.cjs')
+const { openingRect, normal, minimum, expandWindow } = require('./launch.cjs')
 const network = require('./network.cjs')
 app.setName('Lucid')
 // Keep the existing account, preferences, Chromium storage and single-instance lock.
@@ -145,11 +145,17 @@ async function start() {
     done({ video: choice.source, ...(choice.audio && req.audioRequested ? { audio: 'loopback' } : {}) })
   })
   const startHidden = appSettings.launchedHidden(process.argv)
+  const area = screen.getPrimaryDisplay().workArea
   win = new BrowserWindow({
     title: 'Lucid',
     ...(startHidden
       ? { ...normal, minWidth: minimum.width, minHeight: minimum.height }
-      : { ...compact, resizable: false, maximizable: false }),
+      : {
+          width: Math.min(area.width, normal.width),
+          height: Math.min(area.height, normal.height),
+          resizable: false,
+          maximizable: false,
+        }),
     frame: false,
     show: false,
     backgroundColor: '#141519',
@@ -163,6 +169,7 @@ async function start() {
       backgroundThrottling: true,
     },
   })
+  if (!startHidden) win.setShape([openingRect(win.getBounds(), 0)])
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   require('./tenor.cjs')(win)

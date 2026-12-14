@@ -13,8 +13,8 @@
 }
 .launch-tools {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: max(5px, calc(50% - 150px));
+  right: max(5px, calc(50% - 205px));
   display: flex;
   color: #8d929c;
 }

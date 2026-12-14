@@ -15,13 +15,20 @@ function destination(from, area) {
   return bounds
 }
 
-// Electron's animated setBounds is macOS-only. Interpolate in DIPs on Windows.
+// Keep the Chromium surface stationary. Windows clips drawing and hit testing together.
+function openingRect({ width, height }, progress) {
+  const ease = progress < 0.5 ? 4 * progress ** 3 : 1 - 4 * (1 - progress) ** 3
+  const x = Math.max(0, Math.round(((width - compact.width) * (1 - ease)) / 2))
+  const y = Math.max(0, Math.round(((height - compact.height) * (1 - ease)) / 2))
+  return { x, y, width: width - 2 * x, height: height - 2 * y }
+}
+
 function expandWindow(win, screen, reduceMotion) {
   const from = win.getBounds()
   const to = destination(from, screen.getDisplayMatching(from).workArea)
-  win.setResizable(true)
   const start = performance.now()
   return new Promise((resolve) => {
+    let previous
     const frame = () => {
       if (win.isDestroyed()) return resolve()
       const progress =
@@ -29,21 +36,21 @@ function expandWindow(win, screen, reduceMotion) {
           ? 1
           : Math.min(1, (performance.now() - start) / 620)
       if (progress === 1) {
-        win.setBounds(to)
+        win.setShape([])
+        win.setResizable(true)
+        if (Object.keys(to).some((key) => from[key] !== to[key])) win.setBounds(to)
         win.setMinimumSize(Math.min(minimum.width, to.width), Math.min(minimum.height, to.height))
         win.setMaximizable(true)
         resolve()
         return
       }
-      const ease = progress < 0.5 ? 4 * progress ** 3 : 1 - 4 * (1 - progress) ** 3
-      const bounds = {}
-      for (const key of Object.keys(to)) bounds[key] = Math.round(from[key] + (to[key] - from[key]) * ease)
-      win.setBounds(bounds)
-      // Leave room for Windows to apply the bounds before the next display refresh.
-      setTimeout(frame, 8)
+      const rect = openingRect(from, progress)
+      if (rect.x !== previous?.x || rect.y !== previous?.y) win.setShape([rect])
+      previous = rect
+      setTimeout(frame, 12)
     }
     frame()
   })
 }
 
-module.exports = { compact, normal, minimum, destination, expandWindow }
+module.exports = { normal, minimum, destination, openingRect, expandWindow }

@@ -1,3 +1,7 @@
+# Lucid 1.0.15
+
+All 63 tests, formatting, type checking and the local UI suite passed. The fixture measured 5,089 ms after initial history. An isolated off-screen Electron window on Windows had a rectangular native region at (420, 257) through (840, 567) and no region after clearing. Running expandWindow on a stationary 1260 by 824 surface produced zero resize events and restored resizing and maximizing. Automated geometry checks cover the midpoint throughout expansion. Visual smoothness on the original monitor and dragging between mixed DPI monitors remain unverified.
+
 # Lucid 1.0.14
 
 All 62 tests, formatting, type checking and the local UI suite passed. The fixture checks that a Prism name pauses and resumes for both inactive and hidden flags. A headless Chromium comparison rendered 30 untouched chat rows with Prism names and sampled the change in Performance.TaskDuration over two seconds twice per stylesheet. The 1.0.13 CSS kept 30 animations running and recorded 486 and 452 ms of renderer task time. The new CSS kept zero running and recorded 1 and 0 ms rounded. This isolated test measures neither total client CPU nor pointer latency. Hardware checks remain for live calls and screen sharing while minimized, restoring from tray and actual system CPU under the owner's workload.
