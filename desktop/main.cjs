@@ -25,14 +25,17 @@ const { trayAnimator, trayMenu } = require('./tray.cjs')
 const { normal, minimum, destination, splashOptions } = require('./launch.cjs')
 const network = require('./network.cjs')
 const { appId, taskbarDetails, brandWindow } = require('./identity.cjs')
+const linux = process.platform === 'linux' ? require('./linux.cjs') : null
+const reducedMotion = () => systemPreferences.getAnimationSettings?.().prefersReducedMotion ?? false
 app.setName('Lucid')
+if (linux) app.enableSandbox()
 // Keep the existing account, preferences, Chromium storage and single-instance lock.
-const profile = path.join(app.getPath('appData'), 'Driftcall')
+const profile = path.join(app.getPath('appData'), linux ? 'lucid' : 'Driftcall')
 fs.mkdirSync(profile, { recursive: true })
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.on('window-all-closed', () => app.quit())
-app.setAppUserModelId(app.isPackaged ? appId : appId + '.dev')
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? appId : appId + '.dev')
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 let win,
   splash,
@@ -109,7 +112,7 @@ function updateTray(state = {}) {
 }
 
 async function start() {
-  if (app.isPackaged && process.env.APPDATA)
+  if (process.platform === 'win32' && app.isPackaged && process.env.APPDATA)
     require('./identity.cjs').separateDevShortcut(
       shell,
       path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
@@ -119,6 +122,8 @@ async function start() {
     inviteFile = path.join(folder, 'owner-invite'),
     settingsFile = path.join(folder, 'settings.json')
   settings = appSettings.load(settingsFile)
+  // Not every Linux desktop exposes a tray. Hiding on close is opt-in there.
+  if (linux && !fs.existsSync(settingsFile)) settings.closeToTray = false
   const ses = session.defaultSession
   await ses.setProxy({ mode: 'direct' })
   network.init(folder)
@@ -192,7 +197,7 @@ async function start() {
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   require('./tenor.cjs')(win)
   tray = new Tray(path.join(__dirname, 'icon.png'))
-  wave = trayAnimator(tray, () => systemPreferences.getAnimationSettings().prefersReducedMotion)
+  wave = trayAnimator(tray, reducedMotion)
   tray.on('click', showWindow)
   function syncMotion() {
     if (win.isDestroyed() || win.webContents.isDestroyed()) return
@@ -251,8 +256,9 @@ async function start() {
           win.minimize()
           return
         }
-        win.showInactive()
-        if (!layer.isDestroyed()) layer.moveAbove(win.getMediaSourceId())
+        if (linux) win.show()
+        else win.showInactive()
+        if (!linux && !layer.isDestroyed()) layer.moveAbove(win.getMediaSourceId())
       } else win.show()
     }
     const finish = () => {
@@ -291,8 +297,7 @@ async function start() {
       else if (action === 'close') layer.close()
     })
     intro('intro-expand', async () => {
-      if (!systemPreferences.getAnimationSettings().prefersReducedMotion && !layer.isMinimized())
-        await new Promise((resolve) => setTimeout(resolve, 620))
+      if (!reducedMotion() && !layer.isMinimized()) await new Promise((resolve) => setTimeout(resolve, 620))
       setTimeout(finish, 300)
       reveal()
     })
@@ -317,7 +322,7 @@ async function start() {
     const result = await dialog.showOpenDialog(win, {
       title: 'Choose a game',
       properties: ['openFile'],
-      filters: [{ name: 'Windows game', extensions: ['exe'] }],
+      filters: linux ? [] : [{ name: 'Windows game', extensions: ['exe'] }],
     })
     return result.canceled ? null : path.basename(result.filePaths[0]).toLowerCase()
   })
@@ -328,8 +333,14 @@ async function start() {
       appPath: app.getAppPath(),
       execPath: process.execPath,
     })
+  const startup = linux?.autostart(app.getPath('appData'), process.env.APPIMAGE || process.execPath)
+  const setLogin = (values) => {
+    if (startup) startup.save(values)
+    else app.setLoginItemSettings(loginItem(values))
+  }
   // Task Manager can disable the sign-in entry. Report what Windows will actually do.
   const currentSettings = () => {
+    if (startup) return { ...settings, openAtLogin: startup.enabled() }
     if (!settings.openAtLogin || process.platform !== 'win32') return { ...settings }
     const { path: file, args } = loginItem(settings)
     const login = app.getLoginItemSettings({ path: file, args })
@@ -341,12 +352,12 @@ async function start() {
   handle('setAppSettings', (changes) => {
     const next = appSettings.merge(settings, changes)
     const updateLogin = 'openAtLogin' in changes || 'startHidden' in changes
-    if (updateLogin) app.setLoginItemSettings(loginItem(next))
+    if (updateLogin) setLogin(next)
     try {
       appSettings.save(settingsFile, next)
       settings = next
     } catch (error) {
-      if (updateLogin) app.setLoginItemSettings(loginItem(settings))
+      if (updateLogin) setLogin(settings)
       throw error
     }
     return currentSettings()
@@ -355,7 +366,8 @@ async function start() {
     let invite = '',
       token = ''
     try {
-      token = safeStorage.decryptString(fs.readFileSync(sessionFile))
+      if (!linux || linux.canSaveSession(safeStorage))
+        token = safeStorage.decryptString(fs.readFileSync(sessionFile))
     } catch {}
     try {
       invite = fs.readFileSync(inviteFile, 'utf8').trim()
@@ -364,7 +376,9 @@ async function start() {
   })
   handle('session', (token) => {
     if (token) {
-      fs.writeFileSync(sessionFile, safeStorage.encryptString(token))
+      if (!linux || linux.canSaveSession(safeStorage))
+        fs.writeFileSync(sessionFile, safeStorage.encryptString(token), { mode: 0o600 })
+      else fs.rmSync(sessionFile, { force: true })
       fs.rmSync(inviteFile, { force: true })
     } else fs.rmSync(sessionFile, { force: true })
   })
@@ -437,13 +451,15 @@ async function start() {
     const source = available.find((s) => s.id === id)
     available = []
     if (!source) throw Error('Choose a window or screen again.')
-    selection = { source, audio }
+    selection = { source, audio: !linux && audio }
   })
   handle('check', async () => {
+    if (linux) return linux.check(app.getVersion())
     latest = await updates.check(app.getVersion())
     return latest ? { version: latest.version, size: latest.size } : null
   })
   handle('upgrade', async () => {
+    if (linux) throw Error('Download Linux packages from GitHub Releases.')
     if (updating || !latest) throw Error('Check for updates again.')
     updating = true
     try {

@@ -619,6 +619,24 @@ try {
       await shot('all-' + name)
     }
   }
+  await page.goto(url + '?linux')
+  await button('Settings').click()
+  await $('.st-tab').filter({ hasText: 'Linux' }).click()
+  await page.getByText('Start Lucid when you sign in to Linux.').waitFor()
+  await $('.st-tab').filter({ hasText: 'About' }).click()
+  await page.getByText(/Linux x64/).waitFor()
+  await page.evaluate(async () => {
+    window.__harness.update = { version: '9.0.0', size: 100 }
+    const call = await import('/src/callState.ts')
+    call.setInCall(true)
+  })
+  await button('Check for updates', $('.st-page')).click()
+  await button('Download for Linux').click()
+  await page.waitForFunction(
+    () => window.__harness.opened === 'https://github.com/Starmanfromskies/Lucid/releases/tag/v9.0.0',
+  )
+  assert.equal(await button('End call and install').count(), 0)
+  console.log('Linux settings and release link without interrupting an active call passed')
   assert.deepEqual(errors, [])
 } catch (error) {
   console.error(error)

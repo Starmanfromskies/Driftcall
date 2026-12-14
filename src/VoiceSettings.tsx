@@ -20,7 +20,7 @@ const sameForm = (a: Preferences, b: Preferences) => formFields.every((key) => a
 const customImage = (background: string) => (background.startsWith('data:') ? background : '')
 function saveError(e: unknown) {
   return e instanceof DOMException && e.name === 'QuotaExceededError'
-    ? 'Windows could not save your preferences. Free up disk space and try again.'
+    ? 'Lucid could not save your preferences. Free up disk space and try again.'
     : e instanceof Error
       ? e.message
       : String(e)

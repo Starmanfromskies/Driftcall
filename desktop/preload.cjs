@@ -8,6 +8,7 @@ const invoke =
   (...args) =>
     ipc.invoke(name, ...args)
 contextBridge.exposeInMainWorld('drift', {
+  platform: process.platform,
   signalReady: process.argv.includes('--lucid-main') ? () => ipc.send('launch-ready') : undefined,
   ...Object.fromEntries(
     [

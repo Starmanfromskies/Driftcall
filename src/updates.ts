@@ -64,11 +64,16 @@ export async function checkForUpdates(manual = true) {
 
 // Installing restarts Lucid, which ends any active call.
 export function installEndsCall() {
-  return isInCall()
+  return window.drift.platform !== 'linux' && isInCall()
 }
 
 export async function installUpdate() {
   if (!state.available || state.progress >= 0) return
+  if (window.drift.platform === 'linux') {
+    return window.drift.open(
+      'https://github.com/Starmanfromskies/Lucid/releases/tag/v' + state.available.version,
+    )
+  }
   run++
   update({ progress: 0, message: '', checking: false })
   try {

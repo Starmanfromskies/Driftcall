@@ -119,25 +119,27 @@ function catalog(roots, read = (f) => fs.readFileSync(f, 'utf8'), list = (f) => 
     } catch {}
   return dirs
 }
-function detect(files, dirs, custom = {}) {
+function detect(files, dirs, custom = {}, paths = path) {
   for (const file of files) {
-    const exe = path.basename(file).toLowerCase()
+    const exe = paths.basename(file).toLowerCase()
     if (Object.hasOwn(custom, exe) && title(custom[exe])) return title(custom[exe])
     if (/(?:launcher|unins\d*|crashreport|webhelper|installer|updater|easyanticheat|redist)/i.test(exe))
       continue
     if (Object.hasOwn(names, exe)) return names[exe]
+    if (paths.sep === '/' && Object.hasOwn(names, exe + '.exe')) return names[exe + '.exe']
     if (exe === 'javaw.exe' && /\\minecraft launcher\\|\\\.minecraft\\/i.test(file)) return 'Minecraft'
     const xbox = file.match(/\\XboxGames\\([^\\]+)\\Content\\/i)
     if (xbox) return title(xbox[1])
-    let parent = path.dirname(file).toLowerCase()
-    while (parent !== path.dirname(parent)) {
+    let parent = paths.dirname(file).toLowerCase()
+    while (parent !== paths.dirname(parent)) {
       if (dirs.has(parent)) return dirs.get(parent)
-      parent = path.dirname(parent)
+      parent = paths.dirname(parent)
     }
   }
   return ''
 }
 function observe(custom, emit) {
+  if (process.platform === 'linux') return require('./linux-games.cjs').observe(custom, emit)
   // A single idle worker avoids starting a shell on every sample. No command lines or window titles.
   const script = [
     "$ErrorActionPreference='SilentlyContinue'",

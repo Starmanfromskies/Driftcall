@@ -236,6 +236,7 @@ class FakeSocket extends EventTarget {
 ;(window as any).WebSocket = FakeSocket
 let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
 ;(window as any).drift = {
+  platform: location.search === '?linux' ? 'linux' : 'win32',
   expand:
     location.search === '?intro'
       ? async () => {
@@ -249,7 +250,9 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
   copy: async () => {},
   sources: async () => [],
   select: async () => {},
-  open: async (u: string) => console.log('open', u),
+  open: async (u: string) => {
+    ;(window as any).__harness.opened = u
+  },
   save: async () => true,
   check: async () => (window as any).__harness.update ?? null,
   upgrade: async () => {},

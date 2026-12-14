@@ -69,6 +69,8 @@ export type SettingsPageProps = {
   refresh: () => Promise<void>
 }
 
+const linux = window.drift?.platform === 'linux'
+const platformName = linux ? 'Linux' : 'Windows'
 type Entry = { id: SettingsSection; label: string; icon: LucideIcon; blurb: string }
 const groups: { title: string; items: Entry[] }[] = [
   {
@@ -121,7 +123,7 @@ const groups: { title: string; items: Entry[] }[] = [
   {
     title: 'Desktop',
     items: [
-      { id: 'app', label: 'Windows', icon: AppWindow, blurb: 'How Lucid starts and closes on this PC.' },
+      { id: 'app', label: platformName, icon: AppWindow, blurb: 'How Lucid starts and closes on this PC.' },
       { id: 'about', label: 'About', icon: Info, blurb: 'Version, updates and release notes.' },
     ],
   },
@@ -268,7 +270,7 @@ export default function SettingsPage(props: SettingsPageProps) {
           {section === 'voice' && <VoiceSection />}
           {section === 'notifications' && <NotificationsSection state={state} me={me} />}
           {section === 'keybinds' && <KeybindsSection />}
-          {section === 'app' && <WindowsSection />}
+          {section === 'app' && <DesktopSection />}
           {section === 'about' && <AboutSection />}
         </div>
       </div>
@@ -737,7 +739,7 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
       window.dispatchEvent(new Event('lucid-alerts'))
       setError('')
     } catch {
-      setError('Windows could not save this setting. Try again.')
+      setError('Lucid could not save this setting. Try again.')
     }
     rerender()
   }
@@ -902,7 +904,7 @@ function KeybindsSection() {
       savePreferences({ ...getPreferences(), ...changes })
       setError('')
     } catch {
-      setError('Windows could not save this setting. Try again.')
+      setError('Lucid could not save this setting. Try again.')
     }
   }
   useEffect(() => {
@@ -999,7 +1001,7 @@ function swallow(e: KeyboardEvent) {
 
 type Desktop = { state: 'loading' } | { state: 'ready'; settings: AppSettings } | { state: 'missing' }
 
-function WindowsSection() {
+function DesktopSection() {
   const [desktop, setDesktop] = useState<Desktop>({ state: 'loading' })
   const [busy, setBusy] = useState<keyof AppSettings>()
   const [error, setError] = useState('')
@@ -1026,7 +1028,7 @@ function WindowsSection() {
       setDesktop({ state: 'ready', settings })
       window.dispatchEvent(new CustomEvent('drift-app-settings', { detail: settings }))
     } catch {
-      setError('Windows did not accept this change. Try again.')
+      setError('Could not update the desktop settings. Try again.')
     } finally {
       setBusy(undefined)
     }
@@ -1039,7 +1041,7 @@ function WindowsSection() {
       'Close to tray',
       'Closing the window keeps Lucid running in the system tray, so calls and streams continue. Turn it off to quit when you close the window.',
     ],
-    ['openAtLogin', 'Open at login', 'Start Lucid when you sign in to Windows.'],
+    ['openAtLogin', 'Open at login', 'Start Lucid when you sign in to ' + platformName + '.'],
     [
       'startHidden',
       'Start hidden in tray',
@@ -1050,7 +1052,7 @@ function WindowsSection() {
     <>
       {desktop.state === 'missing' && (
         <Note>
-          This copy of Lucid cannot change Windows options. Install the latest update from About, then try
+          This copy of Lucid cannot change desktop options. Install the latest update from About, then try
           again.
         </Note>
       )}
@@ -1092,14 +1094,20 @@ function AboutSection() {
         </span>
         <div>
           <b>Lucid</b>
-          <small>{version ? 'Version ' + version : 'Version unavailable'} · Windows x64</small>
+          <small>
+            {version ? 'Version ' + version : 'Version unavailable'} · {platformName} x64
+          </small>
         </div>
       </section>
       <Card title="Updates">
         {available ? (
           <Row
             title={'Lucid ' + available.version + ' is ready'}
-            detail={megabytes(available.size) + ' download. Installing restarts Lucid.'}
+            detail={
+              linux
+                ? 'Download the Linux package from GitHub Releases.'
+                : megabytes(available.size) + ' download. Installing restarts Lucid.'
+            }
           >
             <button
               type="button"
@@ -1108,7 +1116,11 @@ function AboutSection() {
               onClick={() => (installEndsCall() ? setConfirming(true) : void installUpdate())}
             >
               <Download size={15} />
-              {downloading ? 'Installing… ' + progress + '%' : 'Install and restart'}
+              {linux
+                ? 'Download for Linux'
+                : downloading
+                  ? 'Installing… ' + progress + '%'
+                  : 'Install and restart'}
             </button>
           </Row>
         ) : (
@@ -1120,7 +1132,11 @@ function AboutSection() {
                   ? 'Lucid is up to date'
                   : 'Get the latest version'
             }
-            detail="Lucid looks for signed updates each time it starts."
+            detail={
+              linux
+                ? 'Lucid checks GitHub Releases for new Linux packages.'
+                : 'Lucid looks for signed updates each time it starts.'
+            }
           >
             <button type="button" className="st-button" disabled={checking} onClick={() => checkForUpdates()}>
               <RefreshCw size={15} className={checking ? 'st-spin' : undefined} />
@@ -1222,7 +1238,11 @@ function GameSettings({ id, current }: { id: number; current?: string }) {
         <>
           <Row
             title={current || 'No game detected'}
-            detail="Steam, Epic, GOG, Xbox and recognized standalone games. For other games, select their executable."
+            detail={
+              linux
+                ? 'Steam and recognized native games. For other games, select their executable.'
+                : 'Steam, Epic, GOG, Xbox and recognized standalone games. For other games, select their executable.'
+            }
           >
             <button
               className="st-button"
@@ -1231,7 +1251,7 @@ function GameSettings({ id, current }: { id: number; current?: string }) {
                 const file = await window.drift.chooseGame()
                 if (file) {
                   pick(file)
-                  rename(file.slice(0, -4))
+                  rename(file.replace(/\.exe$/i, ''))
                 }
               }}
             >

@@ -201,7 +201,9 @@ function TitleUpdate() {
       >
         <Download size={14} />
         {progress < 0
-          ? 'Install ' + available.version + ' & restart · ' + megabytes(available.size)
+          ? bridge.platform === 'linux'
+            ? 'Download ' + available.version
+            : 'Install ' + available.version + ' & restart · ' + megabytes(available.size)
           : progress + '%'}
       </button>
       {message && <small>{message}</small>}

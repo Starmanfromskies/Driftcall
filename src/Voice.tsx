@@ -363,6 +363,10 @@ function Picker({
         if (!disposed) {
           setSources(result)
           if (!result.find((s) => s.id.startsWith('window:'))) showWindows(false)
+          if (window.drift.platform === 'linux' && result.length === 1) {
+            select(result[0])
+            showWindows(result[0].id.startsWith('window:'))
+          }
         }
       })
       .catch((e) => {
@@ -483,15 +487,19 @@ function Picker({
           value={prefs}
           change={(next) => setPrefs({ ...prefs, ...next })}
         />
-        <label className="vc-check">
-          <input
-            type="checkbox"
-            disabled={pending}
-            checked={prefs.systemAudio}
-            onChange={(e) => setPrefs({ ...prefs, systemAudio: e.target.checked })}
-          />{' '}
-          Share system audio from all apps
-        </label>
+        {window.drift.platform === 'linux' ? (
+          <p className="vc-help">Screen sharing on Linux sends video only.</p>
+        ) : (
+          <label className="vc-check">
+            <input
+              type="checkbox"
+              disabled={pending}
+              checked={prefs.systemAudio}
+              onChange={(e) => setPrefs({ ...prefs, systemAudio: e.target.checked })}
+            />{' '}
+            Share system audio from all apps
+          </label>
+        )}
         <p className="vc-help">
           {prefs.systemAudio
             ? 'System audio can include this call. Turn it off if listeners hear an echo.'
@@ -831,7 +839,7 @@ export default function Voice({
     try {
       savePreferences(next)
     } catch {
-      setProblem('Settings applied for this call only. Windows could not save your preferences.')
+      setProblem('Settings applied for this call only. Lucid could not save your preferences.')
     }
   }
   // Changes saved elsewhere, such as the settings page, reach this call too.
@@ -904,7 +912,8 @@ export default function Voice({
   }
   async function share(source: Source, options: Preferences, temporary: boolean) {
     if (!room || !local || !connected) throw new Error('Connect to voice before streaming.')
-    const { height, fps, systemAudio } = options
+    const { height, fps } = options
+    const systemAudio = window.drift.platform !== 'linux' && options.systemAudio
     const width = Math.round((height * 16) / 9)
     setShareBusy(true)
     try {

@@ -7,7 +7,7 @@ app.setPath('userData', fs.mkdtempSync(join(app.getPath('temp'), 'lucid-audio-')
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 const report = resolve('release/audio-smoke.json')
 const root = process.argv.includes('--packaged')
-  ? resolve('release/win-unpacked/resources/app.asar')
+  ? resolve('release', process.platform === 'linux' ? 'linux-unpacked' : 'win-unpacked', 'resources/app.asar')
   : process.cwd()
 async function exercise(url) {
   const { voiceChain } = await import(url)

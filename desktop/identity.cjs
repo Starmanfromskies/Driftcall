@@ -17,7 +17,7 @@ function brandWindow(window, details, icon) {
     if (window.isDestroyed()) return
     const image = icon()
     if (!image.isEmpty()) window.setIcon(image)
-    window.setAppDetails(details)
+    window.setAppDetails?.(details)
   }
   apply()
   window.on('show', apply)

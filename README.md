@@ -1,12 +1,34 @@
 # Lucid (project name driftcall)
 
-An English Windows x64 desktop app for hanging out with friends. Version 1.0.18 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
+An English desktop app for Windows and Linux x64. Version 1.0.20 includes private servers, friend requests, direct messages, group voice, video and live screen sharing.
 
-[Download Lucid for Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
+[Download Lucid for Linux or Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 
 On a visible launch, Lucid opens in a small window with the Clearwave logo and a shuffled selection of 53 phrases. Once the sign-in screen or your first conversation is ready, the progress bar fills for five seconds. The transparent splash expands from the center and reveals the prepared main window. Windows reduced motion skips the animated resize. Starting hidden at login and reopening from the tray skip the intro.
 
 The four Clearwave bars beside a member's name move when you hear them speaking in your call. Red dots indicate a muted microphone. The Windows tray icon follows your own microphone, including when you hide the window. It returns to your selected icon after you leave. Reduced motion keeps the bars still.
+
+## Linux x64
+
+Choose one package from [GitHub Releases](https://github.com/Starmanfromskies/Lucid/releases/tag/v1.0.20). The desktop client connects to the same servers as Windows.
+
+- **Debian or Ubuntu**. From your downloads folder run `sudo apt install ./Lucid-1.0.20-linux-amd64.deb` and open Lucid from Applications. The package name is `lucid-desktop`.
+- **AppImage**. Save the file in a stable location, run `chmod +x Lucid-1.0.20-linux-x86_64.AppImage`, then `./Lucid-1.0.20-linux-x86_64.AppImage` as your normal user. Use a graphical session with FUSE 2 and Chromium sandbox support. On Ubuntu, choose the Debian package if the desktop cannot mount or sandbox an AppImage.
+- **Updates**. The title bar and **Settings → About** check GitHub for Linux releases. Download the matching format, quit Lucid, then install the newer Debian package or replace the AppImage. Re-enable Open at login if you change the AppImage path. To verify both downloads alongside the checksum file, run `sha256sum -c Lucid-1.0.20-linux-SHA256SUMS.txt`. A checksum verifies file contents. Linux packages have no publisher signature.
+- **Desktop**. Close to tray is off by default. Enable it under **Settings → Linux** if your desktop shows tray icons. Launching the app a second time restores its window. Login startup uses XDG autostart. Without a supported unlocked desktop keyring, sign in again after quitting.
+- **Media and games**. Screen sharing sends video only. Use the desktop capture portal with PipeWire on Wayland. Native and manually added games are matched by executable. Steam titles can also come from the local library. Compatibility layers can hide the game executable.
+
+### Build and test on Linux
+
+Use Node.js 24 and npm on a Linux x64 build host with GTK 3, NSS, ALSA and the Electron runtime libraries. Install dependencies in that checkout using `npm ci`. Keep Windows and Linux dependency directories separate. Run `npm test` and `npm run build:linux`. AppImage and Debian packages are written to `release/`. From the repository root, run the following with Xvfb and xauth installed.
+
+```sh
+xvfb-run -a node_modules/electron/dist/electron tests/linux-smoke.cjs --packaged
+xvfb-run -a node_modules/electron/dist/electron tests/audio-smoke.cjs --packaged
+(cd release && sha256sum Lucid-1.0.20-linux-*.AppImage Lucid-1.0.20-linux-*.deb > Lucid-1.0.20-linux-SHA256SUMS.txt)
+```
+
+Upload those three Linux files to the matching GitHub version tag. For rollback, quit Lucid and reinstall a previously verified package or restore the earlier AppImage. The Linux profile lives in `$XDG_CONFIG_HOME/lucid` or `~/.config/lucid`. Keep a backup before downgrading.
 
 ## Lucid Admin and call routing
 
@@ -16,11 +38,11 @@ Under **Server settings → Call server**, owners and admins can prefer a locati
 
 ## Join a group
 
-1. Install the Windows setup file from the owner. The per-user installer adds a desktop shortcut. The build has no Windows publisher certificate.
+1. Follow the Linux instructions above or install the Windows setup file from the owner. The per-user installer adds a desktop shortcut. The build has no Windows publisher certificate.
 2. Select **Create account** and enter your friend's invitation. On the provisioned owner PC, the first invite is already filled in. The first registration owns The Hangout.
 3. Choose **Invite friends** to copy a reusable code. An existing user can press **+** and **Join with an invite code**.
 4. Join **Lounge** for voice. **Share screen** lists individual windows and full displays. Windows system audio is optional and can include other apps and the call itself.
-5. The title bar checks for updates on launch. Click the version to check again. Choose **Install & restart** when a newer release is offered. Finish calls before updating. A compact update reuses the previous Windows installer when possible. If the cached copy is missing or incompatible, you can approve a full download. New installations use the full setup file from GitHub.
+5. The title bar checks for updates on launch. Click the version to check again. Linux opens GitHub Releases. On Windows choose **Install & restart** when a newer release is offered. Finish calls before updating. A compact update reuses the previous Windows installer when possible. If the cached copy is missing or incompatible, you can approve a full download. New installations use the full setup file from GitHub.
 
 ## Settings in 1.0.7
 
@@ -29,7 +51,7 @@ Open the gear beside your account to manage your account, profile, privacy, appe
 - **My account** changes your password and ends other sessions. **Sign out everywhere** also signs out this PC. Choose **Privacy & safety** to unblock someone. A block removes the friendship and stops direct messages and calls in both directions. Existing history remains readable. Shared server conversations are separate.
 - **Voice & video** previews local devices. Apply changes to update an active call. Under **Keybinds**, select a replacement for Right Ctrl. Push to talk works while Lucid has focus.
 - **Notifications → Sounds** previews 18 local sounds. **Sound volume** starts at 65% of your selected output volume. Set it to zero to silence these sounds. Direct calls have separate incoming and outgoing rings lasting up to 30 seconds. When you are already in voice, another incoming call plays a single chime. Muting a DM silences its incoming calls and messages. The soundboard and entrance clips keep their own controls.
-- **Notifications** can mute individual text channels and DMs or all desktop alerts. **Windows** controls close to tray, startup at sign-in and starting hidden. **About** shares the update state with the title bar. Installing ends an active call and requires confirmation.
+- **Notifications** can mute individual text channels and DMs or all desktop alerts. **Windows** or **Linux** controls close to tray, startup at sign-in and starting hidden. **About** shares the update state with the title bar. Installing ends an active call and requires confirmation.
 - Owners can transfer ownership and become admins. Members and admins can leave. Deleting a server requires its name. The first server is protected and its owner manages VIP grants. Owners and admins can delete channels except the last text channel. Deletion removes the affected messages and attachments for everyone.
 - For interrupted updates received by 1.0.7 and later, retry from the title bar or **About**. Compatible servers resume the download. Lucid verifies the complete payload before starting the installer.
 
@@ -59,7 +81,7 @@ Drag the divider beside the channel list to resize it. Double-click to reset. Th
 
 ## Calls and settings
 
-- **Close to tray** is on by default. The window's **X** hides Lucid while this option is enabled. Your microphone, camera and screen share keep their current state. Click the tray icon to reopen Lucid or right-click for call controls, settings and **Quit Lucid**.
+- **Close to tray** defaults to on for Windows and off for Linux. The window's **X** hides Lucid while this option is enabled. Your microphone, camera and screen share keep their current state. Click the tray icon to reopen Lucid or right-click for call controls, settings and **Quit Lucid**.
 - A green ring around each speaking participant's avatar follows live voice activity in the current call. It remains visible in the sidebar while you browse messages.
 - Click the sliders next to your profile to choose your microphone and speakers. Wear headphones at low volume. **Test mic** plays your voice live on the selected output. Pick **Mic** to compare outgoing noise filters or **Playback** to preview listening effects on your own voice. Switch between **Before** and **After**. Echo cancellation and automatic gain stay off for monitoring. Calls keep both enabled. Monitoring creates no recording and does not change call mute. **Test speakers** plays two tones. **Apply changes** saves your choices on this PC.
 - Right-click a text or voice channel to open **Channel settings**. Owners and admins can edit its name, topic and voice bitrate. The bitrate sets the microphone encoder's upper limit for updated clients. Anyone can mute desktop alerts for a text channel on this PC.

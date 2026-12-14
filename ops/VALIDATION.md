@@ -1,3 +1,10 @@
+# Lucid 1.0.20
+
+- Built the Linux x64 desktop client on Ubuntu 24.04 under WSL2 with Node 24, Electron 45.7.0 and the lockfile. Mounted the AppImage and ran the unpacked Debian payload as an ordinary user in isolated Xvfb sessions. Both produced a 1260 × 824 window with WM_CLASS `lucid` and both second launches exited successfully. The desktop entries match that class. Both application archives matched the tested linux-unpacked ASAR byte for byte.
+- The packaged Linux smoke test exercised launch handoff, the sign-in form, a simulated GitHub release, temporary XDG startup files, the game observer, and refusing to persist a session with the basic storage backend. The optional live health check from the renderer returned HTTP 200. A Chromium background request to an unrelated gvt1.com host was denied by the existing host policy.
+- All 40 packaged audio cases passed on Linux and Windows with zero observed sample gaps in the measured windows. Each OS passed 75 of 76 Node tests with one platform-specific skip, covered on the other OS. TypeScript, formatting and the browser suite passed, including a Linux download action while in a simulated call. The Windows builder verified ten embedded icons and reconstructed the installer from 1.0.17, 1.0.18 and 1.0.19.
+- Hardware and desktop checks still outstanding include native Wayland portal sharing, real devices and calls, keyring persistence across login sessions, tray integrations and an actual system-wide Debian install. Linux screen sharing sends video only. The Linux client opens GitHub releases for updates. Only Windows uses the signed executable feed.
+
 # Lucid 1.0.19
 
 - Formatting, TypeScript, all 71 Node tests, the browser suite and the Windows x64 build passed. The differential installer reconstructed the full installer from 1.0.16, 1.0.17 and 1.0.18. The icon check verified all ten images.
