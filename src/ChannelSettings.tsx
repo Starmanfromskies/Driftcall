@@ -1,0 +1,121 @@
+import { Settings2, Trash2 } from 'lucide-react'
+import type { Channel, Server } from './model'
+import { voiceRates } from './ServerSettings'
+
+export function ChannelSettings({
+  edited,
+  server,
+  me,
+  manager,
+  busy,
+  confirming,
+  confirmDelete,
+  remove,
+  audioSettings,
+}: {
+  edited: Channel
+  server: Server
+  me: number
+  manager: boolean
+  busy: boolean
+  confirming: boolean
+  confirmDelete: (value: boolean) => void
+  remove: () => void
+  audioSettings: () => void
+}) {
+  const lastText = edited.type === 'text' && server.channels.filter((c) => c.type === 'text').length < 2
+  return (
+    <>
+      {confirming && (
+        <>
+          <p>
+            Delete <b>{(edited.type === 'text' ? '#' : '') + edited.name}</b>?{' '}
+            {edited.type === 'voice'
+              ? 'Anyone in it is disconnected.'
+              : 'Its messages, pins and files are deleted for everyone.'}{' '}
+            This can’t be undone.
+          </p>
+          <button type="button" className="primary danger-fill" onClick={remove}>
+            <Trash2 size={17} />
+            {busy ? 'Deleting…' : 'Delete channel'}
+          </button>
+          <button type="button" className="secondary" autoFocus onClick={() => confirmDelete(false)}>
+            Cancel
+          </button>
+        </>
+      )}
+
+      <div hidden={confirming}>
+        <label>
+          Channel name
+          <input
+            autoFocus={manager}
+            name="name"
+            required
+            maxLength={48}
+            defaultValue={edited.name}
+            readOnly={!manager}
+          />
+        </label>
+        <label>
+          Topic
+          <input
+            name="topic"
+            maxLength={240}
+            placeholder={manager ? 'What is this channel for?' : 'No topic'}
+            defaultValue={edited.topic}
+            readOnly={!manager}
+          />
+        </label>
+        {edited.type === 'voice' ? (
+          <>
+            <label>
+              Voice bitrate
+              <select
+                name="audioBitrate"
+                disabled={!manager}
+                defaultValue={edited.usesServerBitrate ? 0 : edited.audioBitrate || 64}
+              >
+                <option value={0}>Server default · {server.quality?.audioBitrate ?? 64} kbps</option>
+                {voiceRates(server).map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate} kbps
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>Higher bitrates use more data for clearer voice.</p>
+          </>
+        ) : (
+          <label>
+            <input
+              name="silentChannel"
+              type="checkbox"
+              defaultChecked={localStorage.getItem('silent:' + me + ':' + edited.id) === 'true'}
+            />{' '}
+            Mute desktop alerts for this channel
+          </label>
+        )}
+        <button className="primary">{manager || edited.type === 'text' ? 'Save changes' : 'Done'}</button>
+        {edited.type === 'voice' && (
+          <button className="secondary" type="button" onClick={audioSettings}>
+            <Settings2 size={16} />
+            Microphone and speakers
+          </button>
+        )}
+        {manager && (
+          <button
+            className="secondary danger"
+            type="button"
+            disabled={lastText}
+            onClick={() => confirmDelete(true)}
+          >
+            <Trash2 size={16} />
+            Delete channel
+          </button>
+        )}
+        {manager && lastText && <p className="panel-note">A server needs at least one text channel.</p>}
+      </div>
+    </>
+  )
+}

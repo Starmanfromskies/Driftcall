@@ -1,6 +1,9 @@
-import { memo, useId, type ReactNode } from 'react'
+import { pauseOffscreen } from './cosmetics/motion'
+import { memo, useId } from 'react'
+import { Pair, Repeat, Spark } from './cosmetics/framesKit'
+import { gameDesigns } from './cosmetics/frames'
 
-// ID, display name, shadow, main tone, highlight. IDs are part of saved profiles.
+// ID, display name, shadow, main tone, highlight. IDs are part of saved profiles: only append.
 export const frames = [
   ['phoenix', 'Phoenix', '#b31e25', '#ff6217', '#fff896'],
   ['moonrise', 'Moonrise', '#5627aa', '#c29cff', '#fff1bb'],
@@ -22,54 +25,52 @@ export const frames = [
   ['flora', 'Bloom', '#a53d7e', '#ff89b9', '#ffeafc'],
   ['flare', 'Flare', '#5361bb', '#a7aeff', '#ffffff'],
   ['royal', 'Royal', '#b9631c', '#ffc552', '#fff9c6'],
+  // Gaming frames (1.0.7). Artwork lives in cosmetics/frames.tsx. All are free.
+  ['coinrush', 'Coin Rush', '#a85a06', '#ffc226', '#fff6b0'],
+  ['powerup', 'Power Up', '#17702a', '#45ec5c', '#eaffb8'],
+  ['buttonmash', 'Button Mash', '#3b2a8f', '#7a6cff', '#e2deff'],
+  ['pixelblaze', 'Pixel Blaze', '#a3140b', '#ff5a1f', '#ffd84a'],
+  ['levelup', 'Level Up', '#0d4fa3', '#36b4ff', '#e0fbff'],
+  ['retrosun', 'Retro Sunset', '#45157a', '#ff3fa4', '#ffd36b'],
+  ['targetlock', 'Target Lock', '#7a1028', '#ff3d5e', '#ffd6de'],
+  ['circuit', 'Circuit', '#0d5a3a', '#2ee08a', '#dcffe9'],
+  ['glitch', 'Glitch', '#3b1580', '#19e6ff', '#ff3ddc'],
+  ['neontube', 'Neon Tube', '#7a0f5c', '#ff4fd8', '#ffe0fa'],
+  ['scanline', 'Scanline', '#0b3f7a', '#3aa0ff', '#d6f0ff'],
+  ['hexshield', 'Hex Shield', '#155a8a', '#4fd8ff', '#e6fdff'],
+  ['bronze', 'Bronze Rank', '#5e3318', '#c9824a', '#ffd7b0'],
+  ['silver', 'Silver Rank', '#4c5873', '#b7c3d9', '#ffffff'],
+  ['gold', 'Gold Rank', '#8a5a0a', '#f5b829', '#fff6b8'],
+  ['diamond', 'Diamond Rank', '#1f4fb3', '#59c8ff', '#e8fdff'],
+  ['champion', 'Champion', '#7d1430', '#e8304f', '#ffd75e'],
+  ['legendary', 'Legendary', '#6a1fb0', '#ff8a2a', '#fff3a0'],
+  ['runes', 'Rune Circle', '#2a2a9e', '#7c8cff', '#e4e8ff'],
+  ['dragonscale', 'Dragon Scale', '#0d4a2e', '#2fbf6a', '#c8ffb0'],
+  ['crossblades', 'Crossed Blades', '#46536e', '#c5d2e8', '#ffffff'],
+  ['fiendhorns', 'Fiend Horns', '#3d0a14', '#c21f3a', '#ffb070'],
+  ['wisps', 'Spirit Wisps', '#1f6b55', '#7dffc4', '#f0fff8'],
+  ['spellbook', 'Spellbook', '#5a1f0f', '#c0632a', '#ffe2a0'],
+  ['plasma', 'Plasma', '#4a10a8', '#b14dff', '#f5d6ff'],
+  ['magma', 'Magma', '#3a0d06', '#ff5a1a', '#ffd23f'],
+  ['glacier', 'Glacier', '#1d4f8f', '#8fd8ff', '#f4fdff'],
+  ['cyclone', 'Cyclone', '#2d6a8a', '#9fe4ff', '#ffffff'],
+  ['voidrift', 'Void Rift', '#1a0838', '#7b2cff', '#e0c2ff'],
+  ['toxic', 'Toxic', '#2b520a', '#8af02a', '#efffb0'],
 ] as const
+
+// Gallery sections for the profile editor. Every frame ID appears in exactly one group.
+export const frameGroups: { title: string; ids: string[] }[] = [
+  { title: 'Classic', ids: frames.slice(0, 20).map(([id]) => id) },
+  { title: 'Arcade', ids: ['coinrush', 'powerup', 'buttonmash', 'pixelblaze', 'levelup', 'retrosun'] },
+  { title: 'Cyber', ids: ['targetlock', 'circuit', 'glitch', 'neontube', 'scanline', 'hexshield'] },
+  { title: 'Ranks', ids: ['bronze', 'silver', 'gold', 'diamond', 'champion', 'legendary'] },
+  { title: 'Mythic', ids: ['runes', 'dragonscale', 'crossblades', 'fiendhorns', 'wisps', 'spellbook'] },
+  { title: 'Elemental', ids: ['plasma', 'magma', 'glacier', 'cyclone', 'voidrift', 'toxic'] },
+]
 
 // Artwork uses a 100-unit face with a 20-unit margin. Animate groups inside
 // statically positioned parents so mirrored pairs keep their local pivots.
-function Pair({ children }: { children: ReactNode }) {
-  return (
-    <>
-      {children}
-      <g transform="translate(100 0) scale(-1 1)">{children}</g>
-    </>
-  )
-}
-function Repeat({ n, children, start = 0 }: { n: number; children: ReactNode; start?: number }) {
-  return (
-    <>
-      {Array.from({ length: n }, (_, i) => (
-        <g key={i} transform={'rotate(' + (start + (360 * i) / n) + ' 50 50)'}>
-          {children}
-        </g>
-      ))}
-    </>
-  )
-}
-function Spark({
-  x,
-  y,
-  r = 8,
-  color = '#fff9d9',
-  late = false,
-}: {
-  x: number
-  y: number
-  r?: number
-  color?: string
-  late?: boolean
-}) {
-  return (
-    <g transform={'translate(' + x + ' ' + y + ') scale(' + r / 10 + ')'}>
-      <path
-        className={late ? 'af-glint af-late' : 'af-glint'}
-        fill={color}
-        d="M0 -11Q1 -1 9 0Q1 1 0 11Q-1 1 -9 0Q-1 -1 0 -11"
-      />
-    </g>
-  )
-}
-
-function design(key: string, paint: string, bright: string, mid: string, low: string) {
+function design(key: string, paint: string, bright: string, mid: string, low: string, uid: string) {
   switch (key) {
     case 'phoenix':
       return (
@@ -504,6 +505,8 @@ function design(key: string, paint: string, bright: string, mid: string, low: st
           <Spark x={51} y={99} r={6} late />
         </>
       )
+    default:
+      return gameDesigns[key]?.({ paint, bright, mid, low, uid })
   }
 }
 
@@ -522,6 +525,7 @@ export const AvatarFrame = memo(function AvatarFrame({
   return (
     <svg
       viewBox="0 0 100 100"
+      ref={pauseOffscreen}
       className="af-art"
       data-compact={compact}
       data-frame={id}
@@ -559,7 +563,7 @@ export const AvatarFrame = memo(function AvatarFrame({
           />
         )}
       </g>
-      {design(id, paint, bright, mid, low)}
+      {design(id, paint, bright, mid, low, uid)}
     </svg>
   )
 })

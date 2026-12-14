@@ -1,0 +1,894 @@
+/*
+  Gaming display-name styles (catalog in names.ts). Rules for every style:
+  - The name is one text node: no per-letter spans and no letter-spacing, so Persian and Arabic stay joined.
+  - Size and line height never change, so rows keep their height. Only colors, shadows and backgrounds move.
+  - Layered copies come from the span's data-text attribute through ::before and ::after.
+  - Motion runs only with prefers-reduced-motion: no-preference. Without it each style stays a still look.
+*/
+
+/* Gradient fills are clipped to the glyphs. Styles below set only background longhands so the clip stays. */
+.dc-display:is(
+  [data-style='synthwave'],
+  [data-style='bitsteps'],
+  [data-style='coinshine'],
+  [data-style='hiscore'],
+  [data-style='powerup'],
+  [data-style='crt'],
+  [data-style='scansweep'],
+  [data-style='hologram'],
+  [data-style='datastream'],
+  [data-style='wildfire'],
+  [data-style='frostbite'],
+  [data-style='plasma'],
+  [data-style='tidal'],
+  [data-style='goldfoil'],
+  [data-style='rarityclimb'],
+  [data-style='mythic'],
+  [data-style='spectrum']
+) {
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  background-repeat: repeat;
+}
+
+/*
+  Layered styles become a clipped inline block as wide as the name or its container, whichever is smaller.
+  The copies fill that same box with the same font and white-space, so they wrap and truncate exactly like
+  the visible text. Top alignment keeps the line height of the row unchanged.
+*/
+.dc-display:is([data-style='glitch'], [data-style='hologram']) {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+  min-width: 0;
+  overflow: clip;
+  overflow-clip-margin: 0.3em;
+  text-overflow: ellipsis;
+}
+.dc-display:is([data-style='glitch'], [data-style='hologram'])::before,
+.dc-display:is([data-style='glitch'], [data-style='hologram'])::after {
+  content: attr(data-text) / '';
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+  text-shadow: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Glow styles in the voice channel list may bleed past the name instead of being cut at its box. */
+.speaker > .dc-display {
+  overflow: clip;
+  overflow-clip-margin: 0.5em;
+  min-width: 0;
+}
+
+/* Neon */
+.dc-display[data-style='neonpulse'] {
+  font-weight: 700;
+  color: color-mix(in srgb, var(--dc-ink) 78%, white);
+  text-shadow:
+    0 0 1px color-mix(in srgb, var(--dc-ink) 90%, transparent),
+    0 0 7px color-mix(in srgb, var(--dc-ink) 55%, transparent);
+}
+.dc-display[data-style='neonflicker'] {
+  font-weight: 700;
+  color: color-mix(in srgb, var(--dc-ink) 55%, white);
+  text-shadow:
+    0 0 1px var(--dc-ink),
+    0 0 5px color-mix(in srgb, var(--dc-ink) 85%, transparent),
+    0 0 12px color-mix(in srgb, var(--dc-ink) 40%, transparent);
+}
+.dc-display[data-style='neondual'] {
+  font-weight: 700;
+  color: #fbf4ff;
+  text-shadow:
+    -1px 0 4px #ff3db8,
+    1px 0 4px #22dcff,
+    0 0 10px #a066ff66;
+}
+.dc-display[data-style='neonsign'] {
+  font-weight: 700;
+  color: #ffd3f1;
+  text-shadow:
+    0 0 1px #ffffffb3,
+    0 0 4px #ff4fc8,
+    0 0 11px #ff2aa199;
+}
+.dc-display[data-style='blacklight'] {
+  font-weight: 700;
+  color: #ddcdff;
+  text-shadow:
+    0 0 3px #9d6bff,
+    0 0 9px #6a3dffb3,
+    0 0 18px #3d5bff59;
+}
+.dc-display[data-style='synthwave'] {
+  font-weight: 760;
+  background-image: linear-gradient(
+    180deg,
+    #ffe58f 0%,
+    #ff9e6b 17%,
+    #ff5fa2 33%,
+    #c77bff 50%,
+    #ff5fa2 67%,
+    #ff9e6b 83%,
+    #ffe58f 100%
+  );
+  background-size: 100% 2.4em;
+  background-position: 0 0;
+  filter: drop-shadow(0 0 3px #ff4fa866);
+}
+
+/* Arcade */
+.dc-display[data-style='pixeldrop'] {
+  font-weight: 780;
+  color: var(--dc-ink);
+  text-shadow:
+    1px 1px 0 color-mix(in srgb, var(--dc-ink) 35%, #0b0b10),
+    2px 2px 0 #6a2d5c;
+}
+.dc-display[data-style='bitsteps'] {
+  font-weight: 780;
+  background-image: linear-gradient(
+    90deg,
+    #ff6b6b 0 20%,
+    #ffc94a 20% 40%,
+    #7cf06b 40% 60%,
+    #4ad6ff 60% 80%,
+    #c48bff 80% 100%
+  );
+  background-size: 6em 100%;
+  background-position: 0 0;
+}
+.dc-display[data-style='coinshine'] {
+  font-weight: 780;
+  background-image:
+    linear-gradient(100deg, transparent 30%, #fffdf0 50%, transparent 70%),
+    linear-gradient(180deg, #fff3a6 0%, #ffd23f 45%, #f0a92b 75%, #ffd86b 100%);
+  background-size:
+    2.4em 100%,
+    100% 100%;
+  background-repeat: no-repeat;
+  /* The still look keeps the glint on the name. Motion parks it off the edge between sweeps. */
+  background-position:
+    30% 0,
+    0 0;
+  filter: drop-shadow(0 1px 0 #5c3a06);
+}
+.dc-display[data-style='hiscore'] {
+  /* 780 at most: heavier weights switch the Windows fallback for Persian to a taller face. */
+  font-weight: 780;
+  /* The top half is the normal score palette, the bottom half its brighter flash. */
+  background-image: linear-gradient(
+    180deg,
+    #fff59a 0 19%,
+    #ffc43d 19% 32%,
+    #ff7a3d 32% 50%,
+    #ffffff 50% 69%,
+    #fff59a 69% 82%,
+    #ffc43d 82% 100%
+  );
+  background-size: 100% 200%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  filter: drop-shadow(1px 1px 0 #6b1d0e);
+}
+.dc-display[data-style='powerup'] {
+  font-weight: 780;
+  background-image: linear-gradient(0deg, #34e07a 0%, #7dffae 38%, #f4fff7 50%, #7dffae 62%, #34e07a 100%);
+  background-size: 100% 300%;
+  background-repeat: no-repeat;
+  /* Still look: the charge band rests across the middle of the letters. */
+  background-position: 0 50%;
+  filter: drop-shadow(1px 1px 0 #0d4a26);
+}
+.dc-display[data-style='crt'] {
+  font-weight: 700;
+  background-image: repeating-linear-gradient(180deg, #b6ffc4 0 2px, #57e07f 2px 3px);
+  background-position: 0 0;
+  filter: drop-shadow(0 0 3px #3dff7a59);
+}
+
+/* Cyber */
+.dc-display[data-style='glitch'] {
+  font-weight: 720;
+  color: color-mix(in srgb, var(--dc-ink) 30%, #f6f7ff);
+}
+/* Still look: a faint fixed split. Motion replaces it with short slice bursts. */
+.dc-display[data-style='glitch']::before {
+  color: #38e8ff;
+  opacity: 0.6;
+  clip-path: inset(0 0 58% 0);
+  transform: translateX(-1px);
+}
+.dc-display[data-style='glitch']::after {
+  color: #ff4f9a;
+  opacity: 0.6;
+  clip-path: inset(62% 0 0 0);
+  transform: translateX(1px);
+}
+.dc-display[data-style='scansweep'] {
+  font-weight: 720;
+  background-image:
+    linear-gradient(
+      90deg,
+      transparent 0 30%,
+      color-mix(in srgb, var(--dc-ink) 35%, white) 80%,
+      #fff 88% 92%,
+      transparent 92%
+    ),
+    linear-gradient(var(--dc-ink), var(--dc-ink));
+  background-size:
+    3em 100%,
+    100% 100%;
+  background-repeat: no-repeat;
+  /* Still look: the beam rests at the end of the name, as if it just finished a pass. */
+  background-position:
+    100% 0,
+    0 0;
+}
+.dc-display[data-style='chromatic'] {
+  font-weight: 720;
+  color: color-mix(in srgb, var(--dc-ink) 22%, white);
+  text-shadow:
+    -1px 0 0 #ff3d71d9,
+    1px 0 0 #2de2ffd9;
+}
+.dc-display[data-style='hologram'] {
+  font-weight: 700;
+  background-image: repeating-linear-gradient(180deg, #d2fcff 0 2px, #5fd5ff 2px 3px);
+  background-position: 0 0;
+  filter: drop-shadow(0 0 3px #4fd8ff66);
+}
+.dc-display[data-style='hologram']::before {
+  content: none;
+}
+.dc-display[data-style='hologram']::after {
+  color: #a8f4ff;
+  opacity: 0.28;
+  transform: translate(1px, -1px);
+}
+.dc-display[data-style='overclock'] {
+  font-weight: 760;
+  color: #fff06b;
+  text-shadow:
+    1px 1px 0 #008cff,
+    0 0 6px #ffd60033;
+}
+.dc-display[data-style='datastream'] {
+  font-weight: 700;
+  background-image: linear-gradient(180deg, #dcffe9 0%, #56f59a 30%, #19c56a 55%, #56f59a 80%, #dcffe9 100%);
+  background-size: 100% 2.2em;
+  background-position: 0 0;
+}
+
+/* Elemental */
+.dc-display[data-style='wildfire'] {
+  font-weight: 760;
+  background-image: linear-gradient(0deg, #ff4a1c 0%, #ff8a1f 25%, #ffd04a 50%, #ff8a1f 75%, #ff4a1c 100%);
+  background-size: 100% 2.4em;
+  background-position: 0 0;
+  filter: drop-shadow(0 0 3px #ff5a1f8c);
+}
+.dc-display[data-style='frostbite'] {
+  font-weight: 720;
+  background-image: linear-gradient(
+    90deg,
+    #e6f9ff 0%,
+    #9fe3ff 22%,
+    #ffffff 32%,
+    #8fd0ff 48%,
+    #c9f1ff 72%,
+    #e6f9ff 100%
+  );
+  background-size: 7em 100%;
+  background-position: 0 0;
+  filter: drop-shadow(0 0 2px #8fd8ff80);
+}
+.dc-display[data-style='toxic'] {
+  font-weight: 740;
+  color: #c4ff4a;
+  text-shadow:
+    0 0 3px #8cff2e99,
+    0 0 10px #3dff4a59;
+}
+.dc-display[data-style='plasma'] {
+  font-weight: 760;
+  background-image: linear-gradient(90deg, #ff7ad9 0%, #c77dff 30%, #7b8cff 55%, #3fd0ff 80%, #b4f0ff 100%);
+  background-size: 250% 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  filter: drop-shadow(0 0 4px #b06bff73);
+}
+.dc-display[data-style='thunder'] {
+  font-weight: 740;
+  color: #d2e8ff;
+  text-shadow:
+    0 0 4px #4f9dff66,
+    0 0 0 transparent;
+}
+.dc-display[data-style='tidal'] {
+  font-weight: 740;
+  background-image: linear-gradient(90deg, #8ff3ff 0%, #2fb4ff 25%, #9ff7e6 50%, #2a98ff 75%, #8ff3ff 100%);
+  background-size: 6em 100%;
+  background-position: 0 0;
+  filter: drop-shadow(0 0 3px #2fb4ff59);
+}
+
+/* Legendary */
+.dc-display[data-style='goldfoil'] {
+  font-weight: 780;
+  background-image: linear-gradient(
+    90deg,
+    #d39a35 0%,
+    #ffe28a 15%,
+    #fff7d1 21%,
+    #f2bd45 30%,
+    #c08a2c 45%,
+    #ffd86b 60%,
+    #fff2c0 66%,
+    #dba23a 80%,
+    #d39a35 100%
+  );
+  background-size: 8em 100%;
+  background-position: 0 0;
+  filter: drop-shadow(0 1px 0 #4a2f07);
+}
+.dc-display[data-style='rarityclimb'] {
+  font-weight: 780;
+  /* Common, uncommon, rare, epic and legendary, then back to common so the loop has no seam. */
+  background-image: linear-gradient(
+    90deg,
+    #cfd4dc 0%,
+    #72e06a 20%,
+    #4ea8ff 40%,
+    #b671ff 60%,
+    #ffa53d 80%,
+    #cfd4dc 100%
+  );
+  background-size: 12em 100%;
+  background-position: 0 0;
+}
+.dc-display[data-style='mythic'] {
+  font-weight: 780;
+  background-image: linear-gradient(90deg, #ff5470 0%, #ff9fb0 25%, #ffd27a 50%, #ff9fb0 75%, #ff5470 100%);
+  background-size: 7em 100%;
+  background-position: 0 0;
+  filter: drop-shadow(0 0 4px #ff3d6a66);
+}
+.dc-display[data-style='ascendant'] {
+  font-weight: 760;
+  color: #fff4d2;
+  /* Kept tight: member rows clip anything taller than the line. */
+  text-shadow:
+    0 0 2px #fff6dd,
+    0 -1px 4px #ffd56b8c,
+    0 -1px 9px #ffbf3d33;
+}
+.dc-display[data-style='spectrum'] {
+  font-weight: 780;
+  background-image: linear-gradient(
+    90deg,
+    #ff6b6b 0%,
+    #ffb84d 17%,
+    #f4f45c 33%,
+    #5cf08a 50%,
+    #4dd2ff 67%,
+    #9b7bff 83%,
+    #ff6b6b 100%
+  );
+  background-size: 9em 100%;
+  background-position: 0 0;
+}
+.dc-display[data-style='starlit'] {
+  font-weight: 700;
+  color: #eef1ff;
+  text-shadow:
+    0 0 2px #ffffffb3,
+    0 0 8px #9fb4ff66;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dc-display[data-style='neonpulse'] {
+    animation: dcn-pulse 2.4s ease-in-out infinite;
+  }
+  .dc-display[data-style='neonflicker'] {
+    animation: dcn-flicker 4.8s steps(1, end) infinite;
+  }
+  .dc-display[data-style='neondual'] {
+    animation: dcn-dual 3.2s ease-in-out infinite;
+  }
+  .dc-display[data-style='neonsign'] {
+    animation: dcn-sign 6s ease-in-out infinite;
+  }
+  .dc-display[data-style='blacklight'] {
+    animation: dcn-uv 3.6s ease-in-out infinite;
+  }
+  .dc-display[data-style='synthwave'] {
+    animation: dcn-fall-24 6s linear infinite;
+  }
+  .dc-display[data-style='pixeldrop'] {
+    animation: dcn-palette 2.4s steps(1, end) infinite;
+  }
+  .dc-display[data-style='bitsteps'] {
+    animation: dcn-bitsteps 2s steps(5) infinite;
+  }
+  .dc-display[data-style='coinshine'] {
+    animation: dcn-coin 3.2s ease-in-out infinite;
+  }
+  .dc-display[data-style='hiscore'] {
+    animation: dcn-hiscore 3.2s steps(1, end) infinite;
+  }
+  .dc-display[data-style='powerup'] {
+    animation: dcn-powerup 2.6s ease-in infinite;
+  }
+  .dc-display[data-style='crt'] {
+    animation: dcn-crt 1.2s steps(3) infinite;
+  }
+  .dc-display[data-style='glitch']::before,
+  .dc-display[data-style='glitch']::after {
+    opacity: 0.85;
+    clip-path: inset(50% 0 50% 0);
+    animation: dcn-glitch-a 3.4s steps(1, end) infinite;
+  }
+  .dc-display[data-style='glitch']::after {
+    animation-name: dcn-glitch-b;
+  }
+  .dc-display[data-style='scansweep'] {
+    animation: dcn-scan 2.8s linear infinite;
+  }
+  .dc-display[data-style='chromatic'] {
+    animation: dcn-chroma 2.8s ease-in-out infinite;
+  }
+  .dc-display[data-style='hologram'] {
+    animation:
+      dcn-crt-up 1.5s steps(3) infinite,
+      dcn-holo 5s steps(1, end) infinite;
+  }
+  .dc-display[data-style='hologram']::after {
+    animation: dcn-ghost 2.2s steps(1, end) infinite;
+  }
+  .dc-display[data-style='overclock'] {
+    animation: dcn-overclock 3.6s steps(1, end) infinite;
+  }
+  .dc-display[data-style='datastream'] {
+    animation: dcn-fall-22 1.6s linear infinite;
+  }
+  .dc-display[data-style='wildfire'] {
+    animation: dcn-rise-24 1.8s linear infinite;
+  }
+  .dc-display[data-style='frostbite'] {
+    animation: dcn-slide-7 7s linear infinite;
+  }
+  .dc-display[data-style='toxic'] {
+    animation: dcn-toxic 3.4s ease-in-out infinite;
+  }
+  .dc-display[data-style='plasma'] {
+    animation: dcn-plasma 3.2s ease-in-out infinite alternate;
+  }
+  .dc-display[data-style='thunder'] {
+    animation: dcn-thunder 5s steps(1, end) infinite;
+  }
+  .dc-display[data-style='tidal'] {
+    animation: dcn-tide 4.5s ease-in-out infinite;
+  }
+  .dc-display[data-style='goldfoil'] {
+    animation: dcn-slide-8 4s linear infinite;
+  }
+  .dc-display[data-style='rarityclimb'] {
+    animation: dcn-rarity 7s linear infinite;
+  }
+  .dc-display[data-style='mythic'] {
+    animation: dcn-slide-7 5.5s linear infinite reverse;
+  }
+  .dc-display[data-style='ascendant'] {
+    animation: dcn-ascend 3.6s ease-in-out infinite;
+  }
+  .dc-display[data-style='spectrum'] {
+    animation: dcn-spectrum 3s linear infinite;
+  }
+  .dc-display[data-style='starlit'] {
+    animation: dcn-twinkle 4.2s ease-in-out infinite;
+  }
+}
+
+@keyframes dcn-pulse {
+  50% {
+    text-shadow:
+      0 0 2px var(--dc-ink),
+      0 0 13px color-mix(in srgb, var(--dc-ink) 80%, transparent);
+  }
+}
+/* Two short dips in a long cycle, well under three flashes a second. */
+@keyframes dcn-flicker {
+  0%,
+  44.5%,
+  47%,
+  100% {
+    opacity: 1;
+  }
+  42%,
+  45.5% {
+    opacity: 0.5;
+  }
+  43% {
+    opacity: 0.85;
+  }
+}
+@keyframes dcn-dual {
+  50% {
+    text-shadow:
+      1px 0 4px #ff3db8,
+      -1px 0 4px #22dcff,
+      0 0 12px #a066ff80;
+  }
+}
+@keyframes dcn-sign {
+  50% {
+    color: #ecdcff;
+    text-shadow:
+      0 0 1px #ffffffb3,
+      0 0 4px #b46bff,
+      0 0 11px #7a3dff99;
+  }
+}
+@keyframes dcn-uv {
+  50% {
+    color: #f4eeff;
+    text-shadow:
+      0 0 4px #b48cff,
+      0 0 12px #7a4dffd9,
+      0 0 22px #4d6bff80;
+  }
+}
+@keyframes dcn-fall-24 {
+  to {
+    background-position: 0 2.4em;
+  }
+}
+@keyframes dcn-fall-22 {
+  to {
+    background-position: 0 2.2em;
+  }
+}
+@keyframes dcn-rise-24 {
+  to {
+    background-position: 0 -2.4em;
+  }
+}
+@keyframes dcn-palette {
+  0% {
+    text-shadow:
+      1px 1px 0 color-mix(in srgb, var(--dc-ink) 35%, #0b0b10),
+      2px 2px 0 #6a2d5c;
+  }
+  33.3% {
+    text-shadow:
+      1px 1px 0 color-mix(in srgb, var(--dc-ink) 35%, #0b0b10),
+      2px 2px 0 #1f566b;
+  }
+  66.6% {
+    text-shadow:
+      1px 1px 0 color-mix(in srgb, var(--dc-ink) 35%, #0b0b10),
+      2px 2px 0 #6b5a1c;
+  }
+}
+@keyframes dcn-bitsteps {
+  to {
+    background-position: 6em 0;
+  }
+}
+@keyframes dcn-coin {
+  0%,
+  50% {
+    background-position:
+      -2.4em 0,
+      0 0;
+  }
+  100% {
+    background-position:
+      calc(100% + 2.4em) 0,
+      0 0;
+  }
+}
+@keyframes dcn-hiscore {
+  0%,
+  90% {
+    background-position: 0 0;
+  }
+  92%,
+  96% {
+    background-position: 0 100%;
+  }
+}
+@keyframes dcn-powerup {
+  0% {
+    background-position: 0 0;
+  }
+  70%,
+  100% {
+    background-position: 0 100%;
+  }
+}
+@keyframes dcn-crt {
+  to {
+    background-position: 0 3px;
+  }
+}
+@keyframes dcn-crt-up {
+  to {
+    background-position: 0 -3px;
+  }
+}
+@keyframes dcn-glitch-a {
+  0%,
+  80%,
+  89%,
+  100% {
+    clip-path: inset(50% 0 50% 0);
+    transform: translateX(0);
+  }
+  81% {
+    clip-path: inset(10% 0 60% 0);
+    transform: translateX(-2px);
+  }
+  83% {
+    clip-path: inset(55% 0 20% 0);
+    transform: translateX(2px);
+  }
+  85% {
+    clip-path: inset(30% 0 45% 0);
+    transform: translateX(-1px);
+  }
+  87% {
+    clip-path: inset(75% 0 5% 0);
+    transform: translateX(1.5px);
+  }
+}
+@keyframes dcn-glitch-b {
+  0%,
+  81%,
+  90%,
+  100% {
+    clip-path: inset(50% 0 50% 0);
+    transform: translateX(0);
+  }
+  82% {
+    clip-path: inset(65% 0 10% 0);
+    transform: translateX(2px);
+  }
+  84% {
+    clip-path: inset(5% 0 70% 0);
+    transform: translateX(-1.5px);
+  }
+  86% {
+    clip-path: inset(40% 0 35% 0);
+    transform: translateX(1px);
+  }
+  88% {
+    clip-path: inset(20% 0 55% 0);
+    transform: translateX(-2px);
+  }
+}
+@keyframes dcn-scan {
+  0% {
+    background-position:
+      -3em 0,
+      0 0;
+  }
+  70%,
+  100% {
+    background-position:
+      calc(100% + 3em) 0,
+      0 0;
+  }
+}
+@keyframes dcn-chroma {
+  50% {
+    text-shadow:
+      -1.6px 0.4px 0 #ff3d71bf,
+      1.6px -0.4px 0 #2de2ffbf;
+  }
+}
+@keyframes dcn-holo {
+  0%,
+  48%,
+  54%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+  52% {
+    opacity: 0.9;
+  }
+}
+@keyframes dcn-ghost {
+  0%,
+  100% {
+    transform: translate(1px, -1px);
+  }
+  40% {
+    transform: translate(-1px, 0);
+  }
+  70% {
+    transform: translate(2px, 0);
+  }
+}
+@keyframes dcn-overclock {
+  0%,
+  76%,
+  84%,
+  100% {
+    text-shadow:
+      1px 1px 0 #008cff,
+      0 0 6px #ffd60033;
+  }
+  78% {
+    text-shadow:
+      2px 0 0 #00c8ff,
+      0 0 10px #fff27acc;
+  }
+  80% {
+    text-shadow:
+      -1px 1px 0 #00c8ff,
+      0 0 8px #fff27a99;
+  }
+  82% {
+    text-shadow:
+      2px 1px 0 #008cff,
+      0 0 12px #fff27acc;
+  }
+}
+@keyframes dcn-slide-7 {
+  to {
+    background-position: 7em 0;
+  }
+}
+@keyframes dcn-slide-8 {
+  to {
+    background-position: 8em 0;
+  }
+}
+@keyframes dcn-toxic {
+  0%,
+  100% {
+    color: #c4ff4a;
+    text-shadow:
+      0 0 3px #8cff2e99,
+      0 0 10px #3dff4a59;
+  }
+  30% {
+    color: #dcff6b;
+    text-shadow:
+      0 0 5px #a8ff3dcc,
+      0 0 14px #3dff4a8c;
+  }
+  45% {
+    color: #c4ff4a;
+    text-shadow:
+      0 0 3px #8cff2e99,
+      0 0 9px #3dff4a4d;
+  }
+  60% {
+    color: #e2ff7a;
+    text-shadow:
+      0 0 6px #b4ff4dd9,
+      0 0 16px #5dff3d99;
+  }
+}
+@keyframes dcn-plasma {
+  to {
+    background-position: 100% 0;
+  }
+}
+/* Two strikes every five seconds. */
+@keyframes dcn-thunder {
+  0%,
+  88%,
+  90.5%,
+  94%,
+  100% {
+    color: #d2e8ff;
+    text-shadow:
+      0 0 4px #4f9dff66,
+      0 0 0 transparent;
+  }
+  89% {
+    color: #ffffff;
+    text-shadow:
+      0 0 3px #ffffff,
+      0 0 12px #7fc4ff;
+  }
+  92% {
+    color: #ffffff;
+    text-shadow:
+      0 0 2px #ffffff,
+      0 0 9px #7fc4ffcc;
+  }
+}
+@keyframes dcn-tide {
+  50% {
+    background-position: 3em 0;
+  }
+}
+@keyframes dcn-rarity {
+  to {
+    background-position: -12em 0;
+  }
+}
+@keyframes dcn-ascend {
+  50% {
+    text-shadow:
+      0 0 2px #fffaf0,
+      0 -2px 6px #ffe08aa6,
+      0 -2px 11px #ffc94d59;
+  }
+}
+@keyframes dcn-spectrum {
+  to {
+    background-position: 9em 0;
+  }
+}
+@keyframes dcn-twinkle {
+  0%,
+  20%,
+  66%,
+  100% {
+    text-shadow:
+      0 0 2px #ffffffb3,
+      0 0 8px #9fb4ff66;
+  }
+  12% {
+    text-shadow:
+      0 0 3px #ffffff,
+      0 0 11px #c3b4ffa6;
+  }
+  47% {
+    text-shadow:
+      0 0 2px #ffffff80,
+      0 0 7px #9fb4ff4d;
+  }
+  58% {
+    text-shadow:
+      0 0 4px #ffffff,
+      0 0 13px #b4d2ffb3;
+  }
+}
+
+/* High contrast: plain system text, no copies. */
+@media (forced-colors: active) {
+  .dc-display:is(
+    [data-style='synthwave'],
+    [data-style='bitsteps'],
+    [data-style='coinshine'],
+    [data-style='hiscore'],
+    [data-style='powerup'],
+    [data-style='crt'],
+    [data-style='scansweep'],
+    [data-style='hologram'],
+    [data-style='datastream'],
+    [data-style='wildfire'],
+    [data-style='frostbite'],
+    [data-style='plasma'],
+    [data-style='tidal'],
+    [data-style='goldfoil'],
+    [data-style='rarityclimb'],
+    [data-style='mythic'],
+    [data-style='spectrum']
+  ) {
+    color: CanvasText;
+    background: none;
+    filter: none;
+  }
+  .dc-display:is([data-style='glitch'], [data-style='hologram'])::before,
+  .dc-display:is([data-style='glitch'], [data-style='hologram'])::after {
+    content: none;
+  }
+}

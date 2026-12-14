@@ -1,8 +1,18 @@
-# Windows release 1.0.6 validation
+# Windows release 1.0.7 validation
+
+Checked on Windows x64 on 14 December 2026 using Node 24.20.0. TypeScript, unused-symbol checks, Prettier, the local browser suite and the installer build passed. PowerShell `$env:DRIFTCALL_LARGE_TEST='1'` followed by `npm.cmd test` passed 50 checks, including the 1 GB round trip. The HTTPS and WebSocket tests use disposable SQLite, certificates and a simulated media service.
+
+- The integration suite covers password changes, session revocation, per-account throttling, blocked DM history and writes, scoped profile scenes, image and upload quotas, Unicode search, reaction batching, state events, server transfers, deletion, leaving and stale room IDs.
+- `npm.cmd run test:ui` used an isolated Chromium window at 1000 × 660 and a local Vite fixture. It exercised nine settings sections, password validation, voice apply and revert, key recording, notification preferences, simulated Windows options, the in-call update warning, incremental history with a 115-message burst and an earlier edit, blocked DMs and destructive-action confirmations. The test also covered profile drafts, saved selections, uploaded artwork priority, VIP locks and reduced motion. Reviewed rendered sheets of all 30 scenes, 50 frames and 34 overlays. The gallery also includes 36 name styles and 36 palettes.
+- `npm.cmd run release:windows` built the 135,327,393-byte installer and 15,040,512-byte signed payload. Reconstruction from 1.0.4, 1.0.5 and 1.0.6 matched the full SHA-256 `defbdbc1d2e174b56bd67692f8e75b58a184e7a63d070e46c4b1e83492fb9ef3`. Tests covered valid and invalid ranges, retry against an older host, a damaged prefix and interrupted full fallback. Fuse inspection confirmed embedded archive checking and ASAR-only loading, with RunAsNode, Node options and CLI inspection disabled.
+- Before server replacement, the old code, manifest, SQLite data and attachment directory were copied to a private rollback folder. The copy passed integrity and foreign-key checks. All four deployed module hashes matched local source. The chat and media services were active, HTTPS health returned true and an installer range returned 206. The new timer was enabled and the initial SQLite snapshot passed the same checks. Future timer runs and disaster recovery remain to be observed.
+- No changes were made to the user's installed client or actual sign-in preferences. Real logon, tray and uninstaller behavior, two-PC calls, physical audio and camera quality, sustained streaming and live Tenor were not retested for this release. The previous hardware and Internet results below apply to their stated versions.
+
+## Windows release 1.0.6 validation
 
 Checked on Windows on 14 December 2026. All 25 standard tests, TypeScript and the x64 installer build passed. The optional 1 GB transfer remained off.
 
-## Internet screen share
+### Internet screen share
 
 Two isolated Electron profiles on one PC joined a temporary chat database and separate room on the Iran host. Windows captured a real 1920 × 1080 test window with fine text and moving shapes. The clients used synthetic microphones and no system audio. The selected receiver ICE path went to the deployed media host over UDP in all 120 samples. The encoder was OpenH264. These runs used the same PC and Internet connection for both clients.
 
@@ -17,7 +27,7 @@ Conditions varied across runs. An earlier minute of Sharp HD averaged 37.0 FPS a
 
 The initial test room was stopped after the last sample, before the final video removal assertion finished. A separate Internet retest confirmed that stopping each share removed the remote video and enabled the next share. The picker also fit at 1000 × 660.
 
-## Differential update
+### Differential update
 
 The 14,391,296-byte signed payload was 89.36% smaller than the 135,273,235-byte full setup. Verification mode reconstructed the full installer from the 1.0.3, 1.0.4 and 1.0.5 releases and the installed PC's cached 1.0.5 setup. Each produced SHA-256 `ad5b600c46c9e5471bd486e1b3c4ae93d4c401f2a1898e3b8f6ca6cf8c61784c`. Tests covered reordered blocks, missing and corrupt caches, local pinned HTTPS fallback and rejection of altered fallback bytes. Verification did not run NSIS or restart the user's installed client.
 

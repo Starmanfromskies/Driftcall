@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
-import { mkdir, unlink, stat } from 'node:fs/promises'
+import { unlink, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { createServer } from 'node:https'
@@ -32,15 +32,30 @@ function json(res, value = {}, status = 200) {
   res.end(JSON.stringify(value))
 }
 
-async function serveUpdate(res, folder, name) {
+async function serveUpdate(req, res, folder, name) {
   const path = join(folder, name)
   const file = await stat(path).catch(() => null)
   if (!file?.isFile()) throw new RequestError('File not found.', 404)
-  res.writeHead(200, {
-    'Content-Length': file.size,
-    'Content-Type': name === 'latest.json' ? 'application/json' : 'application/octet-stream',
-  })
-  const stream = createReadStream(path)
+  const installer = name !== 'latest.json'
+  const headers = { 'Content-Type': installer ? 'application/octet-stream' : 'application/json' }
+  let start = 0,
+    end = file.size - 1
+  if (installer) headers['Accept-Ranges'] = 'bytes'
+  const range = installer && req.method === 'GET' && /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range || '')
+  if (range) {
+    if (range[1]) {
+      start = Number(range[1])
+      if (range[2]) end = Math.min(end, Number(range[2]))
+    } else start = Math.max(0, file.size - Number(range[2]))
+    if (start > end || start >= file.size) {
+      res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + file.size }).end()
+      return
+    }
+    headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + file.size
+  }
+  res.writeHead(range ? 206 : 200, { ...headers, 'Content-Length': end - start + 1 })
+  if (req.method === 'HEAD' || !file.size) return res.end()
+  const stream = createReadStream(path, { start, end })
   res.on('close', () => stream.destroy())
   stream.on('error', () => res.destroy()).pipe(res)
 }
@@ -59,7 +74,25 @@ export function start(config) {
       ws.send(data)
     }
   }
-  const changed = () => broadcast({ type: 'state' })
+  // Every state event makes each client refetch its whole state. The first change
+  // after a quiet period goes out at once. Further changes within 50 ms share
+  // one follow-up event sent at the end of that interval.
+  let stateTimer = null
+  let stateDirty = false
+  function sendState() {
+    broadcast({ type: 'state' })
+    stateTimer = setTimeout(flushState, 50).unref()
+  }
+  function flushState() {
+    stateTimer = null
+    if (!stateDirty) return
+    stateDirty = false
+    sendState()
+  }
+  function changed() {
+    if (stateTimer) stateDirty = true
+    else sendState()
+  }
   const store = createStore(config, {
     changed,
     message(channelId, userId, messageId, action) {
@@ -82,6 +115,10 @@ export function start(config) {
         if (ws.session?.userId === uid && channelIds.includes(ws.voice?.voiceId)) ws.voice = null
       }
       rtc.kick(uid, channelIds)
+    },
+    closeRooms(channelIds) {
+      for (const ws of wss.clients) if (channelIds.includes(ws.voice?.voiceId)) ws.voice = null
+      for (const cid of channelIds) rtc.closeRoom(cid)
     },
   })
   const rtc = livekit(config, store)
@@ -137,7 +174,7 @@ export function start(config) {
       }
       if (!Number.isSafeInteger(channelId)) return
       const channel = store.access(userId, channelId)
-      if (!channel) return
+      if (!channel || store.blockedChannel(channel)) return
       if (event.type === 'typing' && (!ws.lastTyping || Date.now() - ws.lastTyping >= 400)) {
         ws.lastTyping = Date.now()
         broadcast({ type: 'typing', userId, channelId }, channelId)
@@ -172,7 +209,7 @@ export function start(config) {
         if (req.method === 'GET' || req.method === 'HEAD') {
           if (path === '/health') return json(res, { ok: true })
           const update = /^\/updates\/(latest\.json|[A-Za-z0-9._-]+\.exe)$/.exec(path)
-          if (update) return await serveUpdate(res, config.UPDATES, update[1])
+          if (update) return await serveUpdate(req, res, config.UPDATES, update[1])
           if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
         }
         const action = /^\/api\/([a-zA-Z]+)$/.exec(path)?.[1]
@@ -201,9 +238,9 @@ export function start(config) {
           } catch {
             throw new RequestError('Invalid upload.')
           }
-          if (!Number.isSafeInteger(meta?.channelId) || !store.access(session.userId, meta.channelId))
-            throw new RequestError('Conversation unavailable.', 403)
-          await mkdir(store.storage, { recursive: true })
+          if (!Number.isSafeInteger(meta?.channelId)) throw new RequestError('Conversation unavailable.', 403)
+          // Access, blocks, the member quota and free space are checked before any byte is stored.
+          const release = await store.reserveUpload(session.userId, meta.channelId, size)
           const storageKey = randomUUID()
           const path = join(store.storage, storageKey)
           let result
@@ -225,6 +262,8 @@ export function start(config) {
           } catch (e) {
             await unlink(path).catch(() => {})
             throw e
+          } finally {
+            release()
           }
           return json(res, result)
         }
@@ -257,6 +296,9 @@ export function start(config) {
   })
   server.on('close', () => {
     clearInterval(heartbeat)
+    clearTimeout(stateTimer)
+    stateTimer = null
+    stateDirty = false
     store.close()
   })
   return server.listen(Number(config.PORT ?? 443), config.HOST || '0.0.0.0')

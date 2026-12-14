@@ -1,0 +1,182 @@
+@media (prefers-reduced-motion: no-preference) {
+  .fx-heartbeat {
+    offset-path: path('M0 65H136L155 47 170 95 194 24 213 77 226 65H400');
+    animation: fx-heartbeat 3s linear infinite;
+  }
+  .fx-rise {
+    animation: fx-rise 5s linear infinite;
+  }
+  .fx-fall {
+    animation: fx-fall 6s linear infinite;
+  }
+  .fx-drift {
+    animation: fx-drift 5s ease-in-out infinite alternate;
+  }
+  .fx-beat {
+    animation: fx-beat 1.4s ease-in-out infinite alternate;
+  }
+  .fx-wink {
+    animation: fx-wink 2.4s ease-in-out infinite alternate;
+  }
+  .fx-flip {
+    animation: fx-flip 1s ease-in-out infinite alternate;
+  }
+  .fx-turn {
+    animation: fx-turn 6s linear infinite;
+  }
+  .fx-orbit {
+    animation: fx-turn 18s linear infinite;
+  }
+  .fx-sprint {
+    animation: fx-sprint 3s linear infinite;
+  }
+  .fx-eq {
+    animation: fx-eq 0.68s ease-in-out infinite alternate;
+  }
+  .fx-jump {
+    animation: fx-jump 4s steps(6) infinite;
+  }
+  .fx-dash {
+    animation: fx-dash 4s linear infinite;
+  }
+  .fx-rain {
+    animation: fx-rain 1s linear infinite;
+  }
+  .fx-flash {
+    animation: fx-flash 6s ease infinite;
+  }
+  .fx-breeze {
+    animation: fx-breeze 6s linear infinite;
+  }
+}
+@keyframes fx-heartbeat {
+  to {
+    offset-distance: 100%;
+  }
+}
+@keyframes fx-rise {
+  0% {
+    transform: translate(-12px, 95px);
+    opacity: 0;
+  }
+  30%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(24px, -140px);
+    opacity: 0;
+  }
+}
+@keyframes fx-fall {
+  0% {
+    transform: translate(-45px, -140px);
+    opacity: 0;
+  }
+  28%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(32px, 150px);
+    opacity: 0;
+  }
+}
+@keyframes fx-drift {
+  from {
+    transform: translate(-14px, 12px);
+  }
+  to {
+    transform: translate(20px, -16px);
+  }
+}
+@keyframes fx-beat {
+  to {
+    transform: scale(0.74);
+  }
+}
+@keyframes fx-wink {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes fx-flip {
+  to {
+    transform: scaleX(0.18);
+  }
+}
+@keyframes fx-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes fx-sprint {
+  from {
+    transform: translateX(-130px);
+  }
+  to {
+    transform: translateX(510px);
+  }
+}
+@keyframes fx-eq {
+  to {
+    transform: scaleY(0.21);
+  }
+}
+@keyframes fx-jump {
+  0%,
+  35%,
+  100% {
+    opacity: 0.12;
+    transform: translateX(0);
+  }
+  52% {
+    opacity: 0.88;
+    transform: translateX(-35px);
+  }
+  72% {
+    opacity: 0.45;
+    transform: translateX(21px);
+  }
+}
+@keyframes fx-dash {
+  to {
+    stroke-dashoffset: -420;
+  }
+}
+@keyframes fx-rain {
+  from {
+    transform: translate(38px, -140px);
+  }
+  to {
+    transform: translate(-45px, 165px);
+  }
+}
+@keyframes fx-flash {
+  0%,
+  56%,
+  76%,
+  100% {
+    opacity: 0.14;
+  }
+  62% {
+    opacity: 0.93;
+  }
+}
+@keyframes fx-breeze {
+  0% {
+    transform: translate(-150px, 40px) rotate(0deg);
+    opacity: 0;
+  }
+  25%,
+  74% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(160px, -30px) rotate(170deg);
+    opacity: 0;
+  }
+}

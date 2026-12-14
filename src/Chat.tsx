@@ -36,6 +36,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from './api'
+import { useMessageHistory, errorText, type Message } from './useMessageHistory'
 import { Avatar, DisplayName } from './Avatar'
 import { Expressions, Loop, type ExpressionKind } from './Expressions'
 import { saveLarge, sendLarge } from './transfers'
@@ -44,22 +45,12 @@ import { moods } from './expressions/catalog.json'
 import './chat.css'
 
 const inlineLimit = 8 * 1024 ** 2
-type Message = {
-  id: number
-  userId: number
-  text: string
-  createdAt: number
-  editedAt: number | null
-  replyTo: number | null
-  pinned: boolean
-  file: { name: string; size: number } | null
-  reactions: { emoji: string; userIds: number[] }[]
-}
 type Props = {
   channel: { id: number; name: string; type: string; topic?: string }
   users: User[]
   me: number
   canManage?: boolean
+  blocked?: 'self' | 'other'
   membersOpen?: boolean
   onMembers?: () => void
   onInvite?: () => void
@@ -73,8 +64,6 @@ const emojis =
   )
 const time = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
-const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : 'Something went wrong. Please try again.'
 const fileSize = (n: number) =>
   n < 1024 ? n + ' B' : n < 1024 ** 2 ? Math.ceil(n / 1024) + ' KB' : (n / 1024 ** 2).toFixed(1) + ' MB'
 
@@ -146,6 +135,7 @@ function EmojiPicker({
       onClose()
     }
     const escape = (ev: globalThis.KeyboardEvent) => {
+      if (ev.defaultPrevented || document.querySelector('.st-page')) return
       if (ev.key === 'Escape') onClose()
     }
     window.addEventListener('pointerdown', outside)
@@ -328,6 +318,7 @@ function Row({
   author,
   mine,
   canDelete,
+  blocked,
   compact,
   refresh,
   reply,
@@ -338,6 +329,7 @@ function Row({
   author: (id: number) => string
   mine: number
   canDelete: boolean
+  blocked?: boolean
   compact: boolean
   refresh: (id: number) => void
   reply: () => void
@@ -458,7 +450,7 @@ function Row({
                 <button
                   key={emoji}
                   className={superMode ? 'dc-super' : ''}
-                  disabled={busy}
+                  disabled={busy || blocked}
                   aria-pressed={userIds.includes(mine)}
                   title={userIds.map(author).join(', ')}
                   onClick={() => mutate('react', { emoji })}
@@ -489,7 +481,7 @@ function Row({
           </div>
         )}
       </div>
-      {(!mode || mode === 'react') && (
+      {!blocked && (!mode || mode === 'react') && (
         <div className="dc-tools">
           <Icon label="Add reaction" onClick={() => setMode('react')} disabled={busy}>
             <Smile />
@@ -542,139 +534,29 @@ const Feed = memo(function Feed({
   users,
   me,
   canManage,
+  blocked,
   search,
   pinned,
   reply,
   sent,
   onInvite,
 }: FeedProps) {
-  const [items, setItems] = useState<Message[]>([])
-  const [more, setMore] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [unread, setUnread] = useState(false)
-  const [away, setAway] = useState(false)
-  const feed = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
-  const previousHeight = useRef<number | null>(null)
-  const last = useRef(0)
-  const request = useRef<(id?: number, older?: boolean) => void>(() => {})
   const isDM = channel.type === 'dm'
-  const filtered = !!search || pinned
-  const markBottom = useCallback(() => {
-    stick.current = true
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
-    setUnread(false)
-    setAway(false)
-  }, [])
-
-  useEffect(() => {
-    // Serialize pagination and live updates. Coalesce overlapping invalidations and
-    // fetch far enough back to include changes to an earlier page.
-    let dead = false
-    let busy = false
-    let older = false
-    let pending = Infinity
-    let current: Message[] = []
-    const page = async (before?: number) =>
-      (
-        await api<{ messages: Message[] }>('messages', {
-          channelId: channel.id,
-          search: search || undefined,
-          pinned,
-          before,
-        })
-      ).messages
-    async function run() {
-      if (busy || dead) return
-      busy = true
-      try {
-        while (!dead && (older || pending < Infinity)) {
-          const appendHistory = older && current.length > 0
-          const changed = pending
-          older = false
-          if (!appendHistory) pending = Infinity
-          if (appendHistory) setLoading(true)
-          const pageItems = await page(appendHistory ? current[0].id : undefined)
-          if (dead) return
-          let hasOlder = pageItems.length === 100
-          if (appendHistory) {
-            previousHeight.current = feed.current?.scrollHeight ?? null
-            current = [...pageItems, ...current]
-            setMore(hasOlder)
-          } else {
-            // Preserve a contiguous history even if >100 messages arrived offline.
-            const target = Math.max(
-              current[0]?.id ?? Infinity,
-              Math.min(changed, current.at(-1)?.id ?? Infinity),
-            )
-            while (hasOlder && pageItems[0].id > target) {
-              const earlier = await page(pageItems[0].id)
-              if (dead) return
-              hasOlder = earlier.length === 100
-              pageItems.unshift(...earlier)
-            }
-            const keep = hasOlder ? current.filter((m) => m.id < pageItems[0].id) : []
-            if (!keep.length) setMore(hasOlder)
-            current = keep.concat(pageItems)
-          }
-          setError('')
-          setItems(current)
-          setLoading(false)
-        }
-      } catch (e) {
-        if (!dead) {
-          setError(errorText(e))
-          setLoading(false)
-        }
-      } finally {
-        busy = false
-      }
-    }
-    request.current = (id = 0, loadMore = false) => {
-      if (loadMore) older = true
-      else pending = Math.min(pending, id)
-      void run()
-    }
-    const event = (ev: Event) => {
-      const msg = (ev as CustomEvent).detail
-      if (msg.type === 'ready') request.current()
-      if (msg.type === 'messages' && msg.channelId === channel.id) request.current(msg.messageId)
-    }
-    window.addEventListener('drift-event', event)
-    request.current()
-    return () => {
-      dead = true
-      window.removeEventListener('drift-event', event)
-    }
-  }, [channel.id, search, pinned])
-  const previousSent = useRef(sent)
-  useEffect(() => {
-    if (sent !== previousSent.current) {
-      previousSent.current = sent
-      markBottom()
-      request.current(sent)
-    }
-  }, [sent, markBottom])
-  useLayoutEffect(() => {
-    const node = feed.current!
-    const newest = items.at(-1)?.id ?? 0
-    if (previousHeight.current !== null) {
-      node.scrollTop += node.scrollHeight - previousHeight.current
-      previousHeight.current = null
-      stick.current = node.scrollHeight - node.clientHeight - node.scrollTop < 50
-      setAway(!stick.current)
-    } else if (stick.current) markBottom()
-    else if (newest > last.current) setUnread(true)
-    last.current = newest
-  }, [items, markBottom])
-  useEffect(() => {
-    const observer = new ResizeObserver(() => {
-      if (stick.current) markBottom()
-    })
-    observer.observe(feed.current!)
-    return () => observer.disconnect()
-  }, [markBottom])
+  const {
+    items,
+    more,
+    loading,
+    error,
+    unread,
+    away,
+    feed,
+    stick,
+    request,
+    filtered,
+    markBottom,
+    setUnread,
+    setAway,
+  } = useMessageHistory(channel.id, search, pinned, sent)
 
   const byId = new Map(users.map((user) => [user.id, user]))
   const author = (id: number) => byId.get(id)?.displayName ?? 'Former member'
@@ -743,6 +625,7 @@ const Feed = memo(function Feed({
                 {divider && <div className="dc-day">{date}</div>}
                 <Row
                   msg={m}
+                  blocked={!!blocked}
                   parent={m.replyTo ? messages.get(m.replyTo) : undefined}
                   author={author}
                   mine={me}
@@ -846,7 +729,7 @@ function Conversation(props: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const lastTyped = useRef(0)
   const isDM = channel.type === 'dm'
-  const canSend = !sending && !!(text.trim() || file)
+  const canSend = !props.blocked && !sending && !!(text.trim() || file)
   const startReply = useCallback(
     (message: Message) => {
       if (sending) return
@@ -867,7 +750,7 @@ function Conversation(props: Props) {
     }
   }
   function selectFile(next?: File) {
-    if (!next || sending) return
+    if (!next || sending || props.blocked) return
     if (next.size > 1_000_000_000) {
       setError('Choose a file up to 1 GB.')
       return
@@ -891,7 +774,7 @@ function Conversation(props: Props) {
   }
 
   async function send(expression?: File) {
-    if (sending || (!canSend && !expression)) return
+    if (props.blocked || sending || (!canSend && !expression)) return
     openLibrary(undefined)
     progress(0)
     setSending(true)
@@ -943,7 +826,8 @@ function Conversation(props: Props) {
     }
   }
   useLayoutEffect(() => {
-    const node = input.current!
+    const node = input.current
+    if (!node) return
     node.style.height = 'auto'
     node.style.height = Math.min(132, node.scrollHeight) + 'px'
   }, [text])
@@ -958,6 +842,7 @@ function Conversation(props: Props) {
   }, [filter, query])
   useEffect(() => {
     const find = (ev: globalThis.KeyboardEvent) => {
+      if (ev.defaultPrevented || document.querySelector('.st-page')) return
       if (ev.ctrlKey && ev.key === 'f') {
         ev.preventDefault()
         setFilter('search')
@@ -976,7 +861,7 @@ function Conversation(props: Props) {
       onDragOver={(ev) => {
         if (ev.dataTransfer.types.includes('Files')) {
           ev.preventDefault()
-          setDragging(true)
+          if (!props.blocked) setDragging(true)
         }
       }}
       onDragLeave={(ev) => {
@@ -998,7 +883,7 @@ function Conversation(props: Props) {
             </span>
           )}
         </h1>
-        {isDM && props.onCall && (
+        {isDM && !props.blocked && props.onCall && (
           <Icon label="Start a voice call" onClick={props.onCall}>
             <Phone />
           </Icon>
@@ -1067,131 +952,141 @@ function Conversation(props: Props) {
         pinned={filter === 'pinned'}
         reply={startReply}
       />
-      <div className="dc-composer">
-        {error && (
-          <div className="dc-error" role="alert">
-            <CircleAlert size={16} />
-            {error}
-            <Icon label="Dismiss" onClick={() => setError('')}>
-              <X />
-            </Icon>
+      {props.blocked ? (
+        <p className="dc-blocked" role="status">
+          {props.blocked === 'self'
+            ? 'You blocked this person. Unblock them in Settings → Privacy to message or call them.'
+            : 'This conversation is read-only.'}
+        </p>
+      ) : (
+        <>
+          <div className="dc-composer">
+            {error && (
+              <div className="dc-error" role="alert">
+                <CircleAlert size={16} />
+                {error}
+                <Icon label="Dismiss" onClick={() => setError('')}>
+                  <X />
+                </Icon>
+              </div>
+            )}
+            {reply && (
+              <div className="dc-context">
+                <Reply size={15} />
+                <b>Replying to {users.find((u) => u.id === reply.userId)?.displayName ?? 'former member'}</b>
+                <span>{reply.text || reply.file?.name}</span>
+                <Icon label="Cancel reply" disabled={sending} onClick={() => setReply(null)}>
+                  <X />
+                </Icon>
+              </div>
+            )}
+            {file && (
+              <div className="dc-context">
+                <FileText size={16} />
+                <span>{file.name}</span>
+                {sending && file.size > inlineLimit ? 'Uploading ' + percent + '%' : fileSize(file.size)}
+                <Icon label="Remove file" disabled={sending} onClick={() => setFile(null)}>
+                  <X />
+                </Icon>
+              </div>
+            )}
+            <div className="dc-input-row">
+              <input
+                hidden
+                ref={picker}
+                type="file"
+                onChange={(ev) => {
+                  selectFile(ev.target.files?.[0])
+                  ev.target.value = ''
+                }}
+              />
+              <Icon
+                label="Attach a file (up to 1 GB)"
+                disabled={sending}
+                onClick={() => {
+                  openLibrary(undefined)
+                  picker.current?.click()
+                }}
+              >
+                <Paperclip />
+              </Icon>
+              <textarea
+                rows={1}
+                aria-label="Message"
+                ref={input}
+                value={text}
+                readOnly={sending}
+                dir="auto"
+                maxLength={4000}
+                placeholder={'Message ' + (isDM ? '@' : '#') + channel.name}
+                onChange={(ev) => setDraft(ev.target.value)}
+                onKeyDown={keyDown}
+                onPaste={(ev) => {
+                  if (ev.clipboardData.files.length) {
+                    ev.preventDefault()
+                    selectFile(ev.clipboardData.files[0])
+                  }
+                }}
+              />
+              {text.length > 3800 && <small>{4000 - text.length}</small>}
+              <Icon
+                label="GIFs"
+                active={library === 'GIFs' || library === 'Tenor'}
+                disabled={sending}
+                onClick={() => toggleLibrary('GIFs')}
+              >
+                <span className="dc-gif-label">GIF</span>
+              </Icon>
+              <Icon
+                label="Stickers"
+                active={library === 'Stickers'}
+                disabled={sending}
+                onClick={() => toggleLibrary('Stickers')}
+              >
+                <Sticker />
+              </Icon>
+              <Icon
+                label="Emoji"
+                active={emoji}
+                disabled={sending}
+                onClick={() => {
+                  openLibrary(undefined)
+                  setEmoji(!emoji)
+                }}
+              >
+                <Smile />
+              </Icon>
+              <button
+                className="dc-send"
+                title="Send (Enter)"
+                aria-label="Send"
+                disabled={!canSend}
+                onClick={() => void send()}
+              >
+                {sending ? <LoaderCircle className="dc-spin" /> : <ArrowUp strokeWidth={2.5} />}
+              </button>
+              {emoji && (
+                <EmojiPicker
+                  onPick={insert}
+                  onClose={() => setEmoji(false)}
+                  onAnimated={() => toggleLibrary('Animated emoji')}
+                />
+              )}
+              {library && (
+                <Expressions
+                  key={library}
+                  me={me}
+                  tab={library}
+                  onKind={openLibrary}
+                  onSend={(value) => void send(value)}
+                  onClose={() => openLibrary(undefined)}
+                />
+              )}
+            </div>
           </div>
-        )}
-        {reply && (
-          <div className="dc-context">
-            <Reply size={15} />
-            <b>Replying to {users.find((u) => u.id === reply.userId)?.displayName ?? 'former member'}</b>
-            <span>{reply.text || reply.file?.name}</span>
-            <Icon label="Cancel reply" disabled={sending} onClick={() => setReply(null)}>
-              <X />
-            </Icon>
-          </div>
-        )}
-        {file && (
-          <div className="dc-context">
-            <FileText size={16} />
-            <span>{file.name}</span>
-            {sending && file.size > inlineLimit ? 'Uploading ' + percent + '%' : fileSize(file.size)}
-            <Icon label="Remove file" disabled={sending} onClick={() => setFile(null)}>
-              <X />
-            </Icon>
-          </div>
-        )}
-        <div className="dc-input-row">
-          <input
-            hidden
-            ref={picker}
-            type="file"
-            onChange={(ev) => {
-              selectFile(ev.target.files?.[0])
-              ev.target.value = ''
-            }}
-          />
-          <Icon
-            label="Attach a file (up to 1 GB)"
-            disabled={sending}
-            onClick={() => {
-              openLibrary(undefined)
-              picker.current?.click()
-            }}
-          >
-            <Paperclip />
-          </Icon>
-          <textarea
-            rows={1}
-            aria-label="Message"
-            ref={input}
-            value={text}
-            readOnly={sending}
-            dir="auto"
-            maxLength={4000}
-            placeholder={'Message ' + (isDM ? '@' : '#') + channel.name}
-            onChange={(ev) => setDraft(ev.target.value)}
-            onKeyDown={keyDown}
-            onPaste={(ev) => {
-              if (ev.clipboardData.files.length) {
-                ev.preventDefault()
-                selectFile(ev.clipboardData.files[0])
-              }
-            }}
-          />
-          {text.length > 3800 && <small>{4000 - text.length}</small>}
-          <Icon
-            label="GIFs"
-            active={library === 'GIFs' || library === 'Tenor'}
-            disabled={sending}
-            onClick={() => toggleLibrary('GIFs')}
-          >
-            <span className="dc-gif-label">GIF</span>
-          </Icon>
-          <Icon
-            label="Stickers"
-            active={library === 'Stickers'}
-            disabled={sending}
-            onClick={() => toggleLibrary('Stickers')}
-          >
-            <Sticker />
-          </Icon>
-          <Icon
-            label="Emoji"
-            active={emoji}
-            disabled={sending}
-            onClick={() => {
-              openLibrary(undefined)
-              setEmoji(!emoji)
-            }}
-          >
-            <Smile />
-          </Icon>
-          <button
-            className="dc-send"
-            title="Send (Enter)"
-            aria-label="Send"
-            disabled={!canSend}
-            onClick={() => void send()}
-          >
-            {sending ? <LoaderCircle className="dc-spin" /> : <ArrowUp strokeWidth={2.5} />}
-          </button>
-          {emoji && (
-            <EmojiPicker
-              onPick={insert}
-              onClose={() => setEmoji(false)}
-              onAnimated={() => toggleLibrary('Animated emoji')}
-            />
-          )}
-          {library && (
-            <Expressions
-              key={library}
-              me={me}
-              tab={library}
-              onKind={openLibrary}
-              onSend={(value) => void send(value)}
-              onClose={() => openLibrary(undefined)}
-            />
-          )}
-        </div>
-      </div>
-      <Typing channelId={channel.id} me={me} users={users} />
+          <Typing channelId={channel.id} me={me} users={users} />
+        </>
+      )}
       {dragging && (
         <div className="dc-drop">
           <Paperclip />
@@ -1203,5 +1098,5 @@ function Conversation(props: Props) {
 }
 
 export default function Chat(props: Props) {
-  return <Conversation key={props.me + '/' + props.channel.id} {...props} />
+  return <Conversation key={props.me + '/' + props.channel.id + '/' + !!props.blocked} {...props} />
 }

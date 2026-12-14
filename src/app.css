@@ -706,6 +706,50 @@ button svg {
   accent-color: var(--green);
   vertical-align: middle;
 }
+.panel .panel-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+.primary.danger-fill {
+  background: #d93b45;
+  color: #fff;
+}
+.primary.danger-fill:hover {
+  background: #e8505a;
+}
+/* The settings page draws its own overlay; this wrapper only scopes keyboard events. */
+.settings-layer {
+  display: contents;
+}
+.person.blocked :is(.portrait, b) {
+  opacity: 0.55;
+}
+.person .blocked-mark {
+  color: #ff9ca1;
+  width: 15px;
+  height: 15px;
+}
+.pc-actions > .block-confirm {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.block-confirm p {
+  grid-column: 1/-1;
+  margin: 0;
+  color: #e2e3ea;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.block-confirm button {
+  margin: 0;
+  padding: 11px 6px;
+  border-radius: 10px;
+  font-size: 13px;
+  background: #ffffff10;
+  border: 1px solid #ffffff0f;
+}
 @media (max-width: 1080px) {
   .rail {
     width: 62px;

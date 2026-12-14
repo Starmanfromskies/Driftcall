@@ -13,14 +13,15 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Area | Entry points |
 | --- | --- |
 | Sign-in, title bar and navigation | [src/main.tsx](src/main.tsx), [src/Workspace.tsx](src/Workspace.tsx), [src/app.css](src/app.css) |
+| Settings and local state | [src/Settings.tsx](src/Settings.tsx), [src/VoiceSettings.tsx](src/VoiceSettings.tsx), [src/preferences.ts](src/preferences.ts), [src/callState.ts](src/callState.ts), [src/updates.ts](src/updates.ts), [desktop/settings.cjs](desktop/settings.cjs) |
 | State and network protocol | [src/model.ts](src/model.ts), [src/api.ts](src/api.ts), [server/index.mjs](server/index.mjs), [server/store.mjs](server/store.mjs) |
-| Server and channel quality | [src/ServerSettings.tsx](src/ServerSettings.tsx), [src/StreamQualityFields.tsx](src/StreamQualityFields.tsx), [server/customization.mjs](server/customization.mjs) |
+| Server and channel quality | [src/ServerSettings.tsx](src/ServerSettings.tsx), [src/ChannelSettings.tsx](src/ChannelSettings.tsx), [src/StreamQualityFields.tsx](src/StreamQualityFields.tsx), [server/customization.mjs](server/customization.mjs) |
 | Voice, video and screen sharing | [src/Voice.tsx](src/Voice.tsx), [src/streamQuality.ts](src/streamQuality.ts), [src/microphone.ts](src/microphone.ts), [src/voicePing.ts](src/voicePing.ts), [src/DeviceTests.tsx](src/DeviceTests.tsx), [server/livekit.mjs](server/livekit.mjs) |
 | Camera and sounds | [src/cameraBackground.ts](src/cameraBackground.ts), [public/camera](public/camera), [src/Soundboard.tsx](src/Soundboard.tsx) |
-| Profiles, frames and member menus | [src/Profile.tsx](src/Profile.tsx), [src/AvatarFrame.tsx](src/AvatarFrame.tsx), [src/MemberMenu.tsx](src/MemberMenu.tsx), [src/Appearance.tsx](src/Appearance.tsx) |
-| Messages, attachments and GIFs | [src/Chat.tsx](src/Chat.tsx), [src/transfers.ts](src/transfers.ts), [src/Expressions.tsx](src/Expressions.tsx), [src/expressions](src/expressions), [src/Tenor.tsx](src/Tenor.tsx), [desktop/tenor.cjs](desktop/tenor.cjs) |
+| Profiles, frames and member menus | [src/Profile.tsx](src/Profile.tsx), [src/ProfileGallery.tsx](src/ProfileGallery.tsx), [src/ProfileArt.tsx](src/ProfileArt.tsx), [cosmetics](src/cosmetics), [picture cache](src/pictures.ts), [src/AvatarFrame.tsx](src/AvatarFrame.tsx), [src/MemberMenu.tsx](src/MemberMenu.tsx), [src/Appearance.tsx](src/Appearance.tsx) |
+| Messages, attachments and GIFs | [src/Chat.tsx](src/Chat.tsx), [src/useMessageHistory.ts](src/useMessageHistory.ts), [src/transfers.ts](src/transfers.ts), [src/Expressions.tsx](src/Expressions.tsx), [src/expressions](src/expressions), [src/Tenor.tsx](src/Tenor.tsx), [desktop/tenor.cjs](desktop/tenor.cjs) |
 | Electron, tray and capture sources | [desktop/main.cjs](desktop/main.cjs), [desktop/preload.cjs](desktop/preload.cjs), [src/env.d.ts](src/env.d.ts) |
-| Installer and in-app updates | [desktop/update.cjs](desktop/update.cjs), [ops/delta.cjs](ops/delta.cjs), [ops/Update.cs](ops/Update.cs), [ops/release.cjs](ops/release.cjs), [ops/publish.cjs](ops/publish.cjs), [ops/verify-update.cjs](ops/verify-update.cjs) |
+| Installer and in-app updates | [desktop/update.cjs](desktop/update.cjs), [build/installer.nsh](build/installer.nsh), [ops/delta.cjs](ops/delta.cjs), [ops/Update.cs](ops/Update.cs), [ops/release.cjs](ops/release.cjs), [ops/publish.cjs](ops/publish.cjs), [ops/verify-update.cjs](ops/verify-update.cjs) |
 
 ## Working from this folder
 
@@ -31,6 +32,7 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 | `npm.cmd ci` | Installs dependencies from the lockfile on a fresh checkout. |
 | `npm.cmd run typecheck` | Checks the TypeScript client. |
 | `npm.cmd test` | Runs [server integration tests](server/api.test.mjs) with a disposable local database and the [desktop tests](tests). The optional 1 GB transfer is off by default. |
+| `npm.cmd run test:ui` | Tests the local [browser fixture](tests/ui) with Chrome or Edge and blocks external requests. Set `DRIFTCALL_SCREENSHOTS` to an existing folder for review sheets. |
 | `npm.cmd run dev` | Builds the renderer and starts Electron against the configured application host. |
 | `npm.cmd run build` | Produces the Windows x64 installer locally in `release/`. |
 | `node ops/verify-update.cjs` | Checks the live signed manifest against the checkout version without starting the installer. |
@@ -39,6 +41,8 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 
 ## Behavior worth preserving
 
+- Deploy the [1.0.7 server modules](ops/README.md#upgrade-to-107) before the clients. Preserve the SQLite ID counters across upgrades. Cached drafts, mutes and voice tokens refer to channel IDs. [Database backups](ops/backup.mjs) exclude the separate attachments folder.
+- Keep saved cosmetic IDs and palette indexes stable. Uploaded banners take priority over scenes. A blocked DM retains readable history. The server enforces the block.
 - The voice bitrate follows the active call's server. A missing channel rate or stored zero selects the server default. Dedicated channel overrides stay separate. Screen-share defaults are captured when the picker opens. Device choices and system audio stay local.
 - The tray keeps calls and streams running when the window closes. Installing an update restarts the client.
 - Keep earlier full installers and block maps in `release/` for differential builds. GitHub uses the full setup. The signed in-app payload in `release/updates/` may have the same filename but different bytes. See [desktop updates](ops/README.md#desktop-updates).

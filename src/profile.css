@@ -677,9 +677,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  position: sticky;
-  top: -15px;
-  z-index: 1;
+
   margin: -15px 0 0;
   padding: 14px 0 12px;
   background: #191a20;
@@ -708,9 +706,6 @@
   color: #fff;
   text-decoration: underline;
 }
-.pc-settings fieldset:has(.pc-frame-grid) {
-  scroll-padding: 48px 0 10px;
-}
 .pc-frame-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -724,7 +719,7 @@
   padding: 17px 0 8px;
   border: 1px solid #ffffff18;
   border-radius: 12px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 550;
   color: #e7e8ef;
   background:
@@ -920,14 +915,14 @@
   border-radius: 7px;
 }
 .pc-picks {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-bottom: 16px;
 }
 .pc-picks button {
   flex-direction: column;
-  height: 77px;
-  gap: 9px;
-  padding: 8px 0;
+  height: 78px;
+  gap: 7px;
+  padding: 5px 5px 8px;
   font-size: 11px;
 }
 .pc-picks button > svg,
@@ -941,8 +936,9 @@
   position: relative;
   overflow: hidden;
   border-radius: 5px;
-  width: 78%;
-  height: 32px;
+  width: 100%;
+  height: 44px;
+  container-type: inline-size;
   background: linear-gradient(155deg, #151623, var(--pc-base));
 }
 .pc-picks button[aria-pressed='true'],
@@ -951,8 +947,8 @@
   background: #b5f3690a;
 }
 .pc-names button {
-  height: 35px;
-  font-size: 14px;
+  height: 38px;
+  font-size: 13px;
 }
 .pc-special {
   display: flex;
@@ -1003,7 +999,6 @@
     padding-block: 12px;
   }
   .pc-frame-bar {
-    top: -12px;
     margin-top: -12px;
   }
   .pc-picks {
@@ -1012,4 +1007,48 @@
   .pc-picks button {
     height: 72px;
   }
+}
+
+.pc-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+.pc-groups button {
+  padding: 6px 9px;
+  border-radius: 20px;
+  background: #26272f;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: #c8c9d5;
+}
+.pc-groups button:hover {
+  background: #363741;
+}
+.pc-groups button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--green) 14%, #191a20);
+  color: var(--green);
+}
+.pc-picks.pc-scenes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 24px;
+}
+.pc-scenes button {
+  height: 90px;
+  font-size: 12px;
+}
+.pc-scenes .pc-sample {
+  height: 58px;
+}
+.pc-picks button[aria-pressed='true'],
+.pc-names button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.pc-picks button > svg {
+  background: #1e1b2b;
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  border-radius: 50%;
 }

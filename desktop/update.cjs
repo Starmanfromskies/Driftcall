@@ -5,13 +5,17 @@ const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const { host, publicKey } = require('./host.json')
 const ca = fs.readFileSync(path.join(__dirname, 'server.crt'))
-function download(name) {
+function download(name, offset = 0) {
+  const headers = offset ? { Range: 'bytes=' + offset + '-' } : {}
   return new Promise((resolve, reject) => {
-    const req = https.get({ hostname: host, path: '/updates/' + name, ca, timeout: 30000 }, (res) => {
-      if (res.statusCode === 200) return resolve(res)
-      res.resume()
-      reject(Error('Update service returned ' + res.statusCode))
-    })
+    const req = https.get(
+      { hostname: host, path: '/updates/' + name, ca, headers, timeout: 30000 },
+      (res) => {
+        if (res.statusCode === 200 || (offset && res.statusCode === 206)) return resolve(res)
+        res.resume()
+        reject(Error('Update service returned ' + res.statusCode))
+      },
+    )
     req.on('timeout', () => req.destroy(Error('Update timed out')))
     req.on('error', reject)
   })
@@ -20,6 +24,7 @@ function verify(info, current) {
   const { version, sha256, size, signature } = info
   if (
     !/^\d+\.\d+\.\d+$/.test(version) ||
+    !/^[a-f0-9]{64}$/.test(sha256) ||
     !Number.isSafeInteger(size) ||
     size <= 0 ||
     !crypto.verify(
@@ -48,26 +53,62 @@ async function check(current) {
   const info = JSON.parse(text)
   return verify(info, current) ? info : null
 }
-async function install(info, dir, onProgress) {
-  const target = path.join(dir, 'Driftcall-Setup-' + info.version + '-' + crypto.randomUUID() + '.exe')
-  const res = await download('Driftcall-Setup-' + info.version + '.exe')
-  const hash = crypto.createHash('sha256')
-  let n = 0,
-    last = 0
-  res.on('data', (chunk) => {
-    hash.update(chunk)
-    n += chunk.length
-    if (n > info.size) res.destroy(Error('Unexpected download size'))
-    const progress = Math.floor((n * 100) / info.size)
-    if (progress !== last) onProgress((last = progress))
+// A partial download is only useful for this signed digest. Verify all bytes,
+// including the cached prefix, before giving the file an executable extension.
+async function install(info, dir, onProgress, get = download) {
+  const { size, version, sha256 } = info
+  if (
+    !/^[a-f0-9]{64}$/.test(sha256) ||
+    !/^\d+\.\d+\.\d+$/.test(version) ||
+    !Number.isSafeInteger(size) ||
+    size <= 0
+  )
+    throw Error('Invalid release information')
+  const name = 'Driftcall-Setup-' + version
+  const partial = path.join(dir, 'Driftcall-' + sha256 + '.part')
+  const target = path.join(dir, name + '-' + crypto.randomUUID() + '.exe')
+  const cached = await fs.promises.lstat(partial).catch((e) => {
+    if (e.code !== 'ENOENT') throw e
   })
-  try {
-    await pipeline(res, fs.createWriteStream(target, { flags: 'wx' }))
-    if (n !== info.size || hash.digest('hex') !== info.sha256) throw Error('Incorrect download checksum')
-    return target
-  } catch (e) {
-    await fs.promises.rm(target, { force: true })
-    throw e
+  let offset = cached?.size ?? 0
+  if (cached && (!cached.isFile() || !offset || offset > size)) {
+    await fs.promises.unlink(partial)
+    offset = 0
   }
+  if (offset < size) {
+    const res = await get(name + '.exe', offset)
+    if (res.statusCode === 200) {
+      if (offset) await fs.promises.unlink(partial)
+      offset = 0
+    } else if (
+      res.statusCode !== 206 ||
+      !offset ||
+      res.headers['content-range'] !== 'bytes ' + offset + '-' + (size - 1) + '/' + size
+    ) {
+      res.destroy()
+      await fs.promises.rm(partial, { force: true })
+      throw Error('Invalid download range')
+    }
+    let n = offset,
+      last = -1
+    res.on('data', (chunk) => {
+      n += chunk.length
+      if (n > size) return res.destroy(Error('Unexpected download size'))
+      const progress = Math.floor((n * 100) / size)
+      if (progress !== last) onProgress((last = progress))
+    })
+    // Keep an incomplete transfer for the next explicit retry.
+    await pipeline(res, fs.createWriteStream(partial, { flags: offset ? 'a' : 'wx', mode: 0o600 }))
+    if (n < size) throw Error('Download interrupted')
+  }
+  const hash = crypto.createHash('sha256')
+  const input = fs.createReadStream(partial)
+  for await (const chunk of input) hash.update(chunk)
+  if (input.bytesRead !== size || hash.digest('hex') !== sha256) {
+    await fs.promises.rm(partial, { force: true })
+    throw Error('Incorrect download checksum')
+  }
+  await fs.promises.rename(partial, target)
+  return target
 }
 module.exports = { check, install, verify }

@@ -1,0 +1,21 @@
+[Unit]
+Description=Driftcall chat database snapshot
+After=driftcall.service
+[Service]
+Type=oneshot
+User=driftcall
+Group=driftcall
+UMask=0077
+Environment=DB=/var/lib/driftcall/chat.sqlite
+Environment=BACKUP_DIR=/var/backups/driftcall
+Environment=KEEP=14
+ExecStart=/opt/driftcall/runtime/bin/node /opt/driftcall/backup.mjs
+Nice=10
+IOSchedulingClass=idle
+ProtectSystem=strict
+# SQLite readers of a WAL database update its shared-memory index, so the data folder stays writable.
+ReadWritePaths=/var/lib/driftcall /var/backups/driftcall
+ProtectHome=true
+PrivateTmp=true
+PrivateNetwork=true
+NoNewPrivileges=true

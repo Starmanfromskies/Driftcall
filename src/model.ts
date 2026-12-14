@@ -9,6 +9,8 @@ export type Look = {
   effect?: string
   decoration?: string
   nameStyle?: string
+  // Built-in animated banner artwork. An uploaded banner takes precedence.
+  scene?: string
   displayName?: string
   status?: string
 }
@@ -41,6 +43,7 @@ export type StreamQuality = {
   priority: 'motion' | 'detail'
 }
 export type Server = {
+  protected?: boolean
   id: number
   name: string
   invite: string
@@ -57,10 +60,12 @@ export type State = {
   passes: { userId: number; expires: number }[]
   users: User[]
   servers: Server[]
-  dms: { userId: number; channelId: number }[]
+  dms: { userId: number; channelId: number; readOnly?: boolean }[]
   friends: number[]
   incoming: number[]
   outgoing: number[]
+  // Users I blocked. Missing on servers older than 1.0.7.
+  blocked?: number[]
 }
 export type Status = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
 export type Panel =
@@ -71,7 +76,6 @@ export type Panel =
   | 'editChannel'
   | 'editServer'
   | 'profile'
-  | 'settings'
   | 'boost'
   | 'friend'
   | 'user'

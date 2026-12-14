@@ -1,0 +1,3 @@
+# Prettier formats code and styles. Data files, lockfiles and prose keep their current layout.
+*.json
+*.md

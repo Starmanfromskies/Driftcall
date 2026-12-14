@@ -1,9 +1,21 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState } from 'react'
 import { Minus, Square, X, ArrowRight, Download, RefreshCw, AudioLines, Eye, EyeOff } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './app.css'
+import './settings.css'
 import { api, setToken } from './api'
+import {
+  checkForUpdates,
+  installEndsCall,
+  installUpdate,
+  megabytes,
+  setAppVersion,
+  useInCall,
+  useUpdates,
+  watchUpdateProgress,
+} from './updates'
 import Workspace from './Workspace'
 const bridge = window.drift
 function Art() {
@@ -136,27 +148,112 @@ function Auth({ invite, login }: { invite: string; login: (token: string) => Pro
     </main>
   )
 }
+// The title bar update button. During a call it asks first, because installing restarts Driftcall.
+function TitleUpdate() {
+  const { version, available, message, checking, progress } = useUpdates()
+  const inCall = useInCall()
+  const [confirming, setConfirming] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!confirming) return
+    box.current?.querySelector<HTMLButtonElement>('button')?.focus()
+    function away(e: PointerEvent) {
+      const target = e.target as Node
+      if (!box.current?.contains(target) && !button.current?.contains(target)) setConfirming(false)
+    }
+    document.addEventListener('pointerdown', away, true)
+    return () => document.removeEventListener('pointerdown', away, true)
+  }, [confirming])
+  useEffect(() => {
+    if (!available || progress >= 0) setConfirming(false)
+  }, [available, progress])
+  function cancel() {
+    setConfirming(false)
+    button.current?.focus()
+  }
+  if (!available)
+    return (
+      <button
+        className="version"
+        title="Check for updates"
+        disabled={checking}
+        onClick={() => checkForUpdates()}
+      >
+        <RefreshCw size={12} />
+        {message || 'v' + version}
+      </button>
+    )
+  return (
+    <>
+      <button
+        ref={button}
+        className="update"
+        disabled={progress >= 0}
+        aria-expanded={confirming || undefined}
+        onClick={() => {
+          if (confirming) return setConfirming(false)
+          if (installEndsCall()) setConfirming(true)
+          else void installUpdate()
+        }}
+      >
+        <Download size={14} />
+        {progress < 0
+          ? 'Install ' + available.version + ' & restart · ' + megabytes(available.size)
+          : progress + '%'}
+      </button>
+      {message && <small>{message}</small>}
+      {confirming &&
+        createPortal(
+          <div
+            ref={box}
+            className="update-confirm"
+            role="alertdialog"
+            aria-labelledby="update-confirm-title"
+            aria-describedby="update-confirm-text"
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return
+              e.preventDefault()
+              e.stopPropagation()
+              cancel()
+            }}
+          >
+            <b id="update-confirm-title">Install {available.version} now?</b>
+            <p id="update-confirm-text">
+              {inCall
+                ? 'Driftcall restarts to finish the update, which ends your current call.'
+                : 'Driftcall restarts to finish the update.'}
+            </p>
+            <div>
+              <button type="button" onClick={cancel}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="go"
+                onClick={() => {
+                  setConfirming(false)
+                  void installUpdate()
+                }}
+              >
+                {inCall ? 'End call and install' : 'Install and restart'}
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
 export function App() {
   const [token, session] = useState(''),
     [version, setVersion] = useState(''),
     [invite, setInvite] = useState('')
-  const [available, setAvailable] = useState<Awaited<ReturnType<typeof bridge.check>>>(null),
-    [checking, setChecking] = useState(''),
-    [progress, advance] = useState(-1)
+  const [closeToTray, setCloseToTray] = useState(true)
   function clear() {
     setToken('')
     session('')
     void bridge.session('')
-  }
-  async function check(manual = true) {
-    try {
-      if (manual) setChecking('Checking…')
-      const v = await bridge.check()
-      setAvailable(v)
-      setChecking(manual && !v ? 'Up to date' : '')
-    } catch {
-      if (manual) setChecking('Check failed. Try again.')
-    }
   }
   useEffect(() => {
     bridge.init().then((info) => {
@@ -164,13 +261,22 @@ export function App() {
       setToken(info.token)
       session(info.token)
       setVersion(info.version)
-      void check(false)
+      setAppVersion(info.version)
+      void checkForUpdates(false)
     })
-    const stop = bridge.progress(advance)
+    if (typeof bridge.appSettings === 'function')
+      bridge.appSettings().then(
+        (settings) => setCloseToTray(settings.closeToTray !== false),
+        () => {},
+      )
+    const tray = (e: Event) => setCloseToTray((e as CustomEvent<AppSettings>).detail.closeToTray !== false)
+    const stop = watchUpdateProgress()
     window.addEventListener('session-expired', clear)
+    window.addEventListener('drift-app-settings', tray)
     return () => {
       stop()
       window.removeEventListener('session-expired', clear)
+      window.removeEventListener('drift-app-settings', tray)
     }
   }, [])
   return (
@@ -179,36 +285,11 @@ export function App() {
         <AudioLines size={17} strokeWidth={3} />
         Driftcall
         <span className="stretch" />
-        {available ? (
-          <button
-            className="update"
-            disabled={progress >= 0}
-            onClick={async () => {
-              advance(0)
-              try {
-                await bridge.upgrade()
-              } catch {
-                advance(-1)
-                setChecking('Download failed. Try again.')
-              }
-            }}
-          >
-            <Download size={14} />
-            {progress < 0
-              ? 'Install ' + available.version + ' & restart · ' + (available.size / 1_000_000).toFixed(1) + ' MB'
-              : progress + '%'}
-          </button>
-        ) : (
-          <button className="version" title="Check for updates" onClick={() => check()}>
-            <RefreshCw size={12} />
-            {checking || 'v' + version}
-          </button>
-        )}
-        {available && checking && <small>{checking}</small>}
+        <TitleUpdate />
         {['min', 'max', 'close'].map((a, i) => (
           <button
             key={a}
-            title={['Minimize', 'Maximize', 'Hide in system tray'][i]}
+            title={['Minimize', 'Maximize', closeToTray ? 'Hide in system tray' : 'Close Driftcall'][i]}
             onClick={() => bridge.chrome(a)}
           >
             {[<Minus />, <Square />, <X />][i]}

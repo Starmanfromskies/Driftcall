@@ -45,7 +45,11 @@
   font-weight: 810;
   background: linear-gradient(105deg, #7cfff4, #ffe4ab, #ff91d8, #b2b1ff, #7cfff4) 0 center/200% 100% text;
   color: transparent;
-  animation: dc-glint 5s linear infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dc-display[data-style='prism'] {
+    animation: dc-glint 5s linear infinite;
+  }
 }
 @keyframes dc-glint {
   to {
@@ -290,4 +294,13 @@
   .dc-display[data-style='prism'] {
     color: CanvasText;
   }
+}
+
+[data-art-paused],
+[data-art-paused] *,
+[data-art-paused]::before,
+[data-art-paused]::after,
+[data-art-paused] *::before,
+[data-art-paused] *::after {
+  animation-play-state: paused !important;
 }

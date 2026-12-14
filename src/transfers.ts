@@ -1,12 +1,13 @@
-import { currentSession, host } from './api'
+import { currentSession, host, responseError } from './api'
 export function sendLarge(
   file: File,
   payload: { text: string; channelId: number; replyTo?: number | null },
   progress: (n: number) => void,
 ): Promise<{ message: any }> {
+  const session = currentSession()
   const xhr = new XMLHttpRequest()
   xhr.open('POST', host + '/api/upload')
-  xhr.setRequestHeader('Authorization', 'Bearer ' + currentSession())
+  xhr.setRequestHeader('Authorization', 'Bearer ' + session)
   xhr.setRequestHeader('Content-Type', 'application/octet-stream')
   const meta = JSON.stringify({ ...payload, name: file.name })
   xhr.setRequestHeader('X-Drift-Meta', btoa(String.fromCharCode(...new TextEncoder().encode(meta))))
@@ -15,10 +16,15 @@ export function sendLarge(
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) progress(Math.floor((100 * e.loaded) / e.total))
     }
+    // A non-JSON body (such as a proxy error page) arrives as null.
     xhr.onload = () =>
       xhr.status === 200 && xhr.response?.message
         ? resolve(xhr.response)
-        : reject(Error(xhr.response?.error || 'Upload failed.'))
+        : reject(
+            xhr.status === 200
+              ? Error('Upload failed.')
+              : responseError(xhr.status, xhr.response ?? undefined, session),
+          )
     xhr.onerror = xhr.onabort = () => reject(Error('Transfer interrupted. Please try again.'))
     xhr.send(file)
   })

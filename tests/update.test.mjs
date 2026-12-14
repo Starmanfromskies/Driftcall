@@ -7,7 +7,9 @@ import { gzipSync } from 'node:zlib'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createServer } from 'node:https'
-import { X509Certificate } from 'node:crypto'
+import updates from '../desktop/update.cjs'
+import { Readable } from 'node:stream'
+import { createHash, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { buildUpdate, installer } from '../ops/delta.cjs'
 
@@ -77,6 +79,20 @@ test(
     const server = createServer(tls, (req, res) => {
       assert.equal(req.url, '/updates/Driftcall-Full-1.0.10.exe')
       requests++
+      if (requests === 1) {
+        res.writeHead(200, { 'Content-Length': body.length })
+        res.write(body.subarray(0, 65536), () => res.destroy())
+        return
+      }
+      if (requests === 2) {
+        assert.equal(req.headers.range, 'bytes=65536-')
+        res.writeHead(206, {
+          'Content-Length': body.length - 65536,
+          'Content-Range': 'bytes 65536-' + (body.length - 1) + '/' + body.length,
+        })
+        res.end(body.subarray(65536))
+        return
+      }
       res.writeHead(200, { 'Content-Length': body.length })
       res.end(body)
     })
@@ -103,6 +119,47 @@ test(
     await fallback()
     body[0] ^= 1
     await assert.rejects(fallback(), { code: 1 })
-    assert.equal(requests, 2)
+    assert.equal(requests, 3)
   },
 )
+
+test('interrupted updates resume by digest, handle old hosts and verify cached bytes', async (t) => {
+  const { dir } = fixture(t)
+  const data = Buffer.from('local test installer')
+  const info = {
+    version: '1.0.7',
+    size: data.length,
+    sha256: createHash('sha256').update(data).digest('hex'),
+  }
+  const partial = path.join(dir, 'Driftcall-' + info.sha256 + '.part')
+  const progress = []
+  function run(offset, bytes, range) {
+    return updates.install(
+      info,
+      dir,
+      (n) => progress.push(n),
+      async (name, start) => {
+        assert.equal(start, offset)
+        assert.equal(name, 'Driftcall-Setup-1.0.7.exe')
+        return Object.assign(Readable.from([bytes]), {
+          statusCode: range ? 206 : 200,
+          headers: { 'content-range': range },
+        })
+      },
+    )
+  }
+  await assert.rejects(run(0, data.subarray(0, 5)), /interrupted/)
+  assert.deepEqual(fs.readFileSync(partial), data.subarray(0, 5))
+  const range = 'bytes 5-19/20'
+  assert.deepEqual(fs.readFileSync(await run(5, data.subarray(5), range)), data)
+  assert.deepEqual(progress, [25, 100])
+  assert.ok(!fs.existsSync(partial))
+  fs.writeFileSync(partial, 'wrong')
+  await assert.rejects(run(5, data.subarray(5), range), /checksum/)
+  assert.ok(!fs.existsSync(partial))
+  fs.writeFileSync(partial, 'wrong')
+  await assert.rejects(run(5, data.subarray(5), 'bytes 4-19/20'), /range/)
+  assert.ok(!fs.existsSync(partial))
+  fs.writeFileSync(partial, 'wrong')
+  assert.deepEqual(fs.readFileSync(await run(5, data)), data)
+})

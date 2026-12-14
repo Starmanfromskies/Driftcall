@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   CircleDashed,
-  Crown,
   Gem,
   Globe2,
   ImagePlus,
@@ -18,9 +17,9 @@ import {
 } from 'lucide-react'
 import type { User, Look } from './model'
 import { Avatar, DisplayName, lightColor, Picture } from './Avatar'
-import { frames } from './AvatarFrame'
+import { SceneOptions, FrameOptions, EffectOptions } from './ProfileGallery'
 import { uploadPicture } from './pictures'
-import { Horizon, ProfileEffect, themes } from './ProfileArt'
+import { ProfileBanner, themes } from './ProfileArt'
 import './profile.css'
 
 type Scope = 'global' | 'server'
@@ -28,6 +27,7 @@ type ImageKey = 'avatar' | 'banner' | 'background'
 type Props = {
   user: User
   own: boolean
+  startEditing?: boolean
   serverName?: string
   hasOverride: boolean
   scope: Scope
@@ -50,22 +50,6 @@ const tabs = [
   ['Frames', CircleDashed],
   ['Effects', Sparkles],
 ] as const
-const effects = [
-  ['', 'None'],
-  ['meteor', 'Comet'],
-  ['petals', 'Petals'],
-  ['aurora', 'Aurora'],
-  ['eclipse', 'Eclipse'],
-] as const
-const styles = [
-  ['', 'Classic'],
-  ['tint', 'Tint'],
-  ['neon', 'Neon'],
-  ['serif', 'Serif'],
-  ['mono', 'Mono'],
-  ['prism', 'Prism'],
-] as const
-
 async function readPhoto(file: File) {
   const maxBytes = 8 * 1024 * 1024
   if (file.size > maxBytes) throw Error('Choose an image up to 8 MB.')
@@ -96,6 +80,7 @@ function presentation(user: User) {
     avatar = '',
     banner = '',
     background = '',
+    scene = '',
     effect = '',
     decoration = '',
     nameStyle = '',
@@ -110,6 +95,7 @@ function presentation(user: User) {
     avatar,
     banner,
     background,
+    scene,
     effect,
     decoration,
     nameStyle,
@@ -143,8 +129,7 @@ function ProfileCard({
   return (
     <article className="pc-card" style={scheme(user)} aria-label={preview ? 'Live preview' : 'Profile card'}>
       <div className="pc-cover">
-        {user.banner ? <Picture className="pc-image" picture={user.banner} /> : <Horizon />}
-        <ProfileEffect effect={user.effect === 'eclipse' && !user.vip ? '' : user.effect} />
+        <ProfileBanner user={user} />
         {controls}
       </div>
       <div className="pc-sheet">
@@ -250,6 +235,7 @@ function Artwork({
         ))}
       </div>
       <p className="pc-help">Use PNG, JPG, WebP or animated GIF, up to 8 MB each.</p>
+      <SceneOptions look={look} change={change} />
       <h3>Color themes</h3>
       <div className="pc-palettes">
         {themes.map(([title, a, c]) => (
@@ -280,94 +266,10 @@ function Artwork({
   )
 }
 
-function FrameOptions({ user, change }: { user: User; change: (look: Look) => void }) {
-  const grid = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    grid.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [])
-  return (
-    <>
-      <div className="pc-frame-bar">
-        <h3>
-          Avatar frames <span>{frames.length}</span>
-        </h3>
-        <button type="button" disabled={!user.decoration} onClick={() => change({ decoration: '' })}>
-          Remove frame
-        </button>
-      </div>
-      <div ref={grid} className="pc-frame-grid">
-        {frames.map(([value, label, , midtone]) => (
-          <button
-            key={value}
-            type="button"
-            style={{ '--pc-swatch': midtone } as CSSProperties}
-            aria-label={label}
-            title={value === 'royal' && !user.vip ? 'VIP frame' : label}
-            aria-pressed={user.decoration === value}
-            disabled={value === 'royal' && !user.vip}
-            onClick={() => change({ decoration: value })}
-          >
-            <Avatar size={46} user={{ ...user, decoration: value, vip: true }} />
-            {user.decoration === value ? <Check size={13} /> : value === 'royal' && <Crown size={12} />}
-            {label}
-          </button>
-        ))}
-      </div>
-      <p className="pc-help pc-special">
-        <Crown size={14} />
-        {user.vip ? 'Royal is unlocked with your VIP badge.' : 'The crowned frame is for VIP members.'}
-      </p>
-    </>
-  )
-}
-
-function EffectOptions({ user, change }: { user: User; change: (look: Look) => void }) {
-  return (
-    <>
-      <h3>Banner effect</h3>
-      <div className="pc-picks">
-        {effects.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={(user.effect || '') === value}
-            disabled={value === 'eclipse' && !user.vip}
-            onClick={() => change({ effect: value })}
-          >
-            <div className="pc-sample">
-              <ProfileEffect effect={value} />
-            </div>
-            {value === 'eclipse' && <Crown size={12} />}
-            {label}
-          </button>
-        ))}
-      </div>
-      <h3>Display name</h3>
-      <div className="pc-names">
-        {styles.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={(user.nameStyle || '') === value}
-            disabled={value === 'prism' && !user.vip}
-            onClick={() => change({ nameStyle: value })}
-          >
-            <DisplayName user={{ ...user, displayName: label, nameStyle: value, vip: true }} />
-            {value === 'prism' && <Crown size={12} />}
-          </button>
-        ))}
-      </div>
-      <p className="pc-help pc-special">
-        <Crown size={14} />
-        {user.vip ? 'Your VIP effects are unlocked.' : 'Crowned styles are for VIP members.'}
-      </p>
-    </>
-  )
-}
-
 export default function Profile({
   user,
   own,
+  startEditing,
   serverName,
   hasOverride,
   scope,
@@ -384,7 +286,7 @@ export default function Profile({
   const [busy, working] = useState(false)
   const [error, warn] = useState('')
   const [drafts, setDrafts] = useState<Partial<Record<Scope, Look>>>({})
-  const [edit, editing] = useState(false)
+  const [edit, editing] = useState(own && !!startEditing)
   const [tab, go] = useState<(typeof tabs)[number][0]>('Details')
   const look = drafts[scope] ?? presentation(user)
   const preview = { ...user, ...look, displayName: look.displayName?.trim() || user.username }
@@ -523,7 +425,7 @@ export default function Profile({
                 </button>
               ))}
             </nav>
-            <fieldset disabled={busy} key={tab}>
+            <fieldset disabled={busy} key={scope + tab}>
               {tab === 'Details' && (
                 <>
                   <div className="pc-details">

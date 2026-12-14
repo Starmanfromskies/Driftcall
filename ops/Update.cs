@@ -56,27 +56,44 @@ internal static class Update {
 
     static void Download(string host, string version, string pin, int size, Stream output, bool verify) {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-        var request = WebRequest.CreateHttp("https://" + host + "/updates/Driftcall-Full-" + version + ".exe");
-        request.AllowAutoRedirect = false;
-        request.Proxy = null;
-        request.Timeout = request.ReadWriteTimeout = 30000;
-        request.ServerCertificateValidationCallback = (sender, cert, chain, errors) => {
-            using (var sha = SHA256.Create()) return cert != null && Hash(sha.ComputeHash(cert.GetRawCertData())) == pin;
-        };
         using (var form = new Form { Text = "Driftcall update", Width = 390, Height = 115,
             StartPosition = FormStartPosition.CenterScreen, ControlBox = false }) {
             var bar = new ProgressBar { Dock = DockStyle.Bottom, Maximum = size };
             form.Controls.Add(bar);
             form.Controls.Add(new Label { Text = "Downloading the full installer…", Dock = DockStyle.Top });
             if (!verify) { form.Show(); form.Refresh(); }
-            using (var response = (HttpWebResponse)request.GetResponse())
-            using (var source = response.GetResponseStream()) {
-                if (response.StatusCode != HttpStatusCode.OK || response.ContentLength != size)
-                    throw new InvalidDataException("Unexpected installer response.");
-                var buffer = new byte[65536];
-                while (output.Position < size) {
-                    Copy(source, output, (int)Math.Min(buffer.Length, size - output.Position), buffer);
-                    if (!verify) { bar.Value = (int)output.Position; Application.DoEvents(); }
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    int offset = (int)output.Position;
+                    var request = WebRequest.CreateHttp("https://" + host + "/updates/Driftcall-Full-" + version + ".exe");
+                    request.AllowAutoRedirect = false;
+                    request.Proxy = null;
+                    request.Timeout = request.ReadWriteTimeout = 30000;
+                    request.ServerCertificateValidationCallback = (sender, cert, chain, errors) => {
+                        using (var sha = SHA256.Create()) return cert != null && Hash(sha.ComputeHash(cert.GetRawCertData())) == pin;
+                    };
+                    if (offset > 0) request.AddRange(offset);
+                    using (var response = (HttpWebResponse)request.GetResponse())
+                    using (var source = response.GetResponseStream()) {
+                        if (response.StatusCode == HttpStatusCode.OK) {
+                            output.SetLength(0);
+                            output.Position = 0;
+                        } else if (offset == 0 || response.StatusCode != HttpStatusCode.PartialContent ||
+                            response.Headers["Content-Range"] != "bytes " + offset + "-" + (size - 1) + "/" + size)
+                            throw new InvalidDataException("Unexpected installer response.");
+                        if (response.ContentLength != size - output.Position)
+                            throw new InvalidDataException("Unexpected installer length.");
+                        var buffer = new byte[65536];
+                        while (output.Position < size) {
+                            Copy(source, output, (int)Math.Min(buffer.Length, size - output.Position), buffer);
+                            if (!verify) { bar.Value = (int)output.Position; Application.DoEvents(); }
+                        }
+                    }
+                    break;
+                } catch (IOException) {
+                    if (attempt >= 2 || output.Position == 0 || output.Position >= size) throw;
+                } catch (WebException) {
+                    if (attempt >= 2 || output.Position == 0 || output.Position >= size) throw;
                 }
             }
         }

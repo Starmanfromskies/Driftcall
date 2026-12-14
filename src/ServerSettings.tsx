@@ -2,16 +2,20 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import {
   AudioLines,
   Check,
+  Crown,
+  DoorOpen,
   Gamepad2,
   Leaf,
   MonitorUp,
   ScanLine,
   Settings,
   Signal,
+  Trash2,
+  TriangleAlert,
   UserRound,
   X,
 } from 'lucide-react'
-import type { Server, StreamQuality } from './model'
+import type { Server, StreamQuality, User } from './model'
 import { StreamQualityFields } from './StreamQualityFields'
 import { sameStream, streamPresets } from './streamQuality'
 import { localStreamQuality } from './Voice'
@@ -43,23 +47,70 @@ export function voiceRates(server: Server) {
   return [32, 48, 64, 96, 128, 192, 256].slice(0, 5 + (server.boosts?.length || 0))
 }
 
+type Step = 'leave' | 'transfer' | 'delete'
 type Props = {
   server: Server
   manager: boolean
+  owner: boolean
+  me: number
+  // Users with this server's profile overrides applied.
+  users: User[]
   ping: number | null
   busy: boolean
   error: string
   save: (fields: Record<string, unknown>) => void
+  run: (name: 'leave' | 'transfer' | 'deleteServer', fields: Record<string, unknown>) => void
+  clearError: () => void
   close: () => void
 }
 
-export default function ServerSettings({ server, manager, ping, busy, error, save, close }: Props) {
+export default function ServerSettings({
+  server,
+  manager,
+  owner,
+  me,
+  users,
+  ping,
+  busy,
+  error,
+  save,
+  run,
+  clearError,
+  close,
+}: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()
   }, [])
+  // Leaving, transferring and deleting each take a second, explicit step.
+  const [step, setStep] = useState<Step>()
+  const [heir, setHeir] = useState<number>()
+  const [typed, setTyped] = useState('')
+  const candidates = server.members
+    .filter((m) => m.userId !== me)
+    .flatMap((m) => {
+      const user = users.find((u) => u.id === m.userId)
+      return user ? [{ role: m.role, user }] : []
+    })
+    .sort(
+      (a, b) =>
+        Number(b.role === 'admin') - Number(a.role === 'admin') ||
+        a.user.displayName.localeCompare(b.user.displayName),
+    )
+  const successor = candidates.find((c) => c.user.id === heir)?.user
+  const named = typed === server.name
+  function begin(next?: Step) {
+    if (busy) return
+    clearError()
+    setStep(next)
+    setHeir(undefined)
+    setTyped('')
+  }
+  function destroy() {
+    if (!busy && named) run('deleteServer', { serverId: server.id })
+  }
   const [local] = useState(localStreamQuality)
   const [name, rename] = useState<string>()
   const [rate, setRate] = useState<number>()
@@ -87,7 +138,9 @@ export default function ServerSettings({ server, manager, ping, busy, error, sav
       aria-labelledby="sq-title"
       onCancel={(e) => {
         e.preventDefault()
-        if (!busy) close()
+        if (busy) return
+        if (step) begin()
+        else close()
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) close()
@@ -204,6 +257,176 @@ export default function ServerSettings({ server, manager, ping, busy, error, sav
                       ? 'Motion favors smooth playback.'
                       : 'Detail keeps text sharp.') + ' Members can adjust these defaults before each share.'}
               </p>
+            </section>
+          </fieldset>
+          <fieldset className="sq-danger" disabled={busy}>
+            <section aria-label={owner ? 'Ownership' : 'Membership'}>
+              <div className="sq-heading">
+                <TriangleAlert />
+                <h3>{owner ? 'Ownership' : 'Membership'}</h3>
+              </div>
+              {owner ? (
+                <>
+                  <div className="sq-action">
+                    <Crown />
+                    <div>
+                      <strong>Transfer ownership</strong>
+                      <p>
+                        {candidates.length
+                          ? 'Make another member the owner. You stay on as an admin.'
+                          : 'Invite someone first. Ownership can only go to a member.'}
+                      </p>
+                    </div>
+                    {step !== 'transfer' && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={!candidates.length}
+                        onClick={() => begin('transfer')}
+                      >
+                        Transfer…
+                      </button>
+                    )}
+                  </div>
+                  {step === 'transfer' && (
+                    <div className="sq-confirm">
+                      <label>
+                        New owner
+                        <select
+                          autoFocus
+                          value={heir ?? ''}
+                          onChange={(e) => {
+                            clearError()
+                            setHeir(Number(e.target.value) || undefined)
+                          }}
+                        >
+                          <option value="" disabled>
+                            Choose a member
+                          </option>
+                          {candidates.map(({ user, role }) => (
+                            <option key={user.id} value={user.id}>
+                              {user.displayName} · @{user.username}
+                              {role === 'admin' ? ' · Admin' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {successor && (
+                        <p>
+                          {successor.displayName} becomes the owner of {server.name}. You become an admin, and
+                          only the new owner can make you owner again.
+                        </p>
+                      )}
+                      <div className="sq-confirm-actions">
+                        <button type="button" className="secondary" onClick={() => begin()}>
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={!successor}
+                          onClick={() =>
+                            successor && run('transfer', { serverId: server.id, userId: successor.id })
+                          }
+                        >
+                          {busy ? 'Transferring…' : 'Transfer ownership'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {server.protected ? (
+                    <p className="sq-note">
+                      The first server cannot be deleted. Transferring ownership also transfers control of VIP
+                      grants.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="sq-action">
+                        <Trash2 />
+                        <div>
+                          <strong>Delete server</strong>
+                          <p>Deletes every channel, message and file for everyone. This can’t be undone.</p>
+                        </div>
+                        {step !== 'delete' && (
+                          <button type="button" className="sq-destroy" onClick={() => begin('delete')}>
+                            Delete…
+                          </button>
+                        )}
+                      </div>
+                      {step === 'delete' && (
+                        <div className="sq-confirm">
+                          <label>
+                            Type <b>{server.name}</b> to confirm
+                            <input
+                              autoFocus
+                              value={typed}
+                              spellCheck={false}
+                              autoComplete="off"
+                              aria-label={'Type ' + server.name + ' to confirm'}
+                              onChange={(e) => {
+                                clearError()
+                                setTyped(e.target.value)
+                              }}
+                              onKeyDown={(e) => {
+                                // Enter would otherwise submit the settings form.
+                                if (e.key !== 'Enter') return
+                                e.preventDefault()
+                                destroy()
+                              }}
+                            />
+                          </label>
+                          <div className="sq-confirm-actions">
+                            <button type="button" className="secondary" onClick={() => begin()}>
+                              Cancel
+                            </button>
+                            <button type="button" className="sq-destroy" disabled={!named} onClick={destroy}>
+                              {busy ? 'Deleting…' : 'Delete server'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      <p className="sq-note">
+                        To leave this server, transfer ownership or delete the server first.
+                      </p>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="sq-action">
+                    <DoorOpen />
+                    <div>
+                      <strong>Leave server</strong>
+                      <p>You’ll need a new invite to join again.</p>
+                    </div>
+                    {step !== 'leave' && (
+                      <button type="button" className="sq-destroy" onClick={() => begin('leave')}>
+                        Leave…
+                      </button>
+                    )}
+                  </div>
+                  {step === 'leave' && (
+                    <div className="sq-confirm">
+                      <p>
+                        Leave {server.name}? Your server profile and boosts here are removed, and you’re
+                        disconnected from its voice channels.
+                      </p>
+                      <div className="sq-confirm-actions">
+                        <button type="button" className="secondary" autoFocus onClick={() => begin()}>
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="sq-destroy"
+                          onClick={() => run('leave', { serverId: server.id })}
+                        >
+                          {busy ? 'Leaving…' : 'Leave server'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </section>
           </fieldset>
         </div>

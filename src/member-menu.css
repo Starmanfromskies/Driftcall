@@ -224,3 +224,39 @@
   padding: 6px;
   color: #ff9398;
 }
+.member-badges .member-blocked {
+  color: #ffb3b7;
+  border-color: #ff8a9152;
+  background: #3a1a1fbc;
+}
+.member-confirm {
+  margin: 4px 3px;
+  padding: 9px 7px 5px;
+  border: 1px solid #ff8a9133;
+  border-radius: 10px;
+  background: #e03b500f;
+}
+.member-confirm p {
+  margin: 0 3px 8px;
+  color: #d9dae3;
+  font-size: 12px;
+  line-height: 17px;
+}
+.member-confirm div {
+  display: flex;
+  gap: 6px;
+}
+.member-actions .member-confirm button {
+  flex: 1;
+  width: auto;
+  justify-content: center;
+  gap: 7px;
+  background: #ffffff0a;
+}
+.member-actions .member-confirm button:hover,
+.member-actions .member-confirm button:focus-visible {
+  background: #ffffff16;
+}
+.member-actions .member-confirm .member-remove:is(:hover, :focus-visible) {
+  background: #e03b502a;
+}

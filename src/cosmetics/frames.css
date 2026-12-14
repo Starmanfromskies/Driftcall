@@ -1,0 +1,527 @@
+/* Gaming avatar frames (src/cosmetics/frames.tsx). Classic frame motion lives in src/avatar.css.
+   Only transform and opacity animate, and only when the system allows motion. */
+.af-art[data-compact='true'] .af-fine {
+  display: none;
+}
+.dc-avatar-face.speaking .af-band {
+  opacity: 0.55;
+}
+/* Hidden until animated, so reduced motion shows a clean still frame. */
+.af-flick-b,
+.af-ghost {
+  opacity: 0;
+}
+.af-spin,
+.af-lock {
+  transform-origin: 50% 50%;
+}
+.af-coin,
+.af-throb,
+.af-bob,
+.af-press,
+.af-pop,
+.af-confetti,
+.af-drip,
+.af-pull {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.af-stick {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.af-stretch {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+}
+.af-fill {
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .af-spin {
+    animation: af-turn 8s linear infinite;
+  }
+  .af-spin.af-ccw {
+    animation-direction: reverse;
+  }
+  .af-coin {
+    animation: af-coin 2.2s ease-in-out infinite;
+  }
+  .af-chase {
+    animation: af-chase 2.4s linear infinite;
+  }
+  .af-blink {
+    animation: af-blink 2s linear infinite;
+  }
+  .af-flick-a {
+    animation: af-flick-a 2s linear infinite;
+  }
+  .af-flick-b {
+    animation: af-flick-b 2s linear infinite;
+  }
+  .af-climb {
+    animation: af-climb 2.4s linear infinite;
+  }
+  .af-rise {
+    animation: af-rise 2.6s ease-out infinite;
+  }
+  .af-bob {
+    animation: af-bob 2s ease-in-out infinite alternate;
+  }
+  .af-fill {
+    animation: af-fill 3.6s ease-out infinite;
+  }
+  .af-scroll {
+    animation: af-scroll 2s linear infinite;
+  }
+  .af-lock {
+    animation: af-lock 2.8s ease-out infinite;
+  }
+  .af-out {
+    animation: af-out 2.1s ease-in infinite;
+  }
+  .af-jitter {
+    animation: af-jitter 3.2s linear infinite;
+  }
+  .af-glitchbar {
+    animation: af-glitchbar 3.3s linear infinite;
+  }
+  .af-flicker {
+    animation: af-flicker 4.2s linear infinite;
+  }
+  .af-sweep {
+    animation: af-sweep 3.2s linear infinite;
+  }
+  .af-throb {
+    animation: af-throb 1.4s ease-in-out infinite alternate;
+  }
+  .af-glow {
+    animation: af-glow 1.8s ease-in-out infinite alternate;
+  }
+  .af-press {
+    animation: af-press 2.4s ease-out infinite;
+  }
+  .af-stick {
+    animation: af-stick 2.4s ease-in-out infinite;
+  }
+  .af-flutter {
+    animation: af-flutter 1.8s ease-in-out infinite alternate;
+  }
+  .af-confetti {
+    animation: af-confetti 3.2s linear infinite;
+  }
+  .af-drip {
+    animation: af-drip 2.8s ease-in infinite;
+  }
+  .af-pull {
+    animation: af-pull 2.2s ease-in infinite;
+  }
+  .af-pop {
+    animation: af-pop 3s ease-out infinite;
+  }
+  .af-stretch {
+    animation: af-stretch 2.6s ease-in-out infinite alternate;
+  }
+  .af-sheen {
+    animation: af-sheen 3.4s ease-in-out infinite;
+  }
+  .af-float {
+    animation: af-float 2.7s ease-out infinite;
+  }
+}
+@keyframes af-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes af-coin {
+  0%,
+  100% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.12);
+  }
+}
+@keyframes af-chase {
+  0% {
+    opacity: 1;
+  }
+  30%,
+  100% {
+    opacity: 0.22;
+  }
+}
+@keyframes af-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  51%,
+  100% {
+    opacity: 0.15;
+  }
+}
+@keyframes af-flick-a {
+  0%,
+  17% {
+    opacity: 1;
+  }
+  18%,
+  34% {
+    opacity: 0;
+  }
+  35%,
+  59% {
+    opacity: 1;
+  }
+  60%,
+  71% {
+    opacity: 0;
+  }
+  72%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes af-flick-b {
+  0%,
+  17% {
+    opacity: 0;
+  }
+  18%,
+  34% {
+    opacity: 1;
+  }
+  35%,
+  59% {
+    opacity: 0;
+  }
+  60%,
+  71% {
+    opacity: 1;
+  }
+  72%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes af-climb {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  18%,
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-30px);
+  }
+}
+@keyframes af-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+@keyframes af-bob {
+  from {
+    transform: translateY(1.5px);
+  }
+  to {
+    transform: translateY(-2.5px);
+  }
+}
+@keyframes af-fill {
+  0% {
+    transform: scaleX(0.04);
+    opacity: 1;
+  }
+  70% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  76%,
+  88% {
+    opacity: 0.35;
+  }
+  82%,
+  94% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+@keyframes af-scroll {
+  to {
+    transform: translateY(6px);
+  }
+}
+@keyframes af-lock {
+  0% {
+    transform: scale(1.12);
+    opacity: 0.4;
+  }
+  32% {
+    transform: scale(0.97);
+    opacity: 1;
+  }
+  42% {
+    transform: scale(1.015);
+  }
+  52%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes af-out {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  20%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+@keyframes af-jitter {
+  0%,
+  38%,
+  52%,
+  80%,
+  86%,
+  100% {
+    transform: translate(0, 0);
+  }
+  40% {
+    transform: translate(-2.5px, 0);
+  }
+  43% {
+    transform: translate(2px, 0.6px);
+  }
+  46% {
+    transform: translate(-1px, 0);
+  }
+  49% {
+    transform: translate(3px, -0.4px);
+  }
+  82% {
+    transform: translate(1.5px, 0);
+  }
+  84% {
+    transform: translate(-2px, 0);
+  }
+}
+@keyframes af-glitchbar {
+  0%,
+  37%,
+  53%,
+  100% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  39% {
+    opacity: 1;
+    transform: translateX(-4px);
+  }
+  44% {
+    opacity: 0.9;
+    transform: translateX(3px);
+  }
+  49% {
+    opacity: 1;
+    transform: translateX(-1px);
+  }
+}
+@keyframes af-flicker {
+  0%,
+  60%,
+  63.5%,
+  67%,
+  100% {
+    opacity: 1;
+  }
+  61.5%,
+  66% {
+    opacity: 0.2;
+  }
+  64.5% {
+    opacity: 0.75;
+  }
+}
+@keyframes af-sweep {
+  to {
+    transform: translateY(150px);
+  }
+}
+@keyframes af-throb {
+  from {
+    transform: scale(0.88);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+@keyframes af-glow {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes af-press {
+  0%,
+  22%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  8% {
+    transform: translateY(1.5px) scale(0.94);
+  }
+}
+@keyframes af-stick {
+  0%,
+  100% {
+    transform: rotate(-10deg);
+  }
+  25% {
+    transform: rotate(12deg);
+  }
+  50% {
+    transform: rotate(-5deg);
+  }
+  75% {
+    transform: rotate(14deg);
+  }
+}
+@keyframes af-flutter {
+  from {
+    transform: rotate(-3deg);
+  }
+  to {
+    transform: rotate(3.5deg);
+  }
+}
+@keyframes af-confetti {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) rotate(0);
+  }
+  15%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(22px) rotate(320deg);
+  }
+}
+@keyframes af-drip {
+  0% {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.3);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(0) scale(1, 1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.85);
+  }
+}
+@keyframes af-pull {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(13px) scale(0.25);
+  }
+}
+@keyframes af-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  15% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  80%,
+  100% {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+@keyframes af-stretch {
+  from {
+    transform: scaleY(1);
+  }
+  to {
+    transform: scaleY(1.28);
+  }
+}
+@keyframes af-sheen {
+  0%,
+  55% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  62% {
+    opacity: 0.9;
+  }
+  90% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-24px);
+  }
+}
+@keyframes af-float {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  20%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-16px, -24px);
+  }
+}

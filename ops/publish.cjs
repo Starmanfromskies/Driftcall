@@ -1,8 +1,12 @@
 // Windows 10/11 includes tar.exe and the OpenSSH client. SSH handles credentials.
+// DRIFTCALL_DEPLOY_USER selects the SSH account. Hosts prepared for it use driftcall-deploy.
 const { spawn, execFileSync } = require('node:child_process')
 const path = require('node:path')
 const fs = require('node:fs')
 const { host } = require('../desktop/host.json')
+const user = process.env.DRIFTCALL_DEPLOY_USER || 'root'
+if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(user))
+  throw Error('DRIFTCALL_DEPLOY_USER is not a valid Linux user name')
 const root = path.resolve(__dirname, '..')
 process.chdir(root)
 function npm(args) {
@@ -48,7 +52,7 @@ const command = [
 const pack = spawn('tar', ['-cf', '-', '-C', dir, ...files, 'latest.json'], {
   stdio: ['ignore', 'pipe', 'inherit'],
 })
-const ssh = spawn('ssh', ['root@' + host, command], { stdio: ['pipe', 'inherit', 'inherit'] })
+const ssh = spawn('ssh', [user + '@' + host, command], { stdio: ['pipe', 'inherit', 'inherit'] })
 pack.stdout.pipe(ssh.stdin)
 ssh.stdin.on('error', () => pack.kill())
 ssh.once('close', (code) => {

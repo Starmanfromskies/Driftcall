@@ -35,22 +35,22 @@ import {
   X,
 } from 'lucide-react'
 import { voicePing } from './voicePing'
-import { setInputVolume, setMicBitrate } from './microphone'
-import { DeviceTests } from './DeviceTests'
+import { keyName, setInputVolume, setMicBitrate } from './microphone'
+import { VoiceSettingsForm } from './VoiceSettings'
 import Soundboard from './Soundboard'
-import { pictureBackground, setCameraBackground } from './cameraBackground'
+import { setCameraBackground } from './cameraBackground'
 import { Avatar, DisplayName } from './Avatar'
 import type { User, StreamQuality } from './model'
 import { StreamQualityFields } from './StreamQualityFields'
+import { motionController, sameStream, screenEncoding, streamPresets, streamValues } from './streamQuality'
 import {
-  motionController,
-  personalQuality,
-  sameStream,
-  screenEncoding,
-  sharpHD,
-  streamPresets,
-  streamValues,
-} from './streamQuality'
+  talkKey,
+  getPreferences,
+  savePreferences,
+  subscribePreferences,
+  type Preferences,
+} from './preferences'
+export { localStreamQuality } from './preferences'
 import './voice.css'
 
 type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
@@ -68,37 +68,13 @@ type Props = {
   onLeave: () => void
   onStatus: (status: VoiceStatus) => void
   onPing: (ms: number | null) => void
+  // Fetches a fresh LiveKit token for this channel. The join token expires after five minutes.
+  onReconnect?: () => void
   hidden: boolean
 }
 type Source = Awaited<ReturnType<typeof window.drift.sources>>[number]
 type VideoTrack = LocalVideoTrack | RemoteVideoTrack
 
-const defaults = {
-  input: '',
-  output: '',
-  inputVolume: 100,
-  outputVolume: 100,
-  camera: '',
-  background: '',
-  denoise: true,
-  pushToTalk: false,
-  ...streamValues(sharpHD),
-  streamVersion: 1,
-  systemAudio: false,
-}
-type Preferences = typeof defaults
-const settingsKey = 'driftcall.av'
-function getPreferences(): Preferences {
-  try {
-    const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}')
-    return { ...defaults, ...saved, ...personalQuality(saved), streamVersion: defaults.streamVersion }
-  } catch {
-    return defaults
-  }
-}
-export function localStreamQuality() {
-  return streamValues(getPreferences())
-}
 function message(e: unknown) {
   return e instanceof Error ? e.message : String(e)
 }
@@ -488,7 +464,9 @@ function Picker({
               onClick={() => setPrefs({ ...prefs, ...value })}
             >
               {name}
-              <small>{value.height}p · {value.fps} FPS</small>
+              <small>
+                {value.height}p · {value.fps} FPS
+              </small>
             </button>
           ))}
         </div>
@@ -523,223 +501,7 @@ function Picker({
   )
 }
 
-function Settings({
-  values,
-  close,
-  apply,
-}: {
-  values: Preferences
-  close: () => void
-  apply: (prefs: Preferences) => Promise<void>
-}) {
-  const [prefs, setPrefs] = useState(values)
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
-  const [custom, setCustom] = useState(values.background.startsWith('data:') ? values.background : '')
-  const imagePicker = useRef<HTMLInputElement>(null)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
-  const revision = useRef(0)
-  const load = useCallback(async () => {
-    const request = ++revision.current
-    try {
-      const available = await navigator.mediaDevices.enumerateDevices()
-      if (request === revision.current) setDevices(available)
-    } catch (e) {
-      if (request === revision.current) setError(message(e))
-    }
-  }, [])
-  useEffect(() => {
-    void load()
-    navigator.mediaDevices.addEventListener('devicechange', load)
-    return () => {
-      revision.current++
-      navigator.mediaDevices.removeEventListener('devicechange', load)
-    }
-  }, [load])
-  const menu = (key: 'input' | 'output' | 'camera', kind: MediaDeviceKind, name: string) => (
-    <label>
-      {name}
-      <select
-        aria-label={name}
-        value={prefs[key]}
-        onChange={(e) => setPrefs({ ...prefs, [key]: e.target.value })}
-      >
-        <option value="">System default</option>
-        {prefs[key] && !devices.some((d) => d.deviceId === prefs[key] && d.kind === kind) && (
-          <option value={prefs[key]} disabled>
-            Saved device unavailable
-          </option>
-        )}
-        {devices
-          .filter((d) => d.deviceId && d.kind === kind && d.deviceId !== 'default')
-          .map((d, i) => (
-            <option key={d.deviceId} value={d.deviceId}>
-              {d.label || name + ' ' + (i + 1)}
-            </option>
-          ))}
-      </select>
-    </label>
-  )
-  const level = (key: 'inputVolume' | 'outputVolume', label: string) => (
-    <label className="vc-level">
-      {label}
-      <span>{prefs[key]}%</span>
-      <input
-        type="range"
-        min="0"
-        max={key === 'inputVolume' ? 150 : 100}
-        value={prefs[key]}
-        aria-label={label}
-        onChange={(e) => setPrefs({ ...prefs, [key]: Number(e.currentTarget.value) })}
-      />
-    </label>
-  )
-  return (
-    <div
-      className="vc-shade"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) close()
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Voice and video settings"
-        className="vc-panel vc-settings"
-      >
-        <div className="vc-line">
-          <h2>Voice &amp; video</h2>
-          <button disabled={pending} title="Close" onClick={close}>
-            <X />
-          </button>
-        </div>
-        <div className="vc-device-grid">
-          {menu('input', 'audioinput', 'Microphone')}
-          {menu('output', 'audiooutput', 'Speakers')}
-          {level('inputVolume', 'Input volume')}
-          {level('outputVolume', 'Output volume')}
-        </div>
-        <DeviceTests
-          input={prefs.input}
-          output={prefs.output}
-          denoise={prefs.denoise}
-          inputVolume={prefs.inputVolume}
-          outputVolume={prefs.outputVolume}
-          refresh={load}
-        />
-        <div className="vc-device-grid">
-          {menu('camera', 'videoinput', 'Camera')}
-          <label>
-            Camera background
-            <div className="vc-camera-options">
-              <select
-                aria-label="Camera background"
-                value={prefs.background ? (prefs.background === 'blur' ? 'blur' : 'picture') : ''}
-                onChange={(e) => {
-                  if (e.target.value === 'picture' && !custom) imagePicker.current?.click()
-                  else
-                    setPrefs({ ...prefs, background: e.target.value === 'picture' ? custom : e.target.value })
-                }}
-              >
-                <option value="">None</option>
-                <option value="blur">Blur</option>
-                <option value="picture">{custom ? 'My image' : 'Choose image…'}</option>
-              </select>
-              <button
-                title="Choose background image"
-                type="button"
-                disabled={pending}
-                onClick={() => imagePicker.current?.click()}
-              >
-                {custom ? <img alt="Custom background" src={custom} /> : <MonitorUp />}
-              </button>
-            </div>
-          </label>
-        </div>
-        <input
-          hidden
-          ref={imagePicker}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          onChange={async (e) => {
-            const file = e.target.files?.[0]
-            if (!file) return
-            e.target.value = ''
-            setPending(true)
-            setError('')
-            try {
-              const image = await pictureBackground(file)
-              setCustom(image)
-              setPrefs((old) => ({ ...old, background: image }))
-            } catch {
-              setError('Could not read the selected background image.')
-            } finally {
-              setPending(false)
-            }
-          }}
-        />
-        <label className="vc-check">
-          <input
-            type="checkbox"
-            checked={prefs.denoise}
-            onChange={(e) => setPrefs({ ...prefs, denoise: e.target.checked })}
-          />
-          Noise suppression
-        </label>
-        <label className="vc-check">
-          <input
-            type="checkbox"
-            checked={prefs.pushToTalk}
-            onChange={(e) => setPrefs({ ...prefs, pushToTalk: e.target.checked })}
-          />
-          Push to talk
-        </label>
-        <p className="vc-help">Hold right Ctrl to speak while Driftcall has focus.</p>
-        {error && <p className="vc-error">{error}</p>}
-        <button
-          className="vc-primary"
-          disabled={pending}
-          onClick={async () => {
-            setPending(true)
-            try {
-              if (prefs.output && prefs.output !== values.output) await new Audio().setSinkId(prefs.output)
-              await apply(prefs)
-            } catch (e) {
-              setError(message(e))
-              setPending(false)
-            }
-          }}
-        >
-          {pending ? 'Applying…' : 'Apply changes'}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-export function StandaloneSettings({ onClose }: { onClose: () => void }) {
-  const [values] = useState(getPreferences)
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
-  }, [onClose])
-  return (
-    <section className="vc-call vc-standalone">
-      <Settings
-        values={values}
-        close={onClose}
-        apply={async (prefs) => {
-          localStorage.setItem(settingsKey, JSON.stringify(prefs))
-          onClose()
-        }}
-      />
-    </section>
-  )
-}
-
+// The fields the settings form edits. Stream quality and the push-to-talk key are kept as saved.
 export default function Voice({
   users,
   volumes,
@@ -754,11 +516,13 @@ export default function Voice({
   onLeave,
   onStatus,
   onPing,
+  onReconnect,
   hidden,
 }: Props) {
   const [room, setRoom] = useState<Room>()
   const [connection, setConnection] = useState(ConnectionState.Connecting)
   const [attempt, retry] = useState(0)
+  const [rejoining, setRejoining] = useState(false)
   const [, refresh] = useState(0)
   const [prefs, setPrefs] = useState(getPreferences)
   const [muted, setMuted] = useState(false)
@@ -776,6 +540,13 @@ export default function Voice({
   speakerUpdate.current = onSpeakers
   const bitRate = useRef(audioBitrate)
   bitRate.current = audioBitrate
+  // `saved` mirrors the stored preferences (also in `prefs`). `live` is what the call's devices use.
+  const saved = useRef(prefs)
+  const live = useRef(prefs)
+  const settingsJob = useRef<Promise<unknown>>(Promise.resolve())
+  // An outstanding device prompt must never publish a microphone after mute or leave.
+  const pendingMic = useRef<LocalAudioTrack | null>(null)
+  const micJob = useRef(Promise.resolve())
   const local = room?.localParticipant
   const connected = connection === ConnectionState.Connected
   const sharing = !!local?.isScreenShareEnabled
@@ -809,7 +580,14 @@ export default function Voice({
 
   useEffect(() => {
     let disposed = false
+    // A new token or retry starts from a clean call, as if the view had been mounted again.
+    // Device, mute and deafen choices carry over.
     const client = new Room({ adaptiveStream: false, dynacast: true })
+    pendingMic.current = null
+    micJob.current = Promise.resolve()
+    setRejoining(false)
+    setPanel(null)
+    setFocus(undefined)
     const update = () => {
       if (!disposed) refresh((count) => count + 1)
     }
@@ -883,13 +661,15 @@ export default function Voice({
     }
   }, [room, connected, onPing])
 
+  const pushKey = talkKey(prefs)
   useEffect(() => {
     if (!prefs.pushToTalk) return
     const down = (e: KeyboardEvent) => {
-      if (e.code === 'ControlRight') setPressed(true)
+      if (e.code === pushKey && !e.defaultPrevented && !document.querySelector('.st-form:focus-within'))
+        setPressed(true)
     }
     const up = (e: KeyboardEvent) => {
-      if (e.code === 'ControlRight') setPressed(false)
+      if (e.code === pushKey) setPressed(false)
     }
     const blur = () => setPressed(false)
     window.addEventListener('keydown', down)
@@ -901,11 +681,8 @@ export default function Voice({
       window.removeEventListener('blur', blur)
       setPressed(false)
     }
-  }, [prefs.pushToTalk])
+  }, [prefs.pushToTalk, pushKey])
 
-  // An outstanding device prompt must never publish a microphone after mute or leave.
-  const pendingMic = useRef<LocalAudioTrack | null>(null)
-  const micJob = useRef(Promise.resolve())
   useEffect(() => {
     if (!local || !room) return
     let cancelled = false
@@ -957,32 +734,81 @@ export default function Voice({
     }
   }, [local, room, enabled, connected, prefs.input, prefs.denoise, prefs.inputVolume])
 
-  function save(next: Preferences) {
-    setPrefs(next)
-    try {
-      localStorage.setItem(settingsKey, JSON.stringify(next))
-    } catch {
-      setProblem('Settings applied for this call only. Windows could not save your preferences.')
-    }
-  }
-  async function configure(next: Preferences) {
-    const mic = local?.getTrackPublication(Track.Source.Microphone)?.audioTrack
-    const webcam = local?.getTrackPublication(Track.Source.Camera)?.videoTrack
-    if (next.output !== prefs.output) await room?.switchActiveDevice('audiooutput', next.output)
-    if (mic && next.input !== prefs.input)
-      await room?.switchActiveDevice('audioinput', next.input || 'default', !!next.input)
-    if (mic && next.inputVolume !== prefs.inputVolume) await setInputVolume(mic, next.inputVolume)
-    if (mic && next.denoise !== prefs.denoise)
+  // Apply step: moves the call's live tracks from `old` to `next`. A microphone or camera that
+  // is not running yet starts with the saved values instead. Push to talk and speaker volume
+  // follow `prefs` directly.
+  async function applyDevices(old: Preferences, next: Preferences) {
+    if (!room) return
+    const self = room.localParticipant
+    const mic = self.getTrackPublication(Track.Source.Microphone)?.audioTrack
+    const webcam = self.getTrackPublication(Track.Source.Camera)?.videoTrack
+    if (next.output !== old.output) await room.switchActiveDevice('audiooutput', next.output)
+    if (mic && next.input !== old.input)
+      await room.switchActiveDevice('audioinput', next.input || 'default', !!next.input)
+    if (mic && next.inputVolume !== old.inputVolume) await setInputVolume(mic, next.inputVolume)
+    if (mic && next.denoise !== old.denoise)
       await mic.applyConstraints({
         noiseSuppression: next.denoise,
         echoCancellation: true,
         autoGainControl: true,
       })
-    if (webcam && prefs.camera !== next.camera) await webcam.setDeviceId(next.camera || 'default')
-    if (webcam && next.background !== prefs.background) await setCameraBackground(webcam, next.background)
-    save(next)
-    setPanel(null)
+    if (webcam && old.camera !== next.camera) await webcam.setDeviceId(next.camera || 'default')
+    if (webcam && next.background !== old.background) await setCameraBackground(webcam, next.background)
   }
+  const applyLive = useRef(applyDevices)
+  applyLive.current = applyDevices
+  // Device changes run one at a time, in the order they were saved.
+  function queue(job: () => Promise<void>) {
+    const run = settingsJob.current.then(job)
+    settingsJob.current = run.catch(() => {})
+    return run
+  }
+  // Save step. The change notification for our own save is recognised and ignored.
+  function save(next: Preferences) {
+    saved.current = next
+    setPrefs(next)
+    try {
+      savePreferences(next)
+    } catch {
+      setProblem('Settings applied for this call only. Windows could not save your preferences.')
+    }
+  }
+  // Changes saved elsewhere, such as the settings page, reach this call too.
+  useEffect(
+    () =>
+      subscribePreferences((next) => {
+        if (next === saved.current) return
+        saved.current = next
+        setPrefs(next)
+        queue(async () => {
+          // Skip to the newest saved values. An earlier failure is retried as part of the diff.
+          const target = saved.current
+          await applyLive.current(live.current, target)
+          live.current = target
+        }).catch((e) => setProblem('Could not switch to your new voice settings. ' + message(e)))
+      }),
+    [],
+  )
+  function configure(next: Preferences) {
+    return queue(async () => {
+      await applyLive.current(live.current, next)
+      live.current = next
+      save(next)
+      setPanel(null)
+    })
+  }
+  function reconnect() {
+    // The join token expires after five minutes, so a full reconnect needs a new one.
+    if (!onReconnect) return retry((n) => n + 1)
+    setRejoining(true)
+    onReconnect()
+  }
+  useEffect(() => {
+    if (!rejoining) return
+    // A new token replaces this room. If fetching it failed, allow another try.
+    const timer = window.setTimeout(() => setRejoining(false), 10000)
+    return () => clearTimeout(timer)
+  }, [rejoining])
   async function toggleCamera() {
     if (!local || !room || cameraBusy) return
     setCameraBusy(true)
@@ -1051,7 +877,8 @@ export default function Voice({
       } else if (systemAudio) {
         setProblem('Sharing video only. Windows did not supply system audio.')
       }
-      save(temporary ? { ...prefs, systemAudio } : options)
+      // Keep device changes saved elsewhere while the picker was open.
+      save({ ...saved.current, ...(temporary ? {} : streamValues(options)), systemAudio })
       setPanel(null)
     } finally {
       setShareBusy(false)
@@ -1082,6 +909,8 @@ export default function Voice({
   const toggleDeafen = useCallback(() => setDeafened((v) => !v), [])
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
+      // The settings page handles its own Escape.
+      if (e.defaultPrevented || document.querySelector('.st-page')) return
       if (!hidden && e.key === 'Escape' && !document.fullscreenElement && !shareBusy) {
         if (panel) setPanel(null)
         else setFocus('')
@@ -1178,7 +1007,11 @@ export default function Voice({
         <div className="vc-center">
           <Headphones size={38} />
           {connecting ? 'Joining voice…' : 'Voice disconnected'}
-          {disconnected && <button onClick={() => retry(attempt + 1)}>Reconnect</button>}
+          {disconnected && (
+            <button disabled={rejoining} onClick={reconnect}>
+              {rejoining ? 'Reconnecting…' : 'Reconnect'}
+            </button>
+          )}
         </div>
       ) : (
         <div
@@ -1245,14 +1078,14 @@ export default function Voice({
             ? 'Microphone muted'
             : pressed && micActive
               ? 'Speaking'
-              : 'Hold right Ctrl to talk'}
+              : 'Hold ' + keyName(pushKey) + ' to talk'}
         </div>
       )}
       {panel === 'picker' && (
         <Picker values={prefs} serverStream={serverStream} close={() => setPanel(null)} share={share} />
       )}
       {panel === 'settings' && !hidden && (
-        <Settings values={prefs} close={() => setPanel(null)} apply={configure} />
+        <VoiceSettingsForm values={prefs} close={() => setPanel(null)} apply={configure} />
       )}
       {room && local?.identity && !disconnected && !connecting && (
         <Soundboard

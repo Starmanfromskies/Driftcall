@@ -1,6 +1,12 @@
 const day = 86400000
 const premium = { decoration: 'royal', effect: 'eclipse', nameStyle: 'prism' }
 const media = ['avatar', 'banner', 'background']
+// Per member: unsaved uploads and the decoded size of every stored image.
+const UNSAVED_PICTURES = 12
+const UNSAVED_GRACE = 10 * 60000
+const PICTURE_BYTES = 64 * 1024 * 1024
+const unreferenced = `userId=? AND NOT EXISTS (SELECT 1 FROM profiles p WHERE p.userId=pictures.userId AND
+ pictures.id IN (json_extract(p.data,'$.avatar'),json_extract(p.data,'$.banner'),json_extract(p.data,'$.background')))`
 const schema = `
 CREATE TABLE IF NOT EXISTS profiles (
  userId INTEGER REFERENCES users, serverId INTEGER, data TEXT NOT NULL, PRIMARY KEY(userId,serverId)
@@ -89,7 +95,27 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       'Invalid image.',
     )
     const key = random(18)
-    run('INSERT INTO pictures VALUES(?,?,?,?)', key, me, Date.now(), data)
+    transaction(() => {
+      run(`DELETE FROM pictures WHERE ${unreferenced} AND created<?`, me, Date.now() - UNSAVED_GRACE)
+      requireValue(
+        get(`SELECT count(*) AS n FROM pictures WHERE ${unreferenced}`, me).n < UNSAVED_PICTURES,
+        'Save your profile before adding more images, or try again in 10 minutes.',
+        429,
+      )
+      // Both supported prefix lengths (22 and 23) give the same integer quartet
+      // count after subtracting 22. Deduct one decoded byte per padding character.
+      const stored = get(
+        `SELECT coalesce(sum(((octet_length(data)-22)/4)*3 - (2-length(rtrim(substr(data,-2),'=')))),0) AS n
+         FROM pictures WHERE userId=?`,
+        me,
+      ).n
+      requireValue(
+        stored + bytes.length <= PICTURE_BYTES,
+        'Your profile images are limited to 64 MiB in total. Remove images you no longer use first.',
+        413,
+      )
+      run('INSERT INTO pictures VALUES(?,?,?,?)', key, me, Date.now(), data)
+    })
     return { id: key }
   }
   function picture(me, body) {
@@ -136,6 +162,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       decoration: 24,
       nameStyle: 24,
       effect: 24,
+      scene: 24,
     })) {
       if (body[k] === undefined) continue
       const value = text(body[k], max, 0)

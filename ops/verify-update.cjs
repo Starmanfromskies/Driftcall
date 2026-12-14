@@ -17,19 +17,19 @@ async function run() {
   if (process.argv.includes('--download')) {
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'driftcall-verify-'))
     try {
-      const file = await updater.install(published, folder, n => {
+      const file = await updater.install(published, folder, (n) => {
         if (n % 20 === 0) console.log(n + '%')
       })
       assert.equal((await fs.stat(file)).size, published.size)
       await fs.unlink(file)
       console.log('Signed installer checksum matches')
     } finally {
-      await fs.rmdir(folder)
+      await fs.rm(folder, { recursive: true, force: true })
     }
   }
 }
 
-run().catch(error => {
+run().catch((error) => {
   console.error(error.message)
   process.exitCode = 1
 })

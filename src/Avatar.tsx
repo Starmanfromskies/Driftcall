@@ -1,8 +1,11 @@
+import { pauseOffscreen } from './cosmetics/motion'
 import { useRef, useSyncExternalStore, useState, type CSSProperties } from 'react'
 import { usePicture } from './pictures'
 import { AvatarFrame } from './AvatarFrame'
 import type { Look } from './model'
+import { shownNameStyle } from './cosmetics/names'
 import './avatar.css'
+import './cosmetics/names.css'
 
 const palette = ['#b5f369', '#9dd6fd', '#ffcf81', '#c9afff', '#ffada8', '#a2ede0']
 type Identity = Look & { id: number; displayName: string; vip?: boolean }
@@ -65,12 +68,15 @@ export function lightColor(value?: string) {
   )
 }
 
+// The name stays one text node so Persian and Arabic letters keep joining. Layered styles draw their
+// copies from `data-text` in pseudo-elements, which screen readers skip.
 export function DisplayName({ user }: { user: Identity }) {
-  const style = user.nameStyle === 'prism' && !user.vip ? '' : user.nameStyle
   return (
     <span
+      ref={user.nameStyle ? pauseOffscreen : undefined}
       className="dc-display"
-      data-style={style}
+      data-style={shownNameStyle(user.nameStyle, user.vip)}
+      data-text={user.displayName}
       style={{ '--dc-ink': lightColor(user.accent) } as CSSProperties}
       dir="auto"
     >

@@ -1,4 +1,9 @@
+import { pauseOffscreen } from './cosmetics/motion'
 import { useId, type CSSProperties } from 'react'
+import { Scene, hasScene } from './cosmetics/scenes'
+import { BannerOverlay, effects } from './cosmetics/effects'
+import { Picture } from './Avatar'
+import type { Look } from './model'
 
 export const themes = [
   ['Twilight', '#baafff', '#372a62'],
@@ -7,6 +12,36 @@ export const themes = [
   ['Blossom', '#ffb2da', '#682953'],
   ['Ember', '#ffbc87', '#733936'],
   ['Onyx', '#dae7f8', '#323644'],
+  ['Afterglow', '#ff84c8', '#381953'],
+  ['Ultraviolet', '#a890ff', '#221942'],
+  ['Ice circuit', '#6bfff9', '#14324f'],
+  ['Acid arcade', '#d2ff54', '#26351b'],
+  ['Laser red', '#ff827a', '#500e31'],
+  ['Solar flare', '#ffcb47', '#582a16'],
+  ['Starlight', '#ffe8ac', '#222643'],
+  ['Quasar', '#7fe1ff', '#372a76'],
+  ['Cosmic dust', '#ffa9b1', '#502761'],
+  ['Nebula', '#f695ff', '#252f63'],
+  ['Black hole', '#b4c6ff', '#11111e'],
+  ['Satellite', '#c5f6ff', '#384f69'],
+  ['Lagoon', '#62f7d1', '#0d4143'],
+  ['Jade dragon', '#83ffa7', '#14412e'],
+  ['Firefly', '#f5ef72', '#293d30'],
+  ['Midnight moss', '#c9e7a6', '#1d2626'],
+  ['Dewdrop', '#9de3d5', '#284751'],
+  ['Frost veil', '#daf5ff', '#34618c'],
+  ['Rose quartz', '#ffcddc', '#633944'],
+  ['Copper', '#ffb784', '#4b2417'],
+  ['Crimson', '#ff929e', '#601122'],
+  ['Honeycomb', '#ffdc89', '#66431d'],
+  ['Phoenix ash', '#ffab72', '#392632'],
+  ['Royal silk', '#ffe29b', '#4d1846'],
+  ['Cotton candy', '#ffbadf', '#484487'],
+  ['Lilac mist', '#e3ceff', '#584270'],
+  ['Watermelon', '#ff9bb2', '#14413f'],
+  ['Seashell', '#ffeee2', '#704857'],
+  ['Moonstone', '#f0efff', '#45445a'],
+  ['Blueprint', '#88bdff', '#162957'],
 ] as const
 
 // Every banner has its own paint IDs, even when several previews are visible.
@@ -97,9 +132,11 @@ export function Horizon() {
 }
 
 export function ProfileEffect({ effect }: { effect?: string }) {
-  if (!effect) return null
+  const entry = effects.find((item) => item.id === effect)
+  if (!entry?.id) return null
+  if (entry.group !== 'Classic') return <BannerOverlay id={entry.id} />
   return (
-    <div className="pc-effect" data-effect={effect} aria-hidden>
+    <div ref={pauseOffscreen} className="pc-effect" data-effect={effect} aria-hidden>
       {effect === 'eclipse' && <b />}
       {effect === 'aurora' ? (
         <b />
@@ -120,5 +157,23 @@ export function ProfileEffect({ effect }: { effect?: string }) {
         ))
       )}
     </div>
+  )
+}
+
+// The banner shown on profile cards and member menus: an uploaded image first,
+// then the chosen built-in scene, then the default horizon.
+export function ProfileBanner({ user }: { user: Look & { vip?: boolean } }) {
+  const effect = effects.find((item) => item.id === user.effect)
+  return (
+    <>
+      {user.banner ? (
+        <Picture picture={user.banner} className="pc-image" />
+      ) : user.scene && hasScene(user.scene) ? (
+        <Scene id={user.scene} />
+      ) : (
+        <Horizon />
+      )}
+      {(!effect?.vip || user.vip) && <ProfileEffect effect={user.effect} />}
+    </>
   )
 }

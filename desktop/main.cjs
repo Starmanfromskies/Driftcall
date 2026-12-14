@@ -18,6 +18,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto')
 const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
+const appSettings = require('./settings.cjs')
 const { host, pin } = require('./host.json')
 app.setName('Driftcall')
 app.on('window-all-closed', () => app.quit())
@@ -29,10 +30,14 @@ let win,
   selection,
   available = [],
   latest,
-  updating = false
+  updating = false,
+  settings = { ...appSettings.defaults }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', showWindow)
+  // A sign-in launch while Driftcall is already running leaves the window as it is.
+  app.on('second-instance', (_event, argv) => {
+    if (!appSettings.launchedHidden(argv)) showWindow()
+  })
   app.on('before-quit', () => {
     quitting = true
   })
@@ -55,7 +60,7 @@ function updateTray({ signedIn, inCall, channelName, muted, deafened, sharing } 
   }
   const status = ['Driftcall']
   if (signedIn && inCall) {
-    const channel = channelName.replace(/[\r\n]/g, ' ')
+    const channel = String(channelName ?? '').replace(/[\r\n]/g, ' ')
     status.push(channel, deafened ? 'Deafened' : muted ? 'Mic muted' : 'Mic on')
     if (sharing) status.push('Sharing screen')
     items.push(
@@ -77,7 +82,9 @@ function updateTray({ signedIn, inCall, channelName, muted, deafened, sharing } 
 async function start() {
   const folder = app.getPath('userData'),
     sessionFile = path.join(folder, 'account.bin'),
-    inviteFile = path.join(folder, 'owner-invite')
+    inviteFile = path.join(folder, 'owner-invite'),
+    settingsFile = path.join(folder, 'settings.json')
+  settings = appSettings.load(settingsFile)
   const ses = session.defaultSession
   await ses.setProxy({ mode: 'direct' })
   ses.setCertificateVerifyProc(({ hostname, certificate }, done) => {
@@ -124,9 +131,6 @@ async function start() {
   tray = new Tray(path.join(__dirname, 'icon.png'))
   tray.on('click', showWindow)
   updateTray()
-  ipcMain.on('tray-state', (event, state) => {
-    if (event.senderFrame === win.webContents.mainFrame) updateTray(state)
-  })
   // Windows can end the session without sending Electron's before-quit event.
   win.on('session-end', () => {
     quitting = true
@@ -134,14 +138,53 @@ async function start() {
   win.on('close', (event) => {
     if (quitting) return
     event.preventDefault()
-    win.hide()
+    if (settings.closeToTray) win.hide()
+    else app.quit()
   })
-  win.once('ready-to-show', () => win.show())
+  // A sign-in launch with --hidden stays in the tray until the user opens it.
+  const startHidden = appSettings.launchedHidden(process.argv)
+  win.once('ready-to-show', () => {
+    if (!startHidden) win.show()
+  })
+  // Only the app's own top-level page may use the desktop bridge.
+  const trusted = (event) => !win.isDestroyed() && event.senderFrame === win.webContents.mainFrame
   const handle = (name, fn) =>
     ipcMain.handle(name, (event, ...args) => {
-      if (event.senderFrame !== win.webContents.mainFrame) throw Error('Unknown window')
+      if (!trusted(event)) throw Error('Unknown window')
       return fn(...args)
     })
+  const on = (name, fn) =>
+    ipcMain.on(name, (event, ...args) => {
+      if (trusted(event)) fn(...args)
+    })
+  on('tray-state', (state) => updateTray(state && typeof state === 'object' ? state : {}))
+  const loginItem = (values) =>
+    appSettings.loginItem(values, {
+      packaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      execPath: process.execPath,
+    })
+  // Task Manager can disable the sign-in entry. Report what Windows will actually do.
+  const currentSettings = () => {
+    if (!settings.openAtLogin || process.platform !== 'win32') return { ...settings }
+    const { path: file, args } = loginItem(settings)
+    const login = app.getLoginItemSettings({ path: file, args })
+    return { ...settings, openAtLogin: login.executableWillLaunchAtLogin ?? login.openAtLogin }
+  }
+  handle('appSettings', currentSettings)
+  handle('setAppSettings', (changes) => {
+    const next = appSettings.merge(settings, changes)
+    const updateLogin = 'openAtLogin' in changes || 'startHidden' in changes
+    if (updateLogin) app.setLoginItemSettings(loginItem(next))
+    try {
+      appSettings.save(settingsFile, next)
+      settings = next
+    } catch (error) {
+      if (updateLogin) app.setLoginItemSettings(loginItem(settings))
+      throw error
+    }
+    return currentSettings()
+  })
   handle('init', () => {
     let invite = '',
       token = ''
@@ -214,13 +257,14 @@ async function start() {
     return latest ? { version: latest.version, size: latest.size } : null
   })
   handle('upgrade', async () => {
-    if (updating || !latest) return
+    if (updating || !latest) throw Error('Check for updates again.')
     updating = true
     try {
       const file = await updates.install(latest, app.getPath('temp'), (n) =>
         win.webContents.send('progress', n),
       )
-      const child = spawn(file, [], { detached: true, stdio: 'ignore', windowsHide: true })
+      // The compact updater and NSIS show their own progress and prompts, so keep them visible.
+      const child = spawn(file, [], { detached: true, stdio: 'ignore', windowsHide: false })
       await new Promise((resolve, reject) => {
         child.once('spawn', resolve)
         child.once('error', reject)
@@ -231,13 +275,13 @@ async function start() {
       updating = false
     }
   })
-  ipcMain.on('chrome', (_, what) => {
+  on('chrome', (what) => {
     if (what === 'min') win.minimize()
     if (what === 'max') win.isMaximized() ? win.unmaximize() : win.maximize()
     if (what === 'close') win.close()
   })
-  ipcMain.on('notify', (_, title, body) => {
-    if (win.isFocused()) return
+  on('notify', (title, body) => {
+    if (win.isFocused() || typeof title !== 'string' || typeof body !== 'string') return
     const note = new Notification({ title, body, icon: path.join(__dirname, 'icon.png') })
     note.on('click', showWindow)
     note.show()

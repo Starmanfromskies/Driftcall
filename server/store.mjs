@@ -3,12 +3,22 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { AccessToken } from 'livekit-server-sdk'
 import { customization } from './customization.mjs'
-import { unlink } from 'node:fs/promises'
+import { mkdir, statfs, unlink } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 
 const hashPassword = promisify(scrypt)
 const random = (n = 32) => randomBytes(n).toString('base64url')
 const digest = (token) => createHash('sha256').update(token).digest('hex')
+const MAX_FAILURES = 10
+const FAILURE_WINDOW = 15 * 60000
+// Byte limits come from the environment and are read on every upload.
+function byteLimit(value, fallback) {
+  const n = Number(value)
+  return value != null && value !== '' && Number.isSafeInteger(n) && n >= 0 && String(value).trim() !== ''
+    ? n
+    : fallback
+}
+const gigabytes = (n) => (n >= 1e9 ? `${Number((n / 1e9).toFixed(1))} GB` : `${Math.ceil(n / 1e6)} MB`)
 
 export class RequestError extends Error {
   constructor(message, status = 400) {
@@ -92,6 +102,15 @@ CREATE TABLE IF NOT EXISTS reactions (
   messageId INTEGER REFERENCES messages ON DELETE CASCADE,
   userId INTEGER REFERENCES users, emoji TEXT, PRIMARY KEY(messageId,userId,emoji)
 );
+-- Old installations have ordinary INTEGER PRIMARY KEY columns. Keep high-water
+-- marks across deletes without rebuilding the foreign keys of existing databases.
+CREATE TABLE IF NOT EXISTS id_counters (kind TEXT PRIMARY KEY, last INTEGER NOT NULL);
+INSERT OR IGNORE INTO id_counters VALUES ('server',0),('channel',0);
+UPDATE id_counters SET last=max(last,(SELECT coalesce(max(id),0) FROM servers)) WHERE kind='server';
+UPDATE id_counters SET last=max(last,(SELECT coalesce(max(id),0) FROM channels)) WHERE kind='channel';
+CREATE TABLE IF NOT EXISTS blocks (
+  userId INTEGER REFERENCES users, blockedId INTEGER REFERENCES users, PRIMARY KEY(userId,blockedId)
+);
 `
 const messageFields =
   'id,channelId,userId,text,createdAt,editedAt,pinned,replyTo,filename,coalesce(length(attachment),(SELECT size FROM large_files WHERE messageId=messages.id)) AS size'
@@ -99,6 +118,10 @@ const messageFields =
 export function createStore(config, events) {
   const db = new DatabaseSync(config.DB)
   db.exec(schema)
+  // SQLite lower() changes only ASCII letters. Search folds every script.
+  db.function('fold', { deterministic: true }, (value) =>
+    typeof value === 'string' ? value.toLowerCase() : value,
+  )
   const statements = new Map()
   function statement(sql) {
     if (!statements.has(sql)) statements.set(sql, db.prepare(sql))
@@ -127,15 +150,47 @@ export function createStore(config, events) {
     return get('SELECT hash,userId,expires FROM sessions WHERE hash=? AND expires>?', hash, Date.now())
   }
 
+  function nextId(kind) {
+    return get('UPDATE id_counters SET last=last+1 WHERE kind=? RETURNING last', kind).last
+  }
+  function createChannel(sid, name, type, a = null, b = null) {
+    const cid = nextId('channel')
+    run('INSERT INTO channels(id,serverId,name,type,a,b) VALUES(?,?,?,?,?,?)', cid, sid, name, type, a, b)
+    return cid
+  }
   function createServer(userId, name, invite = random(16)) {
-    const { lastInsertRowid: serverId } = run('INSERT INTO servers(name,invite) VALUES(?,?)', name, invite)
+    const serverId = nextId('server')
+    run('INSERT INTO servers(id,name,invite) VALUES(?,?,?)', serverId, name, invite)
     run("INSERT INTO members VALUES(?,?,'owner')", serverId, userId)
-    run(
-      "INSERT INTO channels(serverId,name,type) VALUES(?,'general','text'),(?,'Lounge','voice')",
-      serverId,
-      serverId,
-    )
+    createChannel(serverId, 'general', 'text')
+    createChannel(serverId, 'Lounge', 'voice')
     return serverId
+  }
+
+  // Password checks per username, whether or not the account exists. An attempt
+  // counts before hashing so parallel guesses cannot pass the limit together.
+  const failures = new Map()
+  function attempt(username) {
+    const key = username.toLowerCase()
+    const now = Date.now()
+    let record = failures.get(key)
+    if (!record || record.until <= now) {
+      if (failures.size >= 10000) for (const [k, r] of failures) if (r.until <= now) failures.delete(k)
+      failures.set(key, (record = { count: 0, until: now + FAILURE_WINDOW }))
+    }
+    if (record.count >= MAX_FAILURES) {
+      const minutes = Math.ceil((record.until - now) / 60000)
+      throw new RequestError(
+        `Too many failed sign-in attempts for this username. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+        429,
+      )
+    }
+    record.count++
+    return () => failures.delete(key)
+  }
+  async function checkPassword(user, password) {
+    const hash = await hashPassword(password, user?.salt ?? random(16), 64)
+    return !!user && timingSafeEqual(user.hash, hash)
   }
 
   async function login(body, registration) {
@@ -170,9 +225,16 @@ export function createStore(config, events) {
       })
       events.changed()
     } else {
+      const succeeded = attempt(username)
       const user = get('SELECT id,salt,hash FROM users WHERE username=?', username)
-      const hash = await hashPassword(password, user?.salt ?? random(16), 64)
-      requireValue(user && timingSafeEqual(user.hash, hash), 'Incorrect username or password.', 401)
+      // A concurrent password change may have invalidated this hash during scrypt.
+      requireValue(
+        (await checkPassword(user, password)) &&
+          get('SELECT 1 FROM users WHERE id=? AND salt=?', user.id, user.salt),
+        'Incorrect username or password.',
+        401,
+      )
+      succeeded()
       userId = user.id
     }
     const token = random()
@@ -206,6 +268,32 @@ export function createStore(config, events) {
     requireValue(result, 'You do not have access to this conversation.', 403)
     return result
   }
+  const blocked = (x, y) =>
+    !!get('SELECT 1 FROM blocks WHERE (userId=? AND blockedId=?) OR (userId=? AND blockedId=?)', x, y, y, x)
+  const blockedChannel = (c) => c.type === 'dm' && blocked(c.a, c.b)
+  // Media signaling for a direct call also stops while either side blocks the other.
+  function voiceAccess(uid, cid) {
+    const c = access(uid, cid)
+    if (c && c.type !== 'text' && !blockedChannel(c)) return c
+  }
+  const voiceChannels = (sid) =>
+    all("SELECT id FROM channels WHERE type='voice' AND serverId=?", sid).map((c) => c.id)
+  // Runs inside a transaction. Returns large attachment keys to remove after commit.
+  function purgeChannels(ids) {
+    const list = JSON.stringify(ids)
+    const messages = 'SELECT id FROM messages WHERE channelId IN (SELECT value FROM json_each(?))'
+    const keys = all(`SELECT storageKey FROM large_files WHERE messageId IN (${messages})`, list)
+    run(`DELETE FROM reactions WHERE messageId IN (${messages})`, list)
+    run(`DELETE FROM large_files WHERE messageId IN (${messages})`, list)
+    run('DELETE FROM messages WHERE channelId IN (SELECT value FROM json_each(?))', list)
+    run('DELETE FROM channel_settings WHERE channelId IN (SELECT value FROM json_each(?))', list)
+    run('DELETE FROM channels WHERE id IN (SELECT value FROM json_each(?))', list)
+    return keys.map((f) => f.storageKey)
+  }
+  async function removeFiles(keys) {
+    for (const key of keys)
+      await unlink(join(storage, key)).catch((e) => console.warn('Attachment cleanup', e.code))
+  }
 
   function state(me) {
     const servers = all(
@@ -214,7 +302,9 @@ export function createStore(config, events) {
       me,
     )
     const known = new Set([me])
+    const firstServer = get('SELECT min(id) AS id FROM servers').id
     for (const server of servers) {
+      if (server.id === firstServer) server.protected = true
       const quality = get('SELECT audioBitrate,stream FROM server_quality WHERE serverId=?', server.id)
       server.quality = {
         audioBitrate: quality?.audioBitrate ?? 64,
@@ -234,7 +324,10 @@ export function createStore(config, events) {
       me,
       me,
     )
-    for (const dm of dms) known.add(dm.userId)
+    for (const dm of dms) {
+      known.add(dm.userId)
+      if (blocked(me, dm.userId)) dm.readOnly = true
+    }
     const friends = [],
       incoming = [],
       outgoing = []
@@ -244,6 +337,10 @@ export function createStore(config, events) {
       const list = sender === null ? friends : sender === me ? outgoing : incoming
       list.push(uid)
     }
+    const blocks = all('SELECT blockedId FROM blocks WHERE userId=? ORDER BY blockedId', me).map(
+      (r) => r.blockedId,
+    )
+    for (const uid of blocks) known.add(uid)
     const users = [...known].map((uid) => {
       const user = get('SELECT id,username,displayName,status FROM users WHERE id=?', uid)
       const { online, voice } = events.presence(uid)
@@ -258,40 +355,55 @@ export function createStore(config, events) {
         ...(visible && voice),
       }
     })
-    return looks.decorate(me, { me, users, servers, dms, friends, incoming, outgoing })
+    return looks.decorate(me, { me, users, servers, dms, friends, incoming, outgoing, blocked: blocks })
   }
 
-  function expandMessage({ filename, size, pinned, ...row }) {
-    const reacts = new Map()
-    for (const { emoji, userId } of all('SELECT emoji,userId FROM reactions WHERE messageId=?', row.id)) {
-      if (!reacts.has(emoji)) reacts.set(emoji, [])
-      reacts.get(emoji).push(userId)
-    }
-    const reactions = [...reacts].map(([emoji, userIds]) => ({ emoji, userIds }))
-    return { ...row, pinned: !!pinned, reactions, file: filename ? { name: filename, size } : null }
+  // One reaction query per page. Within a message the order matches the
+  // earlier per-message lookup: by user, then emoji.
+  function expandMessages(rows) {
+    const reacts = new Map(rows.map((row) => [row.id, new Map()]))
+    if (rows.length)
+      for (const { messageId, emoji, userId } of all(
+        `SELECT messageId,emoji,userId FROM reactions WHERE messageId IN (SELECT value FROM json_each(?))
+         ORDER BY messageId,userId,emoji`,
+        JSON.stringify(rows.map((row) => row.id)),
+      )) {
+        const list = reacts.get(messageId)
+        if (!list.has(emoji)) list.set(emoji, [])
+        list.get(emoji).push(userId)
+      }
+    return rows.map(({ filename, size, pinned, ...row }) => ({
+      ...row,
+      pinned: !!pinned,
+      reactions: [...reacts.get(row.id)].map(([emoji, userIds]) => ({ emoji, userIds })),
+      file: filename ? { name: filename, size } : null,
+    }))
   }
   function history(me, body) {
     const cid = channel(me, body.channelId).id
     const filter = text(body.search ?? '', 4000, 0)
+    const needle = filter.toLowerCase()
     const order = body.after ? 'ASC' : 'DESC'
     const rows = all(
       `SELECT ${messageFields} FROM messages
       WHERE channelId=? AND id<? AND id>? AND pinned>=?
-      AND (?='' OR instr(lower(text),lower(?)) OR instr(lower(filename),lower(?)))
+      AND (?='' OR instr(fold(text),?) OR instr(fold(filename),?))
       ORDER BY id ${order} LIMIT 100`,
       cid,
       body.before ? id(body.before) : Number.MAX_SAFE_INTEGER,
       body.after ? id(body.after) : 0,
       body.pinned ? 1 : 0,
       filter,
-      filter,
-      filter,
+      needle,
+      needle,
     )
     if (!body.after) rows.reverse()
-    return { messages: rows.map(expandMessage) }
+    return { messages: expandMessages(rows) }
   }
   function send(me, body, large) {
-    const cid = channel(me, body.channelId).id
+    const c = channel(me, body.channelId)
+    requireValue(!blockedChannel(c), 'You cannot message this user.', 403)
+    const cid = c.id
     const value = text(body.text ?? '', 4000, body.file ? 0 : 1)
     const reply = body.replyTo == null ? null : id(body.replyTo)
     if (reply)
@@ -329,13 +441,53 @@ export function createStore(config, events) {
       return mid
     })
     events.message(cid, me, mid, 'send')
-    return { message: expandMessage(get(`SELECT ${messageFields} FROM messages WHERE id=?`, mid)) }
+    return { message: expandMessages([get(`SELECT ${messageFields} FROM messages WHERE id=?`, mid)])[0] }
+  }
+  // Checked before a large upload streams to disk. The returned function
+  // releases the reservation once the upload has been stored or refused.
+  const uploading = new Map()
+  let uploadingTotal = 0
+  async function reserveUpload(uid, cid, size) {
+    const c = access(uid, cid)
+    requireValue(c, 'Conversation unavailable.', 403)
+    requireValue(!blockedChannel(c), 'You cannot message this user.', 403)
+    await mkdir(storage, { recursive: true })
+    const { bavail, bsize } = await statfs(storage)
+    const quota = byteLimit(config.USER_QUOTA_BYTES, 10e9)
+    const used =
+      get(
+        'SELECT coalesce(sum(f.size),0) AS n FROM large_files f JOIN messages m ON m.id=f.messageId WHERE m.userId=?',
+        uid,
+      ).n + (uploading.get(uid) ?? 0)
+    requireValue(
+      used + size <= quota,
+      `Large files you share are limited to ${gigabytes(quota)} in total. Delete some of your large files and try again.`,
+      413,
+    )
+    requireValue(
+      Number(bavail) * Number(bsize) - uploadingTotal - size >= byteLimit(config.MIN_FREE_BYTES, 2e9),
+      'The server is running low on storage space. Try a smaller file or try again later.',
+      507,
+    )
+    uploading.set(uid, (uploading.get(uid) ?? 0) + size)
+    uploadingTotal += size
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const left = uploading.get(uid) - size
+      if (left > 0) uploading.set(uid, left)
+      else uploading.delete(uid)
+      uploadingTotal -= size
+    }
   }
   async function messageAction(me, action, body) {
     const mid = id(body.messageId)
     const row = get('SELECT userId,channelId,filename FROM messages WHERE id=?', mid)
     requireValue(row, 'Message not found.', 404)
     const c = channel(me, row.channelId)
+    if (action !== 'file' && action !== 'delete')
+      requireValue(!blockedChannel(c), 'This conversation is read-only.', 403)
     switch (action) {
       case 'file': {
         requireValue(row.filename, 'No attachment.', 404)
@@ -354,7 +506,14 @@ export function createStore(config, events) {
           me,
           emoji,
         )
-        if (!removed.changes) run('INSERT INTO reactions VALUES(?,?,?)', mid, me, emoji)
+        if (!removed.changes) {
+          requireValue(
+            get('SELECT 1 FROM reactions WHERE messageId=? AND emoji=?', mid, emoji) ||
+              get('SELECT count(DISTINCT emoji) AS n FROM reactions WHERE messageId=?', mid).n < 20,
+            'A message can show up to 20 different reactions.',
+          )
+          run('INSERT INTO reactions VALUES(?,?,?)', mid, me, emoji)
+        }
         break
       }
       case 'edit':
@@ -370,10 +529,7 @@ export function createStore(config, events) {
         if (row.userId !== me) admin(me, c.serverId)
         const file = get('SELECT storageKey FROM large_files WHERE messageId=?', mid)
         run('DELETE FROM messages WHERE id=?', mid)
-        if (file)
-          await unlink(join(storage, file.storageKey)).catch((e) =>
-            console.warn('Attachment cleanup', e.code),
-          )
+        if (file) await removeFiles([file.storageKey])
         break
       }
     }
@@ -388,6 +544,46 @@ export function createStore(config, events) {
         run('DELETE FROM sessions WHERE hash=?', session.hash)
         events.logout(session.hash)
         return
+      case 'logoutAll': {
+        const hashes = transaction(() => {
+          const rows = all('SELECT hash FROM sessions WHERE userId=?', me)
+          run('DELETE FROM sessions WHERE userId=?', me)
+          return rows
+        })
+        for (const { hash } of hashes) events.logout(hash)
+        return
+      }
+      case 'password': {
+        // 403, not 401: the client treats 401 as an expired session.
+        const { current, next } = body
+        requireValue(typeof current === 'string' && current.length <= 256 && typeof next === 'string')
+        requireValue(next.length >= 8 && next.length <= 256, 'Use 8–256 password characters.')
+        const user = get('SELECT username,salt,hash FROM users WHERE id=?', me)
+        const succeeded = attempt(user.username)
+        requireValue(await checkPassword(user, current), 'Incorrect current password.', 403)
+        succeeded()
+        const salt = random(16)
+        const hash = await hashPassword(next, salt, 64)
+        const others = transaction(() => {
+          // The session may have ended while the new password was hashed.
+          requireValue(
+            get('SELECT 1 FROM sessions WHERE hash=? AND expires>?', session.hash, Date.now()),
+            'Please sign in again.',
+            401,
+          )
+          requireValue(
+            get('SELECT 1 FROM users WHERE id=? AND salt=?', me, user.salt),
+            'Your password has already changed. Try again.',
+            409,
+          )
+          run('UPDATE users SET salt=?,hash=? WHERE id=?', salt, hash, me)
+          const rows = all('SELECT hash FROM sessions WHERE userId=? AND hash!=?', me, session.hash)
+          run('DELETE FROM sessions WHERE userId=? AND hash!=?', me, session.hash)
+          return rows
+        })
+        for (const row of others) events.logout(row.hash)
+        return
+      }
       case 'state':
         return state(me)
       case 'uploadPicture':
@@ -444,12 +640,7 @@ export function createStore(config, events) {
         const sid = id(body.serverId)
         admin(me, sid)
         requireValue(body.type === 'text' || body.type === 'voice')
-        result.channelId = run(
-          'INSERT INTO channels(serverId,name,type) VALUES(?,?,?)',
-          sid,
-          text(body.name),
-          body.type,
-        ).lastInsertRowid
+        result.channelId = createChannel(sid, text(body.name), body.type)
         break
       }
       case 'editChannel': {
@@ -476,6 +667,68 @@ export function createStore(config, events) {
         })
         break
       }
+      case 'deleteChannel': {
+        const c = channel(me, body.channelId)
+        requireValue(c.type !== 'dm', 'Direct messages cannot be deleted.')
+        admin(me, c.serverId)
+        const keys = transaction(() => {
+          if (c.type === 'text')
+            requireValue(
+              get("SELECT count(*) AS n FROM channels WHERE serverId=? AND type='text'", c.serverId).n > 1,
+              'A server needs at least one text channel.',
+            )
+          return purgeChannels([c.id])
+        })
+        if (c.type === 'voice') events.closeRooms([c.id])
+        await removeFiles(keys)
+        break
+      }
+      case 'deleteServer': {
+        const sid = id(body.serverId)
+        requireValue(member(me, sid) === 'owner', 'Only the server owner can delete this server.', 403)
+        requireValue(
+          get('SELECT min(id) AS id FROM servers').id !== sid,
+          'The first server cannot be deleted.',
+          403,
+        )
+        const voices = voiceChannels(sid)
+        const keys = transaction(() => {
+          const keys = purgeChannels(all('SELECT id FROM channels WHERE serverId=?', sid).map((c) => c.id))
+          run('DELETE FROM boosts WHERE serverId=?', sid)
+          run('DELETE FROM profiles WHERE serverId=?', sid)
+          run('DELETE FROM members WHERE serverId=?', sid)
+          run('DELETE FROM server_quality WHERE serverId=?', sid)
+          run('DELETE FROM servers WHERE id=?', sid)
+          return keys
+        })
+        events.closeRooms(voices)
+        await removeFiles(keys)
+        break
+      }
+      case 'transfer': {
+        const sid = id(body.serverId),
+          uid = id(body.userId)
+        requireValue(member(me, sid) === 'owner', 'Only the server owner can transfer ownership.', 403)
+        requireValue(uid !== me && member(uid, sid), 'Choose a member of this server.')
+        transaction(() => {
+          run("UPDATE members SET role='owner' WHERE serverId=? AND userId=?", sid, uid)
+          run("UPDATE members SET role='admin' WHERE serverId=? AND userId=?", sid, me)
+        })
+        break
+      }
+      case 'leave': {
+        const sid = id(body.serverId)
+        const role = member(me, sid)
+        requireValue(role, 'You are not a member of this server.', 403)
+        requireValue(role !== 'owner', 'Transfer ownership or delete the server first.', 403)
+        transaction(() => {
+          run('DELETE FROM boosts WHERE serverId=? AND userId=?', sid, me)
+          run('DELETE FROM profiles WHERE serverId=? AND userId=?', sid, me)
+          run('DELETE FROM members WHERE serverId=? AND userId=?', sid, me)
+        })
+        events.kick(me, voiceChannels(sid))
+        break
+      }
       case 'role':
       case 'kick': {
         const sid = id(body.serverId),
@@ -496,16 +749,32 @@ export function createStore(config, events) {
             run('DELETE FROM profiles WHERE serverId=? AND userId=?', sid, uid)
             run('UPDATE servers SET invite=? WHERE id=?', random(16), sid)
           })
-          events.kick(
-            uid,
-            all("SELECT id FROM channels WHERE type='voice' AND serverId=?", sid).map((c) => c.id),
-          )
+          events.kick(uid, voiceChannels(sid))
         }
+        break
+      }
+      case 'block': {
+        const uid = id(body.userId)
+        requireValue(typeof body.block === 'boolean')
+        requireValue(uid !== me && get('SELECT id FROM users WHERE id=?', uid), 'Choose another user.')
+        const a = Math.min(me, uid),
+          b = Math.max(me, uid)
+        if (!body.block) {
+          run('DELETE FROM blocks WHERE userId=? AND blockedId=?', me, uid)
+          break
+        }
+        transaction(() => {
+          run('INSERT OR IGNORE INTO blocks VALUES(?,?)', me, uid)
+          run('DELETE FROM friends WHERE a=? AND b=?', a, b)
+        })
+        const dm = get("SELECT id FROM channels WHERE type='dm' AND a=? AND b=?", a, b)
+        if (dm) events.closeRooms([dm.id])
         break
       }
       case 'friend': {
         const user = get('SELECT id FROM users WHERE username=?', text(body.username, 32))
         requireValue(user && user.id !== me, 'Enter another account’s username.')
+        requireValue(!blocked(me, user.id), 'You cannot add this user.', 403)
         const a = Math.min(me, user.id),
           b = Math.max(me, user.id)
         run(
@@ -529,6 +798,7 @@ export function createStore(config, events) {
         requireValue(a !== b)
         const existing = get('SELECT id FROM channels WHERE a=? AND b=?', a, b)
         if (existing) return { channelId: existing.id }
+        requireValue(!blocked(a, b), 'You cannot message this user.', 403)
         requireValue(
           get('SELECT 1 FROM friends WHERE a=? AND b=? AND sender IS NULL', a, b) ||
             get(
@@ -539,11 +809,7 @@ export function createStore(config, events) {
           'Add this user as a friend first.',
           403,
         )
-        result.channelId = run(
-          "INSERT INTO channels(name,type,a,b) VALUES('','dm',?,?)",
-          a,
-          b,
-        ).lastInsertRowid
+        result.channelId = createChannel(null, '', 'dm', a, b)
         break
       }
       case 'messages':
@@ -559,6 +825,7 @@ export function createStore(config, events) {
       case 'voice': {
         const c = channel(me, body.channelId)
         requireValue(c.type !== 'text', 'Select a voice channel.')
+        requireValue(!blockedChannel(c), 'You cannot call this user.', 403)
         const { displayName } = get('SELECT displayName FROM users WHERE id=?', me)
         const token = new AccessToken(config.LK_KEY, config.LK_SECRET, {
           identity: String(me),
@@ -583,5 +850,17 @@ export function createStore(config, events) {
     channel(me, file.channelId)
     return { size: file.size, path: join(storage, file.storageKey) }
   }
-  return { login, authenticate, api, access, storage, download, send, close: () => db.close() }
+  return {
+    login,
+    authenticate,
+    api,
+    access,
+    voiceAccess,
+    blockedChannel,
+    storage,
+    reserveUpload,
+    download,
+    send,
+    close: () => db.close(),
+  }
 }

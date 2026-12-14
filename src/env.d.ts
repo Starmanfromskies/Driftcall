@@ -4,6 +4,7 @@ type TenorEvent = { id: string } & (
   | { status: 'preview'; bytes: Uint8Array<ArrayBuffer>; name: string; link: string }
   | { status: 'failed' | 'error'; message: string }
 )
+type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
 interface Window {
   drift: {
     tenor(
@@ -40,5 +41,7 @@ interface Window {
       cb: (action: 'mute' | 'deafen' | 'leave' | 'stop-share' | 'show-call' | 'settings') => void,
     ): () => void
     notify(title: string, body: string): void
+    appSettings(): Promise<AppSettings>
+    setAppSettings(changes: Partial<AppSettings>): Promise<AppSettings>
   }
 }

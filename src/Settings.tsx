@@ -1,0 +1,1122 @@
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
+import {
+  AppWindow,
+  AtSign,
+  AudioLines,
+  Bell,
+  BellOff,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Hash,
+  IdCard,
+  Info,
+  Keyboard,
+  LogOut,
+  Mic,
+  Palette,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  UserRound,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import { api } from './api'
+import { Avatar, DisplayName, lightColor } from './Avatar'
+import { AppearancePage, type useAppearance } from './Appearance'
+import type { State, User } from './model'
+import {
+  defaults,
+  getPreferences,
+  keyName,
+  savePreferences,
+  subscribePreferences,
+  type Preferences,
+} from './preferences'
+import { ProfileBanner, themes as profileThemes } from './ProfileArt'
+import { checkForUpdates, installEndsCall, installUpdate, megabytes, useInCall, useUpdates } from './updates'
+import { VoiceSettingsForm } from './VoiceSettings'
+import './settings.css'
+
+export type SettingsSection =
+  'account' | 'profile' | 'appearance' | 'voice' | 'notifications' | 'keybinds' | 'privacy' | 'app' | 'about'
+export type SettingsPageProps = {
+  state: State
+  me: User
+  appearance: ReturnType<typeof useAppearance>
+  section?: SettingsSection
+  onClose: () => void
+  onEditProfile: () => void
+  onLogout: () => void
+  refresh: () => Promise<void>
+}
+
+type Entry = { id: SettingsSection; label: string; icon: LucideIcon; blurb: string }
+const groups: { title: string; items: Entry[] }[] = [
+  {
+    title: 'User',
+    items: [
+      {
+        id: 'account',
+        label: 'My account',
+        icon: UserRound,
+        blurb: 'Your sign-in details, password and sessions.',
+      },
+      { id: 'profile', label: 'Profile', icon: IdCard, blurb: 'How other people see you across Driftcall.' },
+      { id: 'privacy', label: 'Privacy & safety', icon: ShieldCheck, blurb: 'People you have blocked.' },
+    ],
+  },
+  {
+    title: 'App',
+    items: [
+      {
+        id: 'appearance',
+        label: 'Appearance',
+        icon: Palette,
+        blurb: 'Colors and the window icon on this PC.',
+      },
+      {
+        id: 'voice',
+        label: 'Voice & video',
+        icon: Mic,
+        blurb: 'Microphone, speakers, camera and noise suppression on this PC.',
+      },
+      {
+        id: 'notifications',
+        label: 'Notifications',
+        icon: Bell,
+        blurb: 'Desktop alerts for messages and calls.',
+      },
+      {
+        id: 'keybinds',
+        label: 'Keybinds',
+        icon: Keyboard,
+        blurb: 'Push to talk and the key you hold to speak.',
+      },
+    ],
+  },
+  {
+    title: 'Desktop',
+    items: [
+      { id: 'app', label: 'Windows', icon: AppWindow, blurb: 'How Driftcall starts and closes on this PC.' },
+      { id: 'about', label: 'About', icon: Info, blurb: 'Version, updates and release notes.' },
+    ],
+  },
+]
+const entries = groups.flatMap((g) => g.items)
+const releases = 'https://github.com/Starmanfromskies/Driftcall/releases'
+const focusable =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), ' +
+  'textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+
+// Old servers answer new actions with "Unknown action." Explain that instead.
+function failure(error: unknown, task: string) {
+  const text = (error as Error)?.message || 'Request failed. Please try again.'
+  return /unknown (action|route)/i.test(text)
+    ? 'Update the Driftcall server to ' + task + ' from the app.'
+    : text
+}
+
+export default function SettingsPage(props: SettingsPageProps) {
+  const { state, me, appearance } = props
+  const [section, setSection] = useState<SettingsSection>(props.section ?? 'account')
+  const { version } = useUpdates()
+  const root = useRef<HTMLDivElement>(null)
+  const main = useRef<HTMLDivElement>(null)
+  const close = useRef(props.onClose)
+  close.current = props.onClose
+  const titleId = useId()
+  const current = entries.find((e) => e.id === section) ?? entries[0]
+
+  useEffect(() => {
+    if (props.section) setSection(props.section)
+  }, [props.section])
+
+  useEffect(() => {
+    main.current?.scrollTo({ top: 0 })
+  }, [section])
+
+  // Start on the chosen section and give focus back to whatever opened the page.
+  useLayoutEffect(() => {
+    const page = root.current
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    page?.querySelector<HTMLElement>('.st-tab[aria-current="page"]')?.focus({ preventScroll: true })
+    return () => {
+      const active = document.activeElement
+      const lost = !active || active === document.body || !!page?.contains(active)
+      if (lost && opener?.isConnected && !page?.contains(opener)) opener.focus({ preventScroll: true })
+    }
+  }, [])
+
+  // Escape closes the page unless a dialog above it should handle the key first.
+  useEffect(() => {
+    function escape(e: KeyboardEvent) {
+      const page = root.current
+      if (e.key !== 'Escape' || e.defaultPrevented || !page) return
+      const above = document.querySelectorAll('dialog[open], .backdrop, .update-confirm')
+      if ([...above].some((layer) => !layer.contains(page))) return
+      e.preventDefault()
+      close.current()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [])
+
+  // Keep Tab inside the page. The title bar above stays usable with the mouse.
+  function trap(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.key !== 'Tab' || !root.current) return
+    const items = [...root.current.querySelectorAll<HTMLElement>(focusable)].filter(
+      (el) => el.getClientRects().length > 0,
+    )
+    if (!items.length) return
+    const first = items[0],
+      last = items[items.length - 1]
+    const active = document.activeElement
+    if (e.shiftKey && (active === first || !root.current.contains(active))) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
+  // Up and down arrows, Home and End move between sections in the navigation.
+  function moveFocus(e: ReactKeyboardEvent<HTMLElement>) {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+    const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('.st-tab')]
+    const index = tabs.indexOf(document.activeElement as HTMLButtonElement)
+    if (index < 0) return
+    e.preventDefault()
+    const next =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? tabs.length - 1
+          : (index + (e.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length
+    tabs[next].focus()
+  }
+
+  return (
+    <div
+      className="st-page"
+      ref={root}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onKeyDown={trap}
+    >
+      <nav className="st-nav" aria-label="Settings sections" onKeyDown={moveFocus}>
+        <h1 id={titleId}>Settings</h1>
+        {groups.map((group) => (
+          <div className="st-group" role="group" aria-label={group.title} key={group.title}>
+            <h4 aria-hidden>{group.title}</h4>
+            {group.items.map(({ id, label, icon: Icon }) => (
+              <button
+                type="button"
+                key={id}
+                className="st-tab"
+                aria-current={id === section ? 'page' : undefined}
+                onClick={() => setSection(id)}
+              >
+                <Icon size={17} />
+                {label}
+              </button>
+            ))}
+          </div>
+        ))}
+        <small className="st-nav-foot">Driftcall{version && ' ' + version}</small>
+      </nav>
+      <div className="st-main" ref={main}>
+        <div className="st-content" key={section}>
+          <header className="st-head">
+            <h2>{current.label}</h2>
+            <p>{current.blurb}</p>
+          </header>
+          {section === 'account' && (
+            <AccountSection me={me} onLogout={props.onLogout} onEditProfile={props.onEditProfile} />
+          )}
+          {section === 'profile' && <ProfileSection me={me} onEditProfile={props.onEditProfile} />}
+          {section === 'privacy' && <PrivacySection state={state} refresh={props.refresh} />}
+          {section === 'appearance' && <AppearancePage {...appearance} />}
+          {section === 'voice' && <VoiceSection />}
+          {section === 'notifications' && <NotificationsSection state={state} me={me} />}
+          {section === 'keybinds' && <KeybindsSection />}
+          {section === 'app' && <WindowsSection />}
+          {section === 'about' && <AboutSection />}
+        </div>
+      </div>
+      <button
+        type="button"
+        className="st-close"
+        aria-label="Close settings"
+        title="Close settings (Esc)"
+        onClick={() => close.current()}
+      >
+        <X />
+        <span aria-hidden>Esc</span>
+      </button>
+    </div>
+  )
+}
+
+function Card({
+  title,
+  aside,
+  children,
+  className,
+}: {
+  title?: string
+  aside?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section className={className ? 'st-card ' + className : 'st-card'}>
+      {(title || aside) && (
+        <header className="st-card-head">
+          {title && <h3>{title}</h3>}
+          {aside}
+        </header>
+      )}
+      {children}
+    </section>
+  )
+}
+
+function Row({ title, detail, children }: { title: ReactNode; detail?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="st-row">
+      <div className="st-row-text">
+        <b>{title}</b>
+        {detail && <small>{detail}</small>}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function Switch({
+  checked,
+  onChange,
+  disabled,
+  label,
+  id,
+  describedBy,
+}: {
+  checked: boolean
+  onChange: (value: boolean) => void
+  disabled?: boolean
+  label?: string
+  id?: string
+  describedBy?: string
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      id={id}
+      className="st-switch"
+      aria-checked={checked}
+      aria-label={label}
+      aria-describedby={describedBy}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+    >
+      <i />
+    </button>
+  )
+}
+
+function Toggle({
+  title,
+  detail,
+  checked,
+  onChange,
+  disabled,
+}: {
+  title: string
+  detail?: string
+  checked: boolean
+  onChange: (value: boolean) => void
+  disabled?: boolean
+}) {
+  const id = useId()
+  return (
+    <div className="st-row">
+      <div className="st-row-text">
+        <label htmlFor={id}>{title}</label>
+        {detail && <small id={id + 'detail'}>{detail}</small>}
+      </div>
+      <Switch
+        id={id}
+        checked={checked}
+        onChange={onChange}
+        disabled={disabled}
+        describedBy={detail && id + 'detail'}
+      />
+    </div>
+  )
+}
+
+function Note({ tone, children }: { tone?: 'error' | 'ok'; children: ReactNode }) {
+  return (
+    <p className={tone ? 'st-note ' + tone : 'st-note'} role={tone === 'error' ? 'alert' : 'status'}>
+      {children}
+    </p>
+  )
+}
+
+function AccountSection({
+  me,
+  onLogout,
+  onEditProfile,
+}: {
+  me: User
+  onLogout: () => void
+  onEditProfile: () => void
+}) {
+  return (
+    <>
+      <section className="st-card st-identity">
+        <Avatar user={me} size={64} />
+        <div>
+          <b>
+            <DisplayName user={me} />
+          </b>
+          <small>@{me.username}</small>
+        </div>
+        <button type="button" className="st-button" onClick={onEditProfile}>
+          <Pencil size={15} />
+          Edit profile
+        </button>
+      </section>
+      <Card>
+        <dl className="st-facts">
+          <div>
+            <dt>Display name</dt>
+            <dd dir="auto">{me.displayName}</dd>
+          </div>
+          <div>
+            <dt>Username</dt>
+            <dd>{me.username}</dd>
+          </div>
+        </dl>
+      </Card>
+      <PasswordForm />
+      <Sessions onLogout={onLogout} />
+    </>
+  )
+}
+
+function PasswordForm() {
+  const empty = { current: '', next: '', confirm: '' }
+  const [fields, setFields] = useState(empty)
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; text: string }>()
+  const id = useId()
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (busy) return
+    const problem = !fields.current
+      ? 'Enter your current password.'
+      : fields.next.length < 8 || fields.next.length > 256
+        ? 'Your new password must be 8 to 256 characters.'
+        : fields.next !== fields.confirm
+          ? 'The new passwords do not match.'
+          : ''
+    if (problem) return setResult({ ok: false, text: problem })
+    setBusy(true)
+    setResult(undefined)
+    try {
+      await api('password', { current: fields.current, next: fields.next })
+      setFields(empty)
+      setResult({ ok: true, text: 'Password changed. Your other devices have been signed out.' })
+    } catch (error) {
+      setResult({ ok: false, text: failure(error, 'change your password') })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const field = (key: keyof typeof empty, label: string, complete: string) => (
+    <label htmlFor={id + key}>
+      {label}
+      <input
+        id={id + key}
+        type={show ? 'text' : 'password'}
+        autoComplete={complete}
+        maxLength={256}
+        value={fields[key]}
+        disabled={busy}
+        onChange={(e) => {
+          setFields({ ...fields, [key]: e.target.value })
+          if (result) setResult(undefined)
+        }}
+      />
+    </label>
+  )
+  return (
+    <form className="st-card st-form" onSubmit={submit} noValidate aria-labelledby={id + 'title'}>
+      <header className="st-card-head">
+        <h3 id={id + 'title'}>Change password</h3>
+        <button type="button" className="st-link" aria-pressed={show} onClick={() => setShow(!show)}>
+          {show ? <EyeOff size={15} /> : <Eye size={15} />}
+          {show ? 'Hide passwords' : 'Show passwords'}
+        </button>
+      </header>
+      <p className="st-card-text">
+        Other devices are signed out when you change it. This PC stays signed in.
+      </p>
+      {field('current', 'Current password', 'current-password')}
+      <div className="st-pair">
+        {field('next', 'New password', 'new-password')}
+        {field('confirm', 'Confirm new password', 'new-password')}
+      </div>
+      <small className="st-hint">Use 8 to 256 characters.</small>
+      {result && <Note tone={result.ok ? 'ok' : 'error'}>{result.text}</Note>}
+      <div className="st-actions">
+        <button className="st-button accent" disabled={busy}>
+          {busy ? 'Changing…' : 'Change password'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function Sessions({ onLogout }: { onLogout: () => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const cancel = useRef<HTMLButtonElement>(null)
+  const start = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (confirming) cancel.current?.focus()
+  }, [confirming])
+  async function everywhere() {
+    setBusy(true)
+    setError('')
+    try {
+      await api('logoutAll')
+    } catch (e) {
+      setError(failure(e, 'sign out of all devices'))
+      setBusy(false)
+      return
+    }
+    // The server already ended this session too, so sign out here without another request.
+    window.dispatchEvent(new Event('session-expired'))
+  }
+  return (
+    <Card title="Sessions">
+      <Row title="Sign out" detail="Sign out of Driftcall on this PC.">
+        <button type="button" className="st-button" onClick={onLogout}>
+          <LogOut size={15} />
+          Sign out
+        </button>
+      </Row>
+      <Row
+        title="Sign out of all devices"
+        detail="Ends every session, including this one. Use it if you signed in somewhere you no longer trust."
+      >
+        <button
+          type="button"
+          ref={start}
+          className="st-button danger"
+          disabled={confirming}
+          onClick={() => {
+            setError('')
+            setConfirming(true)
+          }}
+        >
+          Sign out everywhere
+        </button>
+      </Row>
+      {confirming && (
+        <div className="st-confirm" role="group" aria-label="Confirm signing out everywhere">
+          <p>
+            Sign out of Driftcall on every device, including this PC? You will need your password to sign back
+            in.
+          </p>
+          <div>
+            <button
+              type="button"
+              ref={cancel}
+              className="st-button"
+              disabled={busy}
+              onClick={() => {
+                setConfirming(false)
+                requestAnimationFrame(() => start.current?.focus())
+              }}
+            >
+              Cancel
+            </button>
+            <button type="button" className="st-button danger solid" disabled={busy} onClick={everywhere}>
+              {busy ? 'Signing out…' : 'Sign out everywhere'}
+            </button>
+          </div>
+        </div>
+      )}
+      {error && <Note tone="error">{error}</Note>}
+    </Card>
+  )
+}
+
+function ProfileSection({ me, onEditProfile }: { me: User; onEditProfile: () => void }) {
+  const colors = {
+    '--pc-accent': lightColor(me.accent || profileThemes[0][1]),
+    '--pc-base': me.color || profileThemes[0][2],
+  } as CSSProperties
+  return (
+    <div className="st-profile">
+      <article className="st-profile-card" style={colors} aria-label="Profile preview">
+        <div className="pc-cover st-profile-cover">
+          <ProfileBanner user={me} />
+        </div>
+        <div className="st-profile-body">
+          <div className="st-profile-avatar">
+            <Avatar user={me} size={80} />
+          </div>
+          <b className="st-profile-name">
+            <DisplayName user={me} />
+          </b>
+          <small>
+            @{me.username}
+            {me.pronouns?.trim() ? ' · ' + me.pronouns.trim() : ''}
+          </small>
+          {me.status?.trim() && (
+            <p className="st-profile-status" dir="auto">
+              {me.status}
+            </p>
+          )}
+          {me.bio?.trim() && (
+            <p className="st-profile-bio" dir="auto">
+              {me.bio}
+            </p>
+          )}
+        </div>
+      </article>
+      <div className="st-profile-side">
+        <h3>Make it yours</h3>
+        <p>
+          Change your picture, banner, colors, frame, name style and profile effect. You can also give each
+          server its own look.
+        </p>
+        <button type="button" className="st-button accent" onClick={onEditProfile}>
+          <Pencil size={15} />
+          Edit profile
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function PrivacySection({ state, refresh }: { state: State; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState<number>()
+  const [error, setError] = useState('')
+  const blocked = state.blocked
+  async function unblock(userId: number) {
+    setBusy(userId)
+    setError('')
+    try {
+      await api('block', { userId, block: false })
+      await refresh()
+    } catch (e) {
+      setError(failure(e, 'unblock people'))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+  if (!blocked)
+    return (
+      <Card title="Blocked people">
+        <Note>
+          Your Driftcall server does not support blocking yet. Update the server to block and unblock people.
+        </Note>
+      </Card>
+    )
+  return (
+    <Card title="Blocked people" aside={<span className="st-count">{blocked.length}</span>}>
+      <p className="st-card-text">
+        While someone is blocked, neither of you can send direct messages, call each other or send friend
+        requests. Blocking also removes any friendship between you.
+      </p>
+      {blocked.length === 0 ? (
+        <div className="st-empty">
+          <ShieldCheck size={22} />
+          You have not blocked anyone.
+        </div>
+      ) : (
+        <ul className="st-people">
+          {blocked.map((userId) => {
+            const user = state.users.find((u) => u.id === userId)
+            return (
+              <li key={userId}>
+                {user ? (
+                  <Avatar user={user} size={36} />
+                ) : (
+                  <span className="st-ghost" aria-hidden>
+                    ?
+                  </span>
+                )}
+                <span>
+                  <b dir="auto">{user?.displayName ?? 'Unknown user'}</b>
+                  <small>{user ? '@' + user.username : 'User ' + userId}</small>
+                </span>
+                <button
+                  type="button"
+                  className="st-button"
+                  disabled={busy !== undefined}
+                  aria-label={'Unblock ' + (user?.displayName ?? 'user ' + userId)}
+                  onClick={() => unblock(userId)}
+                >
+                  {busy === userId ? 'Unblocking…' : 'Unblock'}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {error && <Note tone="error">{error}</Note>}
+    </Card>
+  )
+}
+
+function VoiceSection() {
+  // Read the saved values when the section opens. The form follows later saves itself.
+  const [values] = useState(getPreferences)
+  return (
+    <div className="st-voice">
+      <VoiceSettingsForm
+        embedded
+        values={values}
+        apply={async (prefs) => savePreferences(prefs)}
+        close={() => {}}
+      />
+    </div>
+  )
+}
+
+function NotificationsSection({ state, me }: { state: State; me: User }) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
+  const [error, setError] = useState('')
+  const silent = localStorage.silent === 'true'
+  const key = (channelId: number) => 'silent:' + me.id + ':' + channelId
+  const muted = (channelId: number) => localStorage.getItem(key(channelId)) === 'true'
+  function write(change: () => void) {
+    try {
+      change()
+      setError('')
+    } catch {
+      setError('Windows could not save this setting. Try again.')
+    }
+    rerender()
+  }
+  const mute = (ids: number[], value: boolean) =>
+    write(() => ids.forEach((id) => localStorage.setItem(key(id), String(value))))
+  const lists = state.servers
+    .map((server) => ({
+      key: 's' + server.id,
+      title: server.name,
+      dm: false,
+      channels: server.channels.filter((c) => c.type === 'text').map((c) => ({ id: c.id, name: c.name })),
+    }))
+    .filter((list) => list.channels.length)
+  if (state.dms.length)
+    lists.push({
+      key: 'dms',
+      title: 'Direct messages',
+      dm: true,
+      channels: state.dms.map((d) => ({
+        id: d.channelId,
+        name: state.users.find((u) => u.id === d.userId)?.displayName ?? 'Direct message',
+      })),
+    })
+  return (
+    <>
+      <Card>
+        <Toggle
+          title="Mute desktop notifications"
+          detail="Turns off alerts for new messages and incoming calls on this PC. Alerts only appear while Driftcall is in the background."
+          checked={silent}
+          onChange={(value) => write(() => (localStorage.silent = String(value)))}
+        />
+      </Card>
+      {error && <Note tone="error">{error}</Note>}
+      {silent && lists.length > 0 && (
+        <Note>All desktop alerts are muted. Your channel choices below apply again when you unmute.</Note>
+      )}
+      {lists.length === 0 && (
+        <div className="st-empty">
+          <Bell size={22} />
+          Join a server or start a direct message to choose alerts per channel.
+        </div>
+      )}
+      <div className={silent ? 'st-channel-lists dimmed' : 'st-channel-lists'}>
+        {lists.map((list) => {
+          const ids = list.channels.map((c) => c.id)
+          const all = ids.every(muted)
+          const count = ids.filter(muted).length
+          return (
+            <Card
+              key={list.key}
+              className="st-channels"
+              title={list.title}
+              aside={
+                <span className="st-card-tools">
+                  {count > 0 && <span className="st-count">{count} muted</span>}
+                  <button type="button" className="st-link" onClick={() => mute(ids, !all)}>
+                    {all ? 'Unmute all' : 'Mute all'}
+                  </button>
+                </span>
+              }
+            >
+              <ul>
+                {list.channels.map((channel) => (
+                  <ChannelRow
+                    key={channel.id}
+                    name={channel.name}
+                    dm={list.dm}
+                    muted={muted(channel.id)}
+                    onChange={(value) => mute([channel.id], value)}
+                  />
+                ))}
+              </ul>
+            </Card>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+function ChannelRow({
+  name,
+  dm,
+  muted,
+  onChange,
+}: {
+  name: string
+  dm: boolean
+  muted: boolean
+  onChange: (muted: boolean) => void
+}) {
+  const id = useId()
+  const Icon = dm ? AtSign : Hash
+  return (
+    <li className={muted ? 'muted' : undefined}>
+      <label htmlFor={id}>
+        <Icon size={16} />
+        <span dir="auto">{name}</span>
+        {muted && <BellOff size={14} aria-label="Muted" />}
+      </label>
+      <Switch id={id} checked={muted} onChange={onChange} label={'Mute ' + (dm ? name : '#' + name)} />
+    </li>
+  )
+}
+
+const typingKeys =
+  /^(Key[A-Z]|Digit\d|Space|Enter|Tab|Backspace|Backquote|Minus|Equal|Bracket\w+|Backslash|Semicolon|Quote|Comma|Period|Slash|IntlBackslash)$/
+
+function KeybindsSection() {
+  const [prefs, setPrefs] = useState(getPreferences)
+  const [recording, setRecording] = useState(false)
+  const [error, setError] = useState('')
+  const recorder = useRef<HTMLButtonElement>(null)
+  useEffect(() => subscribePreferences((next) => setPrefs(next)), [])
+  function save(changes: Partial<Preferences>) {
+    try {
+      savePreferences({ ...getPreferences(), ...changes })
+      setError('')
+    } catch {
+      setError('Windows could not save this setting. Try again.')
+    }
+  }
+  useEffect(() => {
+    if (!recording) return
+    function capture(e: KeyboardEvent) {
+      // Swallow the key so it does not reach the call, chat or other shortcuts.
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.repeat) return
+      if (e.key === 'Escape' || e.code === 'Escape') return setRecording(false)
+      if (!e.code || e.code === 'Unidentified') return
+      save({ pushToTalkKey: e.code })
+      setRecording(false)
+    }
+    function away(e: PointerEvent) {
+      if (!recorder.current?.contains(e.target as Node)) setRecording(false)
+    }
+    const stop = () => setRecording(false)
+    window.addEventListener('keydown', capture, true)
+    window.addEventListener('keyup', swallow, true)
+    window.addEventListener('pointerdown', away, true)
+    window.addEventListener('blur', stop)
+    return () => {
+      window.removeEventListener('keydown', capture, true)
+      window.removeEventListener('keyup', swallow, true)
+      window.removeEventListener('pointerdown', away, true)
+      window.removeEventListener('blur', stop)
+    }
+  }, [recording])
+  const key = prefs.pushToTalkKey || defaults.pushToTalkKey
+  return (
+    <>
+      <Card>
+        <Toggle
+          title="Push to talk"
+          detail="Your microphone stays muted in calls until you hold the push-to-talk key. Works while Driftcall has focus."
+          checked={prefs.pushToTalk}
+          onChange={(value) => save({ pushToTalk: value })}
+        />
+        <Row
+          title="Push-to-talk key"
+          detail={
+            recording
+              ? 'Press the key you want to use. Press Esc to cancel.'
+              : prefs.pushToTalk
+                ? 'Hold ' + keyName(key) + ' to speak.'
+                : 'Turn on push to talk to use this key.'
+          }
+        >
+          <div className="st-keybind">
+            <button
+              type="button"
+              ref={recorder}
+              className={recording ? 'st-key recording' : 'st-key'}
+              aria-label={
+                recording
+                  ? 'Recording a new key. Press Esc to cancel.'
+                  : 'Change push-to-talk key, ' + keyName(key)
+              }
+              onClick={() => setRecording(!recording)}
+            >
+              <kbd>{recording ? 'Press a key…' : keyName(key)}</kbd>
+              {!recording && <Pencil size={13} />}
+            </button>
+            {key !== defaults.pushToTalkKey && !recording && (
+              <button
+                type="button"
+                className="st-icon-button"
+                title={'Reset to ' + keyName(defaults.pushToTalkKey)}
+                aria-label={'Reset push-to-talk key to ' + keyName(defaults.pushToTalkKey)}
+                onClick={() => save({ pushToTalkKey: defaults.pushToTalkKey })}
+              >
+                <RotateCcw size={15} />
+              </button>
+            )}
+          </div>
+        </Row>
+        {typingKeys.test(key) && !recording && (
+          <Note>{keyName(key)} also types text. Holding it in a text box types while you talk.</Note>
+        )}
+        <span className="st-live" aria-live="polite">
+          {recording ? 'Press the key you want to use for push to talk.' : ''}
+        </span>
+      </Card>
+      {error && <Note tone="error">{error}</Note>}
+    </>
+  )
+}
+
+function swallow(e: KeyboardEvent) {
+  e.preventDefault()
+  e.stopImmediatePropagation()
+}
+
+type Desktop = { state: 'loading' } | { state: 'ready'; settings: AppSettings } | { state: 'missing' }
+
+function WindowsSection() {
+  const [desktop, setDesktop] = useState<Desktop>({ state: 'loading' })
+  const [busy, setBusy] = useState<keyof AppSettings>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    const bridge = window.drift
+    if (typeof bridge.appSettings !== 'function' || typeof bridge.setAppSettings !== 'function') {
+      setDesktop({ state: 'missing' })
+      return
+    }
+    bridge.appSettings().then(
+      (settings) => live && setDesktop({ state: 'ready', settings }),
+      () => live && setDesktop({ state: 'missing' }),
+    )
+    return () => {
+      live = false
+    }
+  }, [])
+  async function change(key: keyof AppSettings, value: boolean) {
+    setBusy(key)
+    setError('')
+    try {
+      const settings = await window.drift.setAppSettings({ [key]: value })
+      setDesktop({ state: 'ready', settings })
+      window.dispatchEvent(new CustomEvent('drift-app-settings', { detail: settings }))
+    } catch {
+      setError('Windows did not accept this change. Try again.')
+    } finally {
+      setBusy(undefined)
+    }
+  }
+  const settings = desktop.state === 'ready' ? desktop.settings : undefined
+  const off = !settings || busy !== undefined
+  const rows: [keyof AppSettings, string, string][] = [
+    [
+      'closeToTray',
+      'Close to tray',
+      'Closing the window keeps Driftcall running in the system tray, so calls and streams continue. Turn it off to quit when you close the window.',
+    ],
+    ['openAtLogin', 'Open at login', 'Start Driftcall when you sign in to Windows.'],
+    [
+      'startHidden',
+      'Start hidden in tray',
+      'When Driftcall opens at login, it waits in the tray instead of showing the window. Needs Open at login.',
+    ],
+  ]
+  return (
+    <>
+      {desktop.state === 'missing' && (
+        <Note>
+          This copy of Driftcall cannot change Windows options. Install the latest update from About, then try
+          again.
+        </Note>
+      )}
+      <Card>
+        {rows.map(([key, title, detail]) => (
+          <Toggle
+            key={key}
+            title={title}
+            detail={detail}
+            checked={!!settings?.[key]}
+            disabled={off || (key === 'startHidden' && !settings?.openAtLogin)}
+            onChange={(value) => change(key, value)}
+          />
+        ))}
+      </Card>
+      {error && <Note tone="error">{error}</Note>}
+    </>
+  )
+}
+
+function AboutSection() {
+  const { version, available, message, checking, progress } = useUpdates()
+  const inCall = useInCall()
+  const [confirming, setConfirming] = useState(false)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const downloading = progress >= 0
+  useEffect(() => {
+    if (confirming) cancel.current?.focus()
+  }, [confirming])
+  useEffect(() => {
+    if (!available || downloading) setConfirming(false)
+  }, [available, downloading])
+  const failed = message && message !== 'Up to date' && message !== 'Checking…'
+  return (
+    <>
+      <section className="st-card st-about">
+        <span className="st-mark" aria-hidden>
+          <AudioLines size={30} strokeWidth={3} />
+        </span>
+        <div>
+          <b>Driftcall</b>
+          <small>{version ? 'Version ' + version : 'Version unavailable'} · Windows x64</small>
+        </div>
+      </section>
+      <Card title="Updates">
+        {available ? (
+          <Row
+            title={'Driftcall ' + available.version + ' is ready'}
+            detail={megabytes(available.size) + ' download. Installing restarts Driftcall.'}
+          >
+            <button
+              type="button"
+              className="st-button accent"
+              disabled={downloading || confirming}
+              onClick={() => (installEndsCall() ? setConfirming(true) : void installUpdate())}
+            >
+              <Download size={15} />
+              {downloading ? 'Installing… ' + progress + '%' : 'Install and restart'}
+            </button>
+          </Row>
+        ) : (
+          <Row
+            title={
+              checking
+                ? 'Checking for updates…'
+                : message === 'Up to date'
+                  ? 'Driftcall is up to date'
+                  : 'Get the latest version'
+            }
+            detail="Driftcall looks for signed updates each time it starts."
+          >
+            <button type="button" className="st-button" disabled={checking} onClick={() => checkForUpdates()}>
+              <RefreshCw size={15} className={checking ? 'st-spin' : undefined} />
+              Check for updates
+            </button>
+          </Row>
+        )}
+        {downloading && (
+          <div
+            className="st-progress"
+            role="progressbar"
+            aria-label="Update download"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress}
+          >
+            <i style={{ transform: 'scaleX(' + Math.min(100, progress) / 100 + ')' }} />
+          </div>
+        )}
+        {confirming && available && (
+          <div className="st-confirm" role="group" aria-label="Confirm update">
+            <p>
+              {inCall
+                ? 'You are in a call. Installing restarts Driftcall, which ends the call.'
+                : 'Installing restarts Driftcall.'}
+            </p>
+            <div>
+              <button type="button" ref={cancel} className="st-button" onClick={() => setConfirming(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="st-button accent"
+                onClick={() => {
+                  setConfirming(false)
+                  void installUpdate()
+                }}
+              >
+                {inCall ? 'End call and install' : 'Install and restart'}
+              </button>
+            </div>
+          </div>
+        )}
+        {failed && <Note tone="error">{message}</Note>}
+      </Card>
+      <Card>
+        <Row
+          title="Release notes"
+          detail="See what changed in each version and download full installers on GitHub."
+        >
+          <button type="button" className="st-button" onClick={() => void window.drift.open(releases)}>
+            <ExternalLink size={15} />
+            Open releases
+          </button>
+        </Row>
+      </Card>
+    </>
+  )
+}

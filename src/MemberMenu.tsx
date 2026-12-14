@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import {
+  Ban,
   Check,
   ChevronRight,
   Copy,
@@ -17,7 +18,7 @@ import {
   VolumeX,
 } from 'lucide-react'
 import { Avatar, DisplayName, Picture, lightColor } from './Avatar'
-import { Horizon, ProfileEffect, themes } from './ProfileArt'
+import { ProfileBanner, themes } from './ProfileArt'
 import type { Role, State, User } from './model'
 import './member-menu.css'
 
@@ -37,12 +38,14 @@ type Props = {
   role?: Role
   state: State
   canRemove: boolean
+  // Undefined when the server is older than 1.0.7 and has no blocking.
+  blocked?: boolean
   volume?: number
   restore: number
   onVolume: (value: number) => void
   close: () => void
   onOpen: (panel: 'profile' | 'user' | 'kick') => void
-  onAction: (name: 'dm' | 'friend' | 'unfriend', fields: Record<string, unknown>) => void
+  onAction: (name: 'dm' | 'friend' | 'unfriend' | 'block', fields: Record<string, unknown>) => void
   audioSettings: () => void
 }
 
@@ -53,6 +56,7 @@ export default function MemberMenu({
   role,
   state,
   canRemove,
+  blocked,
   volume,
   restore,
   onVolume,
@@ -63,6 +67,7 @@ export default function MemberMenu({
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [copied, mark] = useState<'username' | 'id' | 'error'>()
+  const [confirmBlock, setConfirmBlock] = useState(false)
   const dismiss = useRef(close)
   dismiss.current = close
   const me = user.id === state.me
@@ -122,6 +127,7 @@ export default function MemberMenu({
     if (e.key === 'Escape') {
       e.stopPropagation()
       e.preventDefault()
+      if (confirmBlock) return cancelBlock()
       close()
       const source = anchor.row.matches('button') ? anchor.row : anchor.row.querySelector('button')
       source?.focus({ preventScroll: true })
@@ -152,6 +158,11 @@ export default function MemberMenu({
       mark('error')
     }
   }
+  // The confirmation replaces the focused button, so focus returns to the card.
+  function cancelBlock() {
+    setConfirmBlock(false)
+    ref.current?.focus({ preventScroll: true })
+  }
   function activate(fn: () => void) {
     if (document.fullscreenElement) void document.exitFullscreen()
     fn()
@@ -171,8 +182,7 @@ export default function MemberMenu({
     >
       <header className="member-card">
         <div className="member-cover">
-          {user.banner ? <Picture picture={user.banner} className="pc-image" /> : <Horizon />}
-          <ProfileEffect effect={user.effect} />
+          <ProfileBanner user={user} />
         </div>
         <div className="member-info">
           {user.background && <Picture picture={user.background} className="pc-image member-wall" />}
@@ -182,6 +192,12 @@ export default function MemberMenu({
               <i title={user.online ? 'Online' : 'Offline'} data-online={user.online} />
             </span>
             <div className="member-badges">
+              {blocked && (
+                <span className="member-blocked">
+                  <Ban size={12} />
+                  Blocked
+                </span>
+              )}
               {user.vip && (
                 <span>
                   <Gem size={12} />
@@ -212,7 +228,7 @@ export default function MemberMenu({
         </div>
       </header>
       <div className="member-actions">
-        {!me && (
+        {!me && !blocked && (
           <button onClick={() => activate(() => onAction('dm', { userId: user.id }))}>
             <MessageCircle />
             Message
@@ -250,13 +266,13 @@ export default function MemberMenu({
             />
           </section>
         )}
-        {!me && !friend && !outgoing && (
+        {!me && !blocked && !friend && !outgoing && (
           <button onClick={() => onAction('friend', { username: user.username })}>
             <UserPlus />
             {incoming ? 'Accept request' : 'Add friend'}
           </button>
         )}
-        {!me && (incoming || outgoing || friend) && (
+        {!me && !blocked && (incoming || outgoing || friend) && (
           <button onClick={() => onAction('unfriend', { userId: user.id })}>
             <UserMinus />
             {incoming ? 'Decline request' : outgoing ? 'Cancel request' : 'Remove friend'}
@@ -266,6 +282,37 @@ export default function MemberMenu({
           {copied === 'id' ? <Check /> : <Hash />}
           {copied === 'id' ? 'User ID copied' : 'Copy user ID'}
         </button>
+        {!me && blocked === true && (
+          <button onClick={() => onAction('block', { userId: user.id, block: false })}>
+            <Ban />
+            Unblock
+          </button>
+        )}
+        {!me && blocked === false && !confirmBlock && (
+          <button className="member-remove" onClick={() => setConfirmBlock(true)}>
+            <Ban />
+            Block…
+          </button>
+        )}
+        {!me && blocked === false && confirmBlock && (
+          <section className="member-confirm" role="group" aria-label={'Block ' + user.displayName}>
+            <p>
+              They can’t message you, call you or send you friend requests. Any friendship between you ends.
+            </p>
+            <div>
+              <button autoFocus onClick={cancelBlock}>
+                Cancel
+              </button>
+              <button
+                className="member-remove"
+                onClick={() => onAction('block', { userId: user.id, block: true })}
+              >
+                <Ban />
+                Block
+              </button>
+            </div>
+          </section>
+        )}
         {canRemove && !me && (
           <button className="member-remove" onClick={() => activate(() => onOpen('kick'))}>
             <UserX />

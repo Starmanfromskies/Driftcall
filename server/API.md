@@ -1,29 +1,35 @@
 # Driftcall v1
 
-Send JSON POST `/api/<action>` with `Authorization: Bearer <token>` after login. Returns JSON, {} by default, or {error:string} for HTTP errors. HTTP 401 means session expired. IDs are positive numbers and timestamps are Unix milliseconds.
+Send JSON POST `/api/<action>` with `Authorization: Bearer <token>` after login. Returns JSON, {} by default, or {error:string} for HTTP errors. On authenticated routes HTTP 401 means the session expired. A failed login also returns 401. A wrong current password returns 403 so clients keep their session. IDs are positive numbers and timestamps are Unix milliseconds.
+
+Deploy this server before distributing the 1.0.7 client. Older clients keep working against it. The 1.0.7 client relies on the actions marked 1.0.7 below.
 
 ```ts
-type Look = Partial<Record<'displayName'|'status'|'bio'|'pronouns'|'avatar'|'banner'|'background'|'accent'|'color'|'nameStyle'|'decoration'|'effect',string>>
+type Look = Partial<Record<'displayName'|'status'|'bio'|'pronouns'|'avatar'|'banner'|'background'|'accent'|'color'|'nameStyle'|'decoration'|'effect'|'scene',string>>
 type User = Look & {id:number, username:string, displayName:string, status:string, vip:boolean, joined?:number, online:boolean, voiceId:number|null, streaming:boolean, muted:boolean, deafened:boolean}
 type Role = 'owner'|'admin'|'member'
 type StreamQuality = {height:720|1080|1440|2160, fps:30|60, mbps:2|4|6|8|12|16|24|32|48|64, priority:'motion'|'detail'}
 type Quality = {audioBitrate:number, stream:StreamQuality|null}
 type Channel = {id:number, name:string, type:'text'|'voice'|'dm', topic?:string, audioBitrate?:number, usesServerBitrate?:boolean}
-type Server = {id:number,name:string,invite:string,quality:Quality,channels:Channel[],members:{userId:number,role:Role,look?:Look}[],boosts:number[]}
+type Server = {id:number,protected?:boolean,name:string,invite:string,quality:Quality,channels:Channel[],members:{userId:number,role:Role,look?:Look}[],boosts:number[]}
 type Message = {id:number,channelId:number,userId:number,text:string,createdAt:number,editedAt:number|null,pinned:boolean,replyTo:number|null,reactions:{emoji:string,userIds:number[]}[],file:{name:string,size:number}|null}
-type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,expires:number}[],passUntil?:number,users:User[],servers:Server[],dms:{userId:number,channelId:number}[],friends:number[],incoming:number[],outgoing:number[]}
+type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,expires:number}[],passUntil?:number,users:User[],servers:Server[],dms:{userId:number,channelId:number,readOnly?:boolean}[],friends:number[],incoming:number[],outgoing:number[],blocked:number[]}
 ```
+
+`blocked` lists the users you blocked, in ascending ID order. Servers older than 1.0.7 omit it, so a client should treat a missing list as no blocking support.
 
 | Action | Body | Result |
 |---|---|---|
 | register | {username,password,invite} | {token:string} |
-| login | {username,password} | {token:string} |
+| login | {username,password} | {token:string} After ten failed attempts for one username within 15 minutes, further attempts return 429 until the window ends. A successful sign-in clears the count. Unknown usernames are counted the same way. |
 | logout | {} | |
+| logoutAll | {} | 1.0.7. Ends every session of this account, including the current one, and closes their sockets. |
+| password | {current,next} | 1.0.7. A wrong current password returns 403 `Incorrect current password.` and counts toward the sign-in limit. next 8–256 characters. Ends every other session of this account and closes their sockets. The current session stays signed in. |
 | state | {} | State |
-| profile | Look plus optional scope, serverId, reset | Global by default. Set scope to server with a serverId for a member-specific override. reset true removes that override. |
-| uploadPicture | {data} | {id} for an image data URL up to 8 MiB decoded. Use the ID in avatar, banner or background. |
+| profile | Look plus optional scope, serverId, reset | Global by default. Set scope to server with a serverId for a member-specific override. reset true removes that override. scene names a built-in animated banner, 0–24 characters, global or per server like effect. |
+| uploadPicture | {data} | {id} for an image data URL up to 8 MiB decoded. Use the ID in avatar, banner or background. Images not used by any of your profiles are unsaved. Unsaved images older than 10 minutes are deleted on your next upload. 12 unsaved images return 429. 413 if your stored images would exceed 64 MiB decoded in total. |
 | picture | {id} | {data} for an accessible profile picture. |
-| vip | {userId,vip} | The original server owner grants or removes permanent VIP. |
+| vip | {userId,vip} | The current owner of the first server grants or removes permanent VIP. |
 | pass | {userId,revoke?} | Permanent VIPs can lend up to three friends a 14-day VIP pass each. |
 | boost | {serverId,remove?} | Apply or remove one of two boosts. Server.boosts lists one user ID per boost. |
 | createServer | {name} | {serverId} |
@@ -31,20 +37,25 @@ type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,ex
 | join | {invite} | {serverId} |
 | createChannel | {serverId,name,type} | {channelId} |
 | editChannel | {channelId,name,topic,audioBitrate?} | Server owner or admin. Topic up to 240 characters. Send a voice rate in kbps, 0 to follow the server, or omit to preserve the existing choice. Broadcasts a state refresh. |
+| deleteChannel | {channelId} | 1.0.7. Server owner or admin. 400 for a direct message or the server's last text channel. Deletes its messages, reactions, settings and large attachment files, and ends its call. |
+| deleteServer | {serverId} | 1.0.7. Owner only. The first server has `protected: true` and returns 403 even if renamed. Deletes its channels, messages, attachments, members, server profiles, boosts and quality, and ends its calls. |
+| transfer | {serverId,userId} | 1.0.7. Owner only. The target must be a member. The target becomes owner and the previous owner becomes admin. Transferring The Hangout also moves `ownerId`, which controls permanent VIP. |
+| leave | {serverId} | 1.0.7. A member or admin leaves. Their membership, server profile and boosts there are removed, and any call in that server ends for them. The owner gets 403 `Transfer ownership or delete the server first.` |
 | role | {serverId,userId,role} | owner changes admin or member |
 | kick | {serverId,userId} | admin can kick members, owner can kick admins. Rotates the invite |
 | friend | {username} | sends or accepts request |
 | unfriend | {userId} | declines, cancels or removes |
+| block | {userId,block:boolean} | 1.0.7. true blocks and removes any friendship or pending request between you. false unblocks. Blocked users stay in `users`. While either person has blocked the other, `send` and `upload` to their DM, creating a DM, friend requests, a DM `voice` token and DM call signaling return 403. A call already in progress between them ends. An existing DM has `readOnly: true` for both parties. History and attachments stay readable. Edits, pins and reactions return 403. Authors can still delete their own messages via the API. |
 | dm | {userId} | {channelId} for friend or shared server member |
-| messages | {channelId,before?,after?,search?,pinned?} | {messages:Message[]} 100 ascending, before or after an exclusive message ID. Returns newest by default, oldest matching when after is given |
+| messages | {channelId,before?,after?,search?,pinned?} | {messages:Message[]} 100 ascending, before or after an exclusive message ID. Returns newest by default, oldest matching when after is given. Search lowercases text and terms with JavaScript Unicode rules and matches text or filename. |
 | send | {channelId,text,replyTo?,file?:{name,data}} | {message:Message} data raw base64, max 8 MiB decoded |
 | file | {messageId} | {name,data} raw base64 |
-| upload | Binary body | Stream files over 8 MiB up to 1,000,000,000 bytes. Use Content-Length and X-Drift-Meta containing base64 UTF-8 JSON {channelId,name,text,replyTo?}. Returns {message}. |
+| upload | Binary body | Stream files over 8 MiB up to 1,000,000,000 bytes. Use Content-Length and X-Drift-Meta containing base64 UTF-8 JSON {channelId,name,text,replyTo?}. Returns {message}. Limits are checked from Content-Length before anything is stored: 413 if the sender's large files would exceed USER_QUOTA_BYTES, 507 if free space would drop below MIN_FREE_BYTES. See [Storage limits](#storage-limits). |
 | download | {messageId} | Binary stream of a large attachment. Requires current channel access. |
 | edit | {messageId,text} | |
 | delete | {messageId} | own messages or an administrator in that server |
 | pin | {messageId} | toggle by any participant |
-| react | {messageId,emoji} | Toggle up to 32 UTF-16 code units. An exclamation mark prefix selects a super reaction. |
+| react | {messageId,emoji} | Toggle up to 32 UTF-16 code units. An exclamation mark prefix selects a super reaction. A message holds at most 20 different emoji strings, and a super reaction counts separately. Adding a 21st returns 400. Adding or removing an emoji already on the message still works. |
 | voice | {channelId} | {token:string} LiveKit, use same wss host root, identity = String(user.id) |
 
 ## Server quality
@@ -55,10 +66,25 @@ Server defaults and channel overrides support 32, 48, 64, 96 and 128 kbps. One b
 
 For screen sharing, send the complete `StreamQuality` object to set a starting selection for future shares. Send `null` to use each PC's own preferences. The person sharing can change the selection before capture. The resolution, frame rate and bitrate are requested targets. The connection and hardware determine the actual result.
 
+## Storage limits
+
+The quota and free-space checks cover large uploads only. Large attachments are the files sent with `upload`. They are stored in the `attachments` directory beside the database.
+
+| Setting | Default | Effect |
+|---|---|---|
+| USER_QUOTA_BYTES | 10000000000 (10 GB) | Total size of one member's large attachments, including uploads in progress. Deleting a message frees its share. |
+| MIN_FREE_BYTES | 2000000000 (2 GB) | Free space that must remain on the attachments volume after the upload, after subtracting uploads in progress. |
+
+Set either value in service.env as a whole number of bytes. A missing, empty or invalid value uses the default. Restart driftcall.service after a change. The server discards the body of a refused upload without writing it to disk. Profile images and attachments of 8 MiB or less stay in SQLite and do not count toward USER_QUOTA_BYTES.
+
+## Update downloads
+
+GET and HEAD under `/updates/` serve the signed manifest and installer files. Installer GET requests accept a single bytes range. A valid range returns 206 and Content-Range. An impossible offset returns 416. Full downloads and manifest requests return 200. Clients must verify the assembled bytes against the signed digest.
+
 ## Accounts and events
 
-Username 2–32 ASCII letters/digits or dot, dash, underscore. Password 8–256 characters. Text and search max 4000 characters. File-only messages may use an empty text string. Names max 48, status 100. Invite codes are reusable and allow registration into the named server. First registration with INVITE owns The Hangout. Subsequent startups load its current invite from SQLite. New servers have #general and Lounge. The state includes all users known to you (friends, requests, DMs and shared server members).
+Username 2–32 ASCII letters/digits or dot, dash, underscore. Password 8–256 characters. Text and search max 4000 characters. File-only messages may use an empty text string. Names max 48, status 100. Invite codes are reusable and allow registration into the named server. First registration with INVITE owns The Hangout. Subsequent startups load its current invite from SQLite. New servers have #general and Lounge. The state includes all users known to you (friends, requests, DMs, shared server members and users you blocked). Register and login share a limit of 30 requests per minute per address, in addition to the per-username limit on failed sign-ins.
 
-WebSocket /ws sends JSON strings. Authenticate by sending {type:"auth",token} first. Server responds {type:"ready"}, then {type:"state"} to refetch state, {type:"messages",channelId,userId,messageId,action} to refetch messages on send / edit / delete / pin / react, or {type:"typing",channelId,userId}. Typing is echoed to the sender. Reconnect and refetch after a disconnect. 4001 means invalid auth.
+WebSocket /ws sends JSON strings. Authenticate by sending {type:"auth",token} first. Server responds {type:"ready"}, then {type:"state"} to refetch state, {type:"messages",channelId,userId,messageId,action} to refetch messages on send / edit / delete / pin / react, or {type:"typing",channelId,userId}. Typing is echoed to the sender. Reconnect and refetch after a disconnect. 4001 means invalid auth. The first state change after a quiet period sends {type:"state"} at once. Further changes within the next 50 ms share one more event at the end of that interval, so the state fetched after the last event includes them all. Typing and voice events in a DM where either person blocked the other are ignored.
 
 Client sends {type:"typing",channelId} per typing burst or {type:"voice",channelId:number|null,muted:boolean,streaming:boolean,deafened:boolean} on voice connection, change, reconnect and departure (null).

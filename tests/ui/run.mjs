@@ -1,0 +1,323 @@
+// Run against the local Vite fixture only. Neither Electron nor the live chat service is needed.
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { chromium } from 'playwright-core'
+import { createServer } from 'vite'
+
+const executablePath = [
+  process.env.DRIFTCALL_BROWSER,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+].find((p) => p && existsSync(p))
+if (!executablePath) throw Error('Set DRIFTCALL_BROWSER to your Chromium executable.')
+const browser = await chromium.launch({ executablePath, headless: true })
+const server = await createServer({
+  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+  logLevel: 'error',
+})
+try {
+  await server.listen()
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+  const page = await browser.newPage({
+    viewport: { width: 1000, height: 660 },
+    reducedMotion: 'no-preference',
+    serviceWorkers: 'block',
+  })
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.route('**/*', (route) => {
+    if (new URL(route.request().url()).origin === origin) return route.continue()
+    errors.push('Unexpected request outside fixture')
+    return route.abort()
+  })
+  await page.routeWebSocket('**/*', (socket) => socket.close())
+  const $ = (selector) => page.locator(selector)
+  const button = (name, root = page) => root.getByRole('button', { name, exact: true })
+  const shot = async (name) => {
+    if (process.env.DRIFTCALL_SCREENSHOTS)
+      await page.screenshot({ path: join(process.env.DRIFTCALL_SCREENSHOTS, name + '.png') })
+  }
+  const url = origin + '/tests/ui/index.html'
+  await page.goto(url)
+  await $('.dc-row').first().waitFor()
+  await page.evaluate(() => {
+    const { messages } = window.__harness
+    const event = () =>
+      window.dispatchEvent(
+        new CustomEvent('drift-event', {
+          detail: { type: 'messages', channelId: 10, messageId: 4, action: 'send' },
+        }),
+      )
+    messages.push({ ...messages[0], id: 4, text: 'Only the new row' })
+    event()
+  })
+  await page.getByText('Only the new row', { exact: true }).waitFor()
+  assert.equal(
+    await page.evaluate(() => window.__harness.calls.findLast((c) => c.action === 'messages').body.after),
+    3,
+  )
+  await page.evaluate(() => {
+    const { messages } = window.__harness
+    for (let id = 5; id <= 119; id++) messages.push({ ...messages[0], id, text: 'Burst ' + id })
+    window.dispatchEvent(
+      new CustomEvent('drift-event', {
+        detail: { type: 'messages', channelId: 10, messageId: 119, action: 'send' },
+      }),
+    )
+  })
+  await page.getByText('Burst 119', { exact: true }).waitFor()
+  assert.equal(await $('.dc-row').count(), 119)
+  await page.evaluate(() => {
+    const { messages } = window.__harness
+    messages[1].text = 'Earlier row edited'
+    window.dispatchEvent(
+      new CustomEvent('drift-event', {
+        detail: { type: 'messages', channelId: 10, messageId: 2, action: 'edit' },
+      }),
+    )
+  })
+  await page.getByText('Earlier row edited', { exact: true }).waitFor()
+  console.log('Incremental fetch, a 115-message burst and an older edit passed')
+  await page.reload()
+  await button('Settings').click()
+  const tabs = $('.st-tab')
+  assert.equal(await tabs.count(), 9)
+  for (const tab of await tabs.all()) {
+    await tab.click()
+    const label = await tab.innerText()
+    assert.equal(await $('.st-head h2').innerText(), label)
+    assert.ok(
+      await $('.st-main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      label + ' overflows',
+    )
+    if (label === 'My account') {
+      await shot('account')
+      const fields = $('.st-form input')
+      await fields.nth(0).fill('example-old')
+      await fields.nth(1).fill('example-new')
+      await fields.nth(2).fill('example-mismatch')
+      await button('Change password').click()
+      await page.getByText('The new passwords do not match.').waitFor()
+      assert.equal(
+        await page.evaluate(() => window.__harness.calls.some((c) => c.action === 'password')),
+        false,
+      )
+      await fields.nth(2).fill('example-new')
+      await button('Change password').click()
+      await page.getByText('Password changed.', { exact: false }).waitFor()
+      assert.equal(await fields.first().inputValue(), '')
+    }
+    if (label === 'Voice & video') {
+      await page.getByLabel('Noise suppression', { exact: true }).uncheck()
+      await button('Revert').click()
+      assert.ok(await page.getByLabel('Noise suppression', { exact: true }).isChecked())
+      await page.getByLabel('Push to talk', { exact: true }).check()
+      await button('Apply changes').click()
+      await page.getByText('Changes saved.', { exact: true }).waitFor()
+      assert.ok(await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).pushToTalk))
+    }
+    if (label === 'About') {
+      await page.evaluate(async () => {
+        window.__harness.update = { version: '9.0.0', size: 200000 }
+        const state = await import('/src/callState.ts')
+        state.setInCall(true)
+      })
+      await button('Check for updates', $('.st-page')).click()
+      await button('Install and restart', $('.st-page')).click()
+      await button('End call and install').waitFor()
+      await button('Cancel', $('.st-page')).click()
+      await page.evaluate(async () => {
+        ;(await import('/src/callState.ts')).setInCall(false)
+      })
+    }
+    if (label === 'Windows') {
+      const login = page.getByRole('switch', { name: 'Open at login' })
+      await login.click()
+      await page.getByRole('switch', { name: 'Open at login', checked: true }).waitFor()
+    }
+    if (label === 'Notifications') {
+      const mute = page.getByRole('switch', { name: 'Mute #clips' })
+      await mute.click()
+      assert.equal(await page.evaluate(() => localStorage.getItem('silent:1:12')), 'true')
+    }
+    if (label === 'Keybinds') {
+      await $('.st-key').click()
+      await page.keyboard.press('Escape')
+      await $('.st-key').click()
+      await page.keyboard.press('v')
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).pushToTalkKey), 'KeyV')
+    }
+  }
+  console.log('Settings sections, notification storage, key recording and login selection passed')
+  await button('Profile', $('.st-nav')).click()
+  await button('Edit profile').click()
+  const editor = $('.pc-editor')
+  await editor.waitFor()
+  const choose = (name) => button(name, editor).click()
+  const groups = (label) => editor.getByRole('group', { name: label + ' collections' }).getByRole('button')
+  async function checkGroups(label, selector, count) {
+    const labels = new Set()
+    for (const chip of await groups(label).all()) {
+      await chip.click()
+      for (const key of await editor
+        .locator(selector)
+        .evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))) {
+        assert.ok(key && !labels.has(key), key)
+        labels.add(key)
+      }
+      assert.ok(
+        await editor.locator('fieldset').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        label + ' overflows',
+      )
+      if (label === 'Banner')
+        assert.equal(await $('.pc-scenes svg[data-scene]').count(), await $(selector).count())
+      if (label === 'Frame')
+        assert.equal(await $('.pc-frame-grid svg[data-frame]').count(), await $(selector).count())
+      if (label === 'Banner effects')
+        assert.equal(
+          await $('.pc-picks .pc-effect').count(),
+          (await $(selector).count()) - Number((await chip.innerText()) === 'Classic'),
+        )
+    }
+    assert.equal(labels.size, count, label)
+    console.log(label, labels.size)
+  }
+  await choose('Artwork')
+  assert.equal(await $('.pc-palettes button').count(), 36)
+  await page.waitForFunction(() => document.querySelector('.pc-scenes [data-art-paused]'))
+  assert.ok(
+    await $('.pc-scenes [data-art-paused]')
+      .first()
+      .evaluate((el) => el.getAnimations({ subtree: true }).every((a) => a.playState === 'paused')),
+  )
+  await checkGroups('Banner', '.pc-scenes button', 30)
+  await choose('Deep space')
+  await choose('Orbital station')
+  await shot('artwork')
+  await choose('Frames')
+  await checkGroups('Frame', '.pc-frame-grid button', 50)
+  await choose('Mythic')
+  await choose('Spirit Wisps')
+  await shot('frames')
+  await choose('Effects')
+  await checkGroups('Banner effects', '.pc-picks button', 35)
+  await checkGroups('Display name', '.pc-names button', 36)
+  await choose('Star map')
+  await choose('Spectrum')
+  await $('.pc-settings fieldset').evaluate((el) => el.scrollTo(0, 0))
+  await shot('effects')
+  assert.ok(
+    await $('.pc-preview-header + .pc-card').evaluate((el) => el.getAnimations({ subtree: true }).length > 0),
+  )
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await editor.evaluate((el) => el.getAnimations({ subtree: true }).length), 0)
+  await choose('Save changes')
+  await $('.pc-view [data-scene="spacestation"]').waitFor()
+  const look = await page.evaluate(() => window.__harness.calls.findLast((c) => c.action === 'profile').body)
+  assert.deepEqual(
+    [look.scope, look.scene, look.decoration, look.effect, look.nameStyle],
+    ['global', 'spacestation', 'wisps', 'chart', 'spectrum'],
+  )
+  await button('Edit profile').click()
+  await choose('Artwork')
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), choose('Upload banner')])
+  await chooser.setFiles({
+    name: 'pixel.gif',
+    mimeType: 'image/gif',
+    buffer: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
+  })
+  await $('.pc-cover canvas').waitFor()
+  assert.equal(await $('.pc-cover .sc-scene').count(), 0)
+  await choose('Remove banner')
+  await $('.pc-cover [data-scene="spacestation"]').waitFor()
+  await choose('Use Horizon')
+  await $('.pc-cover .pc-horizon').waitFor()
+  await choose('Cancel')
+  await button('Close profile').click()
+  await button('Settings').click()
+  await button('Profile', $('.st-nav')).click()
+  await $('.st-profile [data-effect="chart"]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByTitle('Friends and direct messages').click()
+  await $('.sidebar .person.blocked').click()
+  await $('.dc-blocked').waitFor()
+  assert.equal(await $('.dc-chat textarea, .dc-chat [title="Start a voice call"]').count(), 0)
+  await page.getByTitle('The Hangout', { exact: true }).first().click()
+  await button('Server settings').click()
+  assert.equal(await $('.sq-danger .sq-destroy').count(), 0)
+  await button('Transfer…').click()
+  assert.ok(await button('Transfer ownership').isDisabled())
+  await page.keyboard.press('Escape')
+  console.log('Save, image priority, reduced motion, blocked DMs and ownership confirmation passed')
+  await page.keyboard.press('Escape')
+  await page.getByTitle('Channel settings · clips').click()
+  await button('Delete channel').click()
+  await button('Cancel').click()
+  assert.equal(
+    await page.evaluate(() => window.__harness.calls.some((c) => c.action === 'deleteChannel')),
+    false,
+  )
+  await page.keyboard.press('Escape')
+  await page.getByTitle('Raid Night', { exact: true }).first().click()
+  await button('Server settings').click()
+  await button('Delete…').click()
+  assert.ok(await button('Delete server').isDisabled())
+  await page.getByLabel('Type Raid Night to confirm').fill('Raid Night')
+  assert.ok(await button('Delete server').isEnabled())
+  await button('Cancel', $('.sq-confirm')).click()
+  assert.equal(
+    await page.evaluate(() => window.__harness.calls.some((c) => c.action === 'deleteServer')),
+    false,
+  )
+  await page.goto(url + '?standard')
+  await button('Settings').click()
+  await button('Profile', $('.st-nav')).click()
+  await button('Edit profile').click()
+  await choose('Frames')
+  assert.ok(await button('Royal', editor).isDisabled())
+  await choose('Effects')
+  assert.ok(await button('Eclipse', editor).isDisabled())
+  assert.ok(await button('Prism', editor).isDisabled())
+  await choose('Details')
+  await editor.locator('input[name=displayName]').fill('آرش علی')
+  await editor.locator('select').selectOption('server')
+  await choose('Artwork')
+  await choose('Cyber')
+  await choose('Circuit board')
+  await editor.locator('select').selectOption('global')
+  await choose('Details')
+  assert.equal(await editor.locator('input[name=displayName]').inputValue(), 'آرش علی')
+  await editor.locator('select').selectOption('server')
+  await choose('Save changes')
+  await $('.pc-view').waitFor()
+  const scoped = await page.evaluate(
+    () => window.__harness.calls.findLast((c) => c.action === 'profile').body,
+  )
+  assert.deepEqual([scoped.serverId, scoped.scene, scoped.scope], [1, 'circuit', 'server'])
+  console.log('VIP locks and separate global and server drafts passed')
+  if (process.env.DRIFTCALL_SCREENSHOTS) {
+    await button('Close profile').click()
+    await page.setViewportSize({ width: 1200, height: 1350 })
+    await page.evaluate(async () => {
+      await import('/tests/ui/catalog.tsx')
+    })
+    for (const name of ['scenes', 'frames', 'effects']) {
+      await page.evaluate((key) => window.showCatalog(key), name)
+      await $('.catalog > div').first().waitFor()
+      await shot('all-' + name)
+    }
+  }
+  assert.deepEqual(errors, [])
+} catch (error) {
+  console.error(error)
+  process.exitCode = 1
+} finally {
+  await browser.close()
+  server.httpServer.closeAllConnections()
+  await server.close()
+}

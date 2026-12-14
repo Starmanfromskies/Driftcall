@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   AudioLines,
+  Ban,
   Check,
   Copy,
   Crown,
   Gem,
-  Sparkles,
   Hash,
   Headphones,
   HeadphoneOff,
-  LogOut,
   MessageCircle,
   Mic,
   MicOff,
@@ -28,14 +27,31 @@ import {
   X,
 } from 'lucide-react'
 import Chat from './Chat'
-import Voice, { StandaloneSettings } from './Voice'
+import Voice from './Voice'
 import { Avatar, DisplayName } from './Avatar'
 import Profile from './Profile'
 import MemberMenu, { type MemberAnchor } from './MemberMenu'
-import ServerSettings, { voiceRates } from './ServerSettings'
-import { Appearance, Boosts, useAppearance } from './Appearance'
+import { ChannelSettings } from './ChannelSettings'
+import ServerSettings from './ServerSettings'
+import SettingsPage, { type SettingsSection } from './Settings'
+import { Boosts, useAppearance } from './Appearance'
 import { api, ws } from './api'
+import { setInCall } from './callState'
 import type { Channel, Panel, Server, State, Status, User } from './model'
+
+// Servers older than 1.0.7 answer new actions with this message.
+function friendlyError(e: unknown) {
+  const text = e instanceof Error ? e.message : String(e)
+  return text === 'Unknown action.'
+    ? 'This Driftcall server does not support that yet. It needs a server update.'
+    : text
+}
+// Reconnect delays start near one second and double up to 30 seconds, with jitter
+// so many clients do not reconnect at the same moment after an outage.
+function backoff(attempt: number) {
+  const base = Math.min(30000, 1000 * 2 ** attempt)
+  return Math.round(Math.min(30000, base * (0.75 + Math.random() * 0.5)))
+}
 
 function usersForServer(state: State, server?: Server) {
   if (!server) return state.users
@@ -53,6 +69,7 @@ function Person({
   active,
   speaking,
   sub,
+  blocked,
 }: {
   user: User
   children?: ReactNode
@@ -60,10 +77,11 @@ function Person({
   active?: boolean
   speaking?: boolean
   sub?: string
+  blocked?: boolean
 }) {
   return (
     <button
-      className={'person' + (active ? ' current' : '')}
+      className={'person' + (active ? ' current' : '') + (blocked ? ' blocked' : '')}
       onClick={click}
       data-member-id={user.id}
       aria-haspopup="dialog"
@@ -88,6 +106,7 @@ function Badge({ n }: { n: number }) {
 const emptyStatus = { muted: true, deafened: false, sharing: false, connected: false }
 export default function Workspace({ token, logout }: { token: string; logout: () => void }) {
   const [scope, setScope] = useState<'global' | 'server'>('global')
+  const [editProfile, setEditProfile] = useState(false)
   const [profileServerId, setProfileServerId] = useState<number>()
   const [menu, setMenu] = useState<MemberAnchor>()
   const [volumes, setVolumes] = useState<Record<string, number>>({})
@@ -115,7 +134,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     [pending, connecting] = useState(false)
   const [ping, setPing] = useState<number | null>(null)
   const [speakers, setSpeakers] = useState<string[]>([])
-  const [audioOpen, showAudio] = useState(false)
+  // Each request remounts the settings page on the requested section.
+  const [settings, setSettings] = useState<{ section: SettingsSection; n: number }>()
+  // A second step inside the open panel: delete a channel or block a member.
+  const [confirm, setConfirm] = useState<'deleteChannel' | 'block'>()
   const [editingId, setEditingId] = useState<number>()
   const [counts, unread] = useState<Record<number, number>>({}),
     [ignored, ignore] = useState<number[]>([])
@@ -129,12 +151,15 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const dms: Channel[] =
     state?.dms.map((d) => ({
       id: d.channelId,
-      name: state.users.find((u) => u.id === d.userId)!.displayName,
+      name: state.users.find((u) => u.id === d.userId)?.displayName ?? 'Direct message',
       type: 'dm',
     })) || []
+  // A deleted channel falls back to the first remaining text channel.
   const active = server
-    ? server.channels.find((c) => c.id === channelId && c.type === 'text') || server.channels[0]
+    ? server.channels.find((c) => c.id === channelId && c.type === 'text') ||
+      server.channels.find((c) => c.type === 'text')
     : dms.find((d) => d.id === channelId)
+  const activeDM = state?.dms.find((dm) => dm.channelId === active?.id)
   const liveChannel =
     call &&
     (state?.servers.flatMap((s) => s.channels).find((c) => c.id === call.channel.id) ??
@@ -143,14 +168,19 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   function isSpeaking(u: User) {
     return !!call && status.connected && speakers.includes(String(u.id)) && (u.id !== me?.id || !status.muted)
   }
-  function audioSettings() {
+  function openSettings(section: SettingsSection) {
     setMenu(undefined)
     modal(null)
-    if (!call) showAudio(true)
-    else {
-      focusCall(true)
-      window.dispatchEvent(new Event('voice-settings'))
-    }
+    setConfirm(undefined)
+    window.dispatchEvent(new Event('drift-close-expressions'))
+    setSettings((old) => ({ section, n: (old?.n ?? 0) + 1 }))
+  }
+  function closeSettings() {
+    setSettings(undefined)
+  }
+  // Voice preferences sync live, so the same page works in and out of a call.
+  function audioSettings() {
+    openSettings('voice')
   }
   useEffect(() => {
     window.drift.trayState({
@@ -183,6 +213,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         if (event === 'leave') return leave()
         if (event === 'show-call') {
           modal(null)
+          closeSettings()
           focusCall(true)
           return
         }
@@ -209,7 +240,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       streaming: status.sharing,
     })
   }
-  async function refresh() {
+  // Resolves with the fetched state, even when a newer refresh is already on its way.
+  async function refresh(): Promise<State | undefined> {
     const stamp = ++seq.current
     try {
       const next = await api<State>('state')
@@ -217,21 +249,29 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         setState(next)
         fail('')
       }
+      return next
     } catch (e) {
       if (stamp === seq.current) fail((e as Error).message)
     }
   }
   useEffect(() => {
     let stopped = false,
-      timer = 0
+      timer = 0,
+      attempt = 0,
+      current: WebSocket | null = null
     function start() {
+      clearTimeout(timer)
       const s = new WebSocket(ws + '/ws')
+      current = s
       socket.current = s
-      s.onopen = () => s.send(JSON.stringify({ type: 'auth', token }))
+      s.onopen = () => {
+        if (s === current) s.send(JSON.stringify({ type: 'auth', token }))
+      }
       s.onmessage = (e) => {
-        if (stopped) return
+        if (stopped || s !== current) return
         const event = JSON.parse(e.data)
         if (event.type === 'ready') {
+          attempt = 0
           wire(true)
           setStarted(true)
           presence()
@@ -243,7 +283,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             unread((n) => ({ ...n, [event.channelId]: (n[event.channelId] || 0) + 1 }))
           if (
             localStorage.silent !== 'true' &&
-            localStorage.getItem('silent:' + state?.me + ':' + event.channelId) !== 'true'
+            localStorage.getItem('silent:' + state?.me + ':' + event.channelId) !== 'true' &&
+            !state?.blocked?.includes(event.userId)
           )
             window.drift.notify(
               'Driftcall',
@@ -254,33 +295,57 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         window.dispatchEvent(new CustomEvent('drift-event', { detail: event }))
       }
       s.onclose = (e) => {
-        if (stopped) return
+        if (stopped || s !== current) return
         setStarted(true)
         wire(false)
         if (e.code === 4001) logout()
-        else timer = window.setTimeout(start, 2800)
+        else {
+          timer = window.setTimeout(start, backoff(attempt))
+          attempt = Math.min(attempt + 1, 6)
+        }
       }
+    }
+    // Back online: retry now instead of waiting out the backoff.
+    function online() {
+      if (stopped || current?.readyState === WebSocket.OPEN) return
+      const stale = current
+      current = null
+      stale?.close()
+      wire(false)
+      attempt = 0
+      start()
     }
     void refresh()
     start()
+    window.addEventListener('online', online)
     return () => {
       stopped = true
       clearTimeout(timer)
-      socket.current?.close()
+      window.removeEventListener('online', online)
+      current?.close()
       seq.current++
     }
   }, [token])
   useEffect(() => {
     presence()
   }, [status, call])
+  // The title bar and settings page read this, for example before an update restart.
+  const connected = !!call && status.connected
+  useEffect(() => setInCall(connected), [connected])
+  useEffect(() => () => setInCall(false), [])
   const incoming = dms.find(
     (d) =>
       d.id !== call?.channel.id &&
       !ignored.includes(d.id) &&
+      !state?.blocked?.includes(state.dms.find((m) => m.channelId === d.id)?.userId ?? 0) &&
       state?.users.some((u) => u.id !== state.me && u.voiceId === d.id),
   )
   useEffect(() => {
-    if (incoming && localStorage.silent !== 'true')
+    if (
+      incoming &&
+      localStorage.silent !== 'true' &&
+      localStorage.getItem('silent:' + state?.me + ':' + incoming.id) !== 'true'
+    )
       window.drift.notify('Incoming call', incoming.name + ' is calling.')
   }, [incoming?.id])
   useEffect(() => {
@@ -292,18 +357,35 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     if (
       call &&
       !state.servers.some((s) => s.channels.some((c) => c.id === call.channel.id)) &&
-      !dms.some((d) => d.id === call.channel.id)
+      !state.dms.some(
+        (d) => d.channelId === call.channel.id && !d.readOnly && !state.blocked?.includes(d.userId),
+      )
     )
       leave()
     ignore((ids) => ids.filter((id) => state.users.some((u) => u.voiceId === id && u.id !== state.me)))
   }, [state])
+  // Panels whose server or channel disappeared (deleted, left or removed) close themselves.
+  const orphan =
+    (panel === 'editChannel' && !edited) ||
+    (panel === 'editServer' && server?.id !== editingId) ||
+    ((panel === 'invite' || panel === 'boost' || panel === 'createChannel' || panel === 'kick') && !server)
+  useEffect(() => {
+    if (orphan && !busy) modal(null)
+  }, [orphan, busy])
+  useEffect(() => setConfirm(undefined), [panel, person])
+  // Open <dialog> elements, the member menu and the settings page handle their own Escape.
+  // Otherwise Escape leaves a confirmation step first, then closes the open panel.
+  const settingsOpen = !!settings
   useEffect(() => {
     function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy && !document.querySelector('dialog[open]')) modal(null)
+      if (e.key !== 'Escape' || e.defaultPrevented || settingsOpen || busy) return
+      if (document.querySelector('dialog[open]')) return
+      if (confirm) setConfirm(undefined)
+      else modal(null)
     }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
-  }, [busy])
+  }, [busy, settingsOpen, confirm])
   useEffect(() => {
     function show(event: Event) {
       const uid = (event as CustomEvent<number>).detail
@@ -323,9 +405,13 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     focusCall(false)
     connecting(false)
   }
-  async function join(channel: Channel) {
+  // Joining the live channel again only focuses it while connected. A dropped call, or an
+  // explicit reconnect, fetches a fresh token; the new token remounts Voice.
+  async function join(channel: Channel, reconnect = false) {
     const n = ++joinSeq.current
-    if (call?.channel.id === channel.id && status.connected) {
+    const { call, status } = latest.current
+    const same = call?.channel.id === channel.id
+    if (same && status.connected && !reconnect) {
       connecting(false)
       focusCall(true)
       return
@@ -336,16 +422,22 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       if (n !== joinSeq.current) return
       setStatus(emptyStatus)
       setSpeakers([])
-      setVolumes({})
-      previousVolume.current = {}
+      if (!same) {
+        setVolumes({})
+        previousVolume.current = {}
+      }
       changeCall({ channel, token })
-      focusCall(true)
+      if (!reconnect) focusCall(true)
       fail('')
     } catch (e) {
-      if (n === joinSeq.current) fail((e as Error).message)
+      if (n === joinSeq.current) fail(friendlyError(e))
     } finally {
       if (n === joinSeq.current) connecting(false)
     }
+  }
+  function reconnect() {
+    const { call } = latest.current
+    if (call) void join(liveChannel?.id === call.channel.id ? liveChannel : call.channel, true)
   }
   function navigate(sid: number, cid?: number) {
     setMenu(undefined)
@@ -357,7 +449,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   }
   function open(p: Panel, uid?: number, room: Server | null | undefined = watch ? callServer : server) {
     setMenu(undefined)
+    closeSettings()
+    setConfirm(undefined)
     if (p === 'profile' || p === 'user') {
+      setEditProfile(false)
       setProfileServerId(room?.id)
       setScope(room?.members.some((m) => m.userId === (uid ?? me?.id) && m.look) ? 'server' : 'global')
     }
@@ -402,7 +497,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     call &&
     (selected.voiceId === call.channel.id || menu?.row.closest('.vc-tile'))
   )
+  const blocked = (id: number) => (st.blocked ? st.blocked.includes(id) : undefined)
   function showMenu(e: React.MouseEvent | React.KeyboardEvent) {
+    // The settings page covers the workspace; member menus would open behind it.
+    if (settings) return
     const row = (e.target as Element).closest<HTMLElement>('[data-member-id]')
     if (!row) return
     const uid = Number(row.dataset.memberId)
@@ -430,12 +528,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       new: 'Create a server',
       join: 'Join a server',
       profile: 'Your profile',
-      settings: 'Settings',
       boost: 'Server boosts',
       friend: 'Add a friend',
       user: 'Profile',
       createChannel: 'Create a channel',
-      editChannel: 'Channel settings',
+      editChannel: confirm === 'deleteChannel' ? 'Delete channel?' : 'Channel settings',
       editServer: 'Server settings',
       kick: 'Remove member?',
       logout: 'Sign out?',
@@ -454,20 +551,28 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         return
       }
       const data = await api(name, fields)
-      await refresh()
+      const next = (await refresh()) ?? state!
+      if (name === 'leave' || name === 'deleteServer') {
+        // Move to another server, or to friends when none is left. A call there has already ended.
+        switchServer(next.servers.find((s) => s.id !== fields.serverId)?.id ?? 0)
+        switchChannel(undefined)
+      }
+      if (name === 'deleteChannel' && fields.channelId === channelId) switchChannel(undefined)
       if (data.serverId) navigate(data.serverId)
       if (name === 'dm') navigate(0, data.channelId)
-      if (name === 'createChannel' && fields.type === 'text') navigate(server!.id, data.channelId)
+      if (name === 'createChannel' && fields.type === 'text' && server) navigate(server.id, data.channelId)
+      setConfirm(undefined)
       modal(null)
     } catch (e) {
-      if (panel) invalid((e as Error).message)
-      else fail((e as Error).message)
+      if (panel) invalid(friendlyError(e))
+      else fail(friendlyError(e))
     } finally {
       work(false)
     }
   }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (confirm) return
     const form = Object.fromEntries(new FormData(e.currentTarget))
     if (panel === 'editChannel' && edited) {
       if (edited.type === 'text')
@@ -486,9 +591,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       } else modal(null)
       return
     }
-    if (panel === 'settings' || panel === 'boost') return
+    if (panel === 'boost') return
     if (panel === 'invite') {
-      void window.drift.copy(server!.invite).then(() => mark(true))
+      if (server) void window.drift.copy(server.invite).then(() => mark(true))
       return
     }
     if (!panel || panel === 'user') return
@@ -691,8 +796,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                   key={d.channelId}
                   click={() => navigate(0, d.channelId)}
                   active={active?.id === d.channelId && !watch}
+                  sub={blocked(d.userId) ? 'Blocked' : undefined}
+                  blocked={blocked(d.userId)}
                 >
-                  <Badge n={counts[d.channelId]} />
+                  {blocked(d.userId) ? (
+                    <Ban size={15} className="blocked-mark" aria-label="Blocked" />
+                  ) : (
+                    <Badge n={counts[d.channelId]} />
+                  )}
                 </Person>
               ))}
               {!dms.length && <p>Open a member’s profile to start a conversation.</p>}
@@ -736,10 +847,20 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )}
         <div className="self">
           <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
-          <button className="tool" title="Microphone and speakers" onClick={audioSettings}>
+          <button
+            className="tool"
+            title="Microphone and speakers"
+            aria-label="Microphone and speakers"
+            onClick={audioSettings}
+          >
             <Settings2 />
           </button>
-          <button className="tool" title="Settings" onClick={() => open('settings')}>
+          <button
+            className="tool"
+            title="Settings"
+            aria-label="Settings"
+            onClick={() => openSettings('account')}
+          >
             <Settings />
           </button>
         </div>
@@ -783,6 +904,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             onLeave={leave}
             onStatus={setStatus}
             onPing={setPing}
+            onReconnect={reconnect}
             hidden={!watch}
           />
         )}
@@ -791,6 +913,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             <Chat
               key={active.id}
               channel={active}
+              blocked={
+                activeDM && (blocked(activeDM.userId) ? 'self' : activeDM.readOnly ? 'other' : undefined)
+              }
               users={st.users}
               me={self.id}
               canManage={manager}
@@ -868,6 +993,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
               (owner || menuMember.role === 'member')
             )
           }
+          blocked={blocked(selected.id)}
           volume={inCall && selected.id !== self.id ? (volumes[selected.id] ?? 100) : undefined}
           restore={previousVolume.current[selected.id] ?? 100}
           onVolume={(v) => volumeFor(String(selected.id), v)}
@@ -880,12 +1006,45 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           audioSettings={audioSettings}
         />
       )}
-      {audioOpen && <StandaloneSettings onClose={() => showAudio(false)} />}
+      {settings && (
+        <div
+          className="settings-layer"
+          onKeyDown={(e) => {
+            // Keep Escape away from the call view and other listeners on window. That also skips the
+            // page's own window listener, so apply its rule: close unless another layer is open.
+            if (e.key !== 'Escape') return
+            e.stopPropagation()
+            if (e.defaultPrevented || document.querySelector('dialog[open], .backdrop, .update-confirm'))
+              return
+            e.preventDefault()
+            closeSettings()
+          }}
+        >
+          <SettingsPage
+            key={settings.n}
+            state={state}
+            me={me}
+            appearance={appearance}
+            section={settings.section}
+            onClose={closeSettings}
+            onEditProfile={() => {
+              open('profile')
+              setScope('global')
+              setEditProfile(true)
+            }}
+            onLogout={() => open('logout')}
+            refresh={async () => {
+              await refresh()
+            }}
+          />
+        </div>
+      )}
       {(panel === 'profile' || panel === 'user') && view && (
         <Profile
           key={view.id}
           user={view}
           own={view.id === self.id}
+          startEditing={editProfile}
           serverName={member ? profileRoom?.name : undefined}
           hasOverride={!!member?.look}
           scope={profileScope}
@@ -908,7 +1067,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         >
           {panel === 'profile' ? (
             <>
-              <button type="button" className="secondary" onClick={() => open('settings')}>
+              <button type="button" className="secondary" onClick={() => openSettings('account')}>
                 <Settings size={16} />
                 Settings
               </button>
@@ -923,18 +1082,25 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           ) : (
             target && (
               <>
-                <button type="button" className="primary" onClick={() => action('dm', { userId: target.id })}>
-                  Message
-                </button>
-                {!(st.friends.includes(target.id) || st.outgoing.includes(target.id)) && (
+                {!blocked(target.id) && (
                   <button
                     type="button"
-                    className="secondary"
-                    onClick={() => action('friend', { username: target.username })}
+                    className="primary"
+                    onClick={() => action('dm', { userId: target.id })}
                   >
-                    {st.incoming.includes(target.id) ? 'Accept request' : 'Add friend'}
+                    Message
                   </button>
                 )}
+                {!blocked(target.id) &&
+                  !(st.friends.includes(target.id) || st.outgoing.includes(target.id)) && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => action('friend', { username: target.username })}
+                    >
+                      {st.incoming.includes(target.id) ? 'Accept request' : 'Add friend'}
+                    </button>
+                  )}
                 {[...st.friends, ...st.outgoing, ...st.incoming].includes(target.id) && (
                   <button
                     type="button"
@@ -988,6 +1154,46 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                       {target.vip ? 'Reclaim pass' : 'Give 14-day VIP pass'}
                     </button>
                   )}
+                {blocked(target.id) === true && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => action('block', { userId: target.id, block: false })}
+                  >
+                    <Ban size={15} />
+                    Unblock
+                  </button>
+                )}
+                {blocked(target.id) === false &&
+                  (confirm === 'block' ? (
+                    <div className="block-confirm" role="group" aria-label={'Block ' + target.displayName}>
+                      <p>
+                        Block {target.displayName}? They can’t message you, call you or send you friend
+                        requests, and any friendship between you ends.
+                      </p>
+                      <button
+                        type="button"
+                        className="secondary"
+                        autoFocus
+                        onClick={() => setConfirm(undefined)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary danger"
+                        onClick={() => action('block', { userId: target.id, block: true })}
+                      >
+                        <Ban size={15} />
+                        Block
+                      </button>
+                    </div>
+                  ) : (
+                    <button type="button" className="secondary danger" onClick={() => setConfirm('block')}>
+                      <Ban size={15} />
+                      Block
+                    </button>
+                  ))}
                 {formError && <p role="alert">{formError}</p>}
               </>
             )
@@ -999,10 +1205,15 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           key={server.id}
           server={server}
           manager={manager}
+          owner={owner}
+          me={self.id}
+          users={st.users}
           ping={status.connected && callServer?.id === server.id ? ping : null}
           busy={busy}
           error={formError}
           save={(fields) => void action('editServer', fields)}
+          run={(name, fields) => void action(name, fields)}
+          clearError={() => invalid('')}
           close={() => modal(null)}
         />
       )}
@@ -1087,73 +1298,21 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                   <button className="primary">Create channel</button>
                 </>
               )}
-              {panel === 'editChannel' && edited && (
-                <>
-                  <label>
-                    Channel name
-                    <input
-                      autoFocus={manager}
-                      name="name"
-                      required
-                      maxLength={48}
-                      defaultValue={edited.name}
-                      readOnly={!manager}
-                    />
-                  </label>
-                  <label>
-                    Topic
-                    <input
-                      name="topic"
-                      maxLength={240}
-                      placeholder={manager ? 'What is this channel for?' : 'No topic'}
-                      defaultValue={edited.topic}
-                      readOnly={!manager}
-                    />
-                  </label>
-                  {edited.type === 'voice' ? (
-                    <>
-                      <label>
-                        Voice bitrate
-                        <select
-                          name="audioBitrate"
-                          disabled={!manager}
-                          defaultValue={edited.usesServerBitrate ? 0 : edited.audioBitrate || 64}
-                        >
-                          <option value={0}>
-                            Server default · {server?.quality?.audioBitrate ?? 64} kbps
-                          </option>
-                          {server &&
-                            voiceRates(server).map((rate) => (
-                              <option key={rate} value={rate}>
-                                {rate} kbps
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      <p>Higher bitrates use more data for clearer voice.</p>
-                    </>
-                  ) : (
-                    <label>
-                      <input
-                        name="silentChannel"
-                        type="checkbox"
-                        defaultChecked={
-                          localStorage.getItem('silent:' + self.id + ':' + edited.id) === 'true'
-                        }
-                      />{' '}
-                      Mute desktop alerts for this channel
-                    </label>
-                  )}
-                  <button className="primary">
-                    {manager || edited.type === 'text' ? 'Save changes' : 'Done'}
-                  </button>
-                  {edited.type === 'voice' && (
-                    <button className="secondary" type="button" onClick={audioSettings}>
-                      <Settings2 size={16} />
-                      Microphone and speakers
-                    </button>
-                  )}
-                </>
+              {panel === 'editChannel' && edited && server && (
+                <ChannelSettings
+                  edited={edited}
+                  server={server}
+                  me={self.id}
+                  manager={manager}
+                  busy={busy}
+                  confirming={confirm === 'deleteChannel'}
+                  confirmDelete={(value) => {
+                    invalid('')
+                    setConfirm(value ? 'deleteChannel' : undefined)
+                  }}
+                  remove={() => void action('deleteChannel', { channelId: edited.id })}
+                  audioSettings={audioSettings}
+                />
               )}
               {panel === 'boost' && server && (
                 <Boosts
@@ -1164,37 +1323,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     await refresh()
                   }}
                 />
-              )}
-              {panel === 'settings' && (
-                <>
-                  <button type="button" className="settings-person" onClick={() => open('profile')}>
-                    <Avatar user={me} size={44} />
-                    <span>
-                      <b>
-                        <DisplayName user={me} />
-                      </b>
-                      <small>View and edit profile</small>
-                    </span>
-                    <Sparkles size={17} />
-                  </button>
-                  <Appearance {...appearance} />
-                  <label>
-                    <input
-                      type="checkbox"
-                      defaultChecked={localStorage.silent === 'true'}
-                      onChange={(e) => (localStorage.silent = String(e.currentTarget.checked))}
-                    />{' '}
-                    Mute desktop notifications
-                  </label>
-                  <button type="button" className="secondary" onClick={audioSettings}>
-                    <Settings2 size={16} />
-                    Voice &amp; video settings
-                  </button>
-                  <button type="button" className="secondary" onClick={() => open('logout')}>
-                    <LogOut size={16} />
-                    Sign out
-                  </button>
-                </>
               )}
               {panel === 'logout' && (
                 <>

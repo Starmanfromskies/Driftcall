@@ -145,8 +145,11 @@ module.exports = function tenor(win) {
     )
       void choose(p, src, link)
   })
-  ipcMain.on('tenor:control', (event, { id, action, query, bounds }) => {
+  ipcMain.on('tenor:control', (event, command) => {
+    // Check the sender before reading the message so other frames cannot throw in the main process.
     if (win.isDestroyed() || event.senderFrame !== win.webContents.mainFrame) return
+    if (!command || typeof command !== 'object') return
+    const { id, action, query, bounds } = command
     if (action === 'open') return start(id, query, bounds)
     const p = picker
     if (!p || id !== p.id) return

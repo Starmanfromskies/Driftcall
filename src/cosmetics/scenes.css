@@ -1,0 +1,396 @@
+/* Built-in animated banner scenes. Each scene is one SVG drawn in an 800 by 250 view box.
+   Motion only runs when Windows allows animation; without it every scene is a still picture.
+   Only transform and opacity animate. Galleries pause previews that are scrolled out of view. */
+.sc-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+.sc-glint,
+.sc-float,
+.sc-rush,
+.sc-steam,
+.sc-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.sc-flame,
+.sc-eq,
+.sc-aurora {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.sc-streak,
+.sc-load {
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sc-twinkle {
+    animation: sc-twinkle 3s ease-in-out infinite;
+  }
+  .sc-pulse {
+    animation: sc-pulse 4s ease-in-out infinite alternate;
+  }
+  .sc-glint {
+    animation: sc-glint 3s ease-in-out infinite;
+  }
+  .sc-pan {
+    animation: sc-pan 60s linear infinite;
+  }
+  .sc-move {
+    animation: sc-move 8s linear infinite;
+  }
+  .sc-float {
+    animation: sc-float 6s linear infinite;
+  }
+  .sc-approach {
+    animation: sc-approach 5s cubic-bezier(0.6, 0, 1, 0.8) infinite;
+  }
+  .sc-rush {
+    animation: sc-rush 2s cubic-bezier(0.7, 0, 1, 0.6) infinite;
+  }
+  .sc-streak {
+    animation: sc-streak 2s cubic-bezier(0.5, 0, 1, 0.7) infinite;
+  }
+  .sc-zoom {
+    animation: sc-zoom 4s cubic-bezier(0.7, 0, 1, 0.5) infinite;
+  }
+  .sc-bob {
+    animation: sc-bob 6s ease-in-out infinite alternate;
+  }
+  .sc-sway {
+    animation: sc-sway 5s ease-in-out infinite alternate;
+  }
+  .sc-spin,
+  .sc-turn {
+    animation: sc-spin 30s linear infinite;
+  }
+  .sc-blink {
+    animation: sc-blink 5s steps(1) infinite;
+  }
+  .sc-chase {
+    animation: sc-chase 1.2s steps(1) infinite;
+  }
+  .sc-flicker {
+    animation: sc-flicker 3s linear infinite;
+  }
+  .sc-flame {
+    animation: sc-flame 1.4s ease-in-out infinite alternate;
+  }
+  .sc-eq {
+    animation: sc-eq 0.9s ease-in-out infinite alternate;
+  }
+  .sc-flash {
+    animation: sc-flash 7s linear infinite;
+  }
+  .sc-glitch {
+    animation: sc-glitch 4s steps(1) infinite;
+  }
+  .sc-shoot {
+    animation: sc-shoot 9s ease-in infinite;
+  }
+  .sc-aurora {
+    animation: sc-aurora 12s ease-in-out infinite alternate;
+  }
+  .sc-steam {
+    animation: sc-steam 5s ease-out infinite;
+  }
+  .sc-load {
+    animation: sc-load 5s steps(12) infinite;
+  }
+  .sc-firefly {
+    animation: sc-firefly 7s ease-in-out infinite;
+  }
+  /* Must follow every shorthand above. */
+  .sc-back {
+    animation-direction: reverse;
+  }
+}
+@keyframes sc-twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes sc-pulse {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes sc-glint {
+  0%,
+  100% {
+    transform: scale(0.25) rotate(0deg);
+    opacity: 0.1;
+  }
+  50% {
+    transform: scale(1) rotate(90deg);
+    opacity: 1;
+  }
+}
+@keyframes sc-pan {
+  to {
+    transform: translateX(-800px);
+  }
+}
+@keyframes sc-move {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(var(--x, 0px), var(--y, 0px));
+  }
+}
+@keyframes sc-float {
+  from {
+    transform: translate(0, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15%,
+  75% {
+    opacity: var(--o, 1);
+  }
+  to {
+    transform: translate(var(--x, 0px), var(--y, 0px)) rotate(var(--rot, 0deg));
+    opacity: 0;
+  }
+}
+@keyframes sc-approach {
+  from {
+    transform: translateY(var(--from, 0px));
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    transform: translateY(var(--to, 0px));
+    opacity: 1;
+  }
+}
+@keyframes sc-rush {
+  from {
+    transform: translate(0, 0) scale(0.15);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(var(--x, 0px), var(--y, 0px)) scale(var(--s, 3));
+    opacity: 1;
+  }
+}
+@keyframes sc-streak {
+  from {
+    transform: translateX(0) scaleX(0.1);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(var(--go, 300px)) scaleX(1.6);
+    opacity: 0.9;
+  }
+}
+@keyframes sc-zoom {
+  from {
+    transform: scale(0.04);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+@keyframes sc-bob {
+  from {
+    transform: translateY(calc(var(--a, 5px) * -1));
+  }
+  to {
+    transform: translateY(var(--a, 5px));
+  }
+}
+@keyframes sc-sway {
+  from {
+    transform: rotate(calc(var(--a, 4deg) * -1));
+  }
+  to {
+    transform: rotate(var(--a, 4deg));
+  }
+}
+@keyframes sc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes sc-blink {
+  0% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.15;
+  }
+  85% {
+    opacity: 1;
+  }
+}
+@keyframes sc-chase {
+  0% {
+    opacity: 1;
+  }
+  33% {
+    opacity: 0.25;
+  }
+}
+@keyframes sc-flicker {
+  0%,
+  18%,
+  22%,
+  60%,
+  64%,
+  100% {
+    opacity: 1;
+  }
+  20%,
+  62% {
+    opacity: 0.35;
+  }
+  40% {
+    opacity: 0.8;
+  }
+}
+@keyframes sc-flame {
+  0% {
+    transform: scale(1, 0.9) skewX(-2deg);
+  }
+  50% {
+    transform: scale(0.94, 1.08) skewX(2deg);
+  }
+  100% {
+    transform: scale(1.04, 0.96) skewX(-1deg);
+  }
+}
+@keyframes sc-eq {
+  from {
+    transform: scaleY(0.25);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@keyframes sc-flash {
+  0%,
+  61%,
+  66%,
+  69%,
+  100% {
+    opacity: 0;
+  }
+  62%,
+  67% {
+    opacity: var(--o, 0.9);
+  }
+  64% {
+    opacity: calc(var(--o, 0.9) * 0.3);
+  }
+}
+@keyframes sc-glitch {
+  0%,
+  12%,
+  57%,
+  100% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  8% {
+    opacity: 0.9;
+    transform: translateX(-14px);
+  }
+  10% {
+    opacity: 0.4;
+    transform: translateX(10px);
+  }
+  55% {
+    opacity: 0.7;
+    transform: translateX(6px);
+  }
+}
+@keyframes sc-shoot {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  2% {
+    opacity: 1;
+  }
+  10%,
+  100% {
+    transform: translate(var(--x, 200px), var(--y, 60px));
+    opacity: 0;
+  }
+}
+@keyframes sc-aurora {
+  from {
+    transform: translateX(-24px) scaleY(0.85);
+    opacity: 0.55;
+  }
+  to {
+    transform: translateX(24px) scaleY(1.12);
+    opacity: 0.95;
+  }
+}
+@keyframes sc-steam {
+  from {
+    transform: translate(0, 0) scale(0.6);
+    opacity: 0;
+  }
+  25% {
+    opacity: var(--o, 0.4);
+  }
+  to {
+    transform: translate(var(--x, 0px), var(--y, -60px)) scale(2.2);
+    opacity: 0;
+  }
+}
+@keyframes sc-load {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes sc-firefly {
+  0%,
+  100% {
+    transform: translate(0, 0);
+    opacity: 0.2;
+  }
+  25% {
+    transform: translate(var(--x, 12px), calc(var(--y, 10px) * -1));
+    opacity: 1;
+  }
+  50% {
+    transform: translate(calc(var(--x, 12px) * -0.5), var(--y, 10px));
+    opacity: 0.3;
+  }
+  75% {
+    transform: translate(calc(var(--x, 12px) * -1), calc(var(--y, 10px) * 0.4));
+    opacity: 1;
+  }
+}

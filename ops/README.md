@@ -5,11 +5,23 @@
 The reference server is Ubuntu 24.04 x64 with systemd. The client talks to the IP in desktop/host.json. It checks the public TLS certificate bundled in desktop/server.crt. A browser without that certificate will not automatically trust the service.
 
 1. Fetch the [Node 24.20.0 x64 archive](https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-x64.tar.xz) as node.tar.xz and the [LiveKit 1.14.0 archive](https://github.com/livekit/livekit/releases/download/v1.14.0/livekit_1.14.0_linux_amd64.tar.gz) as lk.tgz into a private staging directory. The checked hashes are in prepare.sh.
-2. On a new machine run `bash prepare.sh <public-ip>` as root from that directory. It creates a service account, runtime, fresh TLS identity, media credentials and a first-use invitation. Existing deployments retain /etc/driftcall and /var/lib/driftcall. Restore the original certificate and key for existing clients.
-3. Place server/*.mjs and server/package*.json in /opt/driftcall/server. Set `PATH=/opt/driftcall/runtime/bin:$PATH` and run `npm ci --omit=dev --ignore-scripts` in that directory. Install the two .service files into /etc/systemd/system. Run `systemctl daemon-reload` then `systemctl enable --now drift-media driftcall`.
-4. The Node service owns TCP 443. LiveKit signaling is on loopback TCP 7880. Media uses UDP 7882 with TCP 7881 fallback. See [LiveKit ports](https://docs.livekit.io/transport/self-hosting/ports-firewall/). Keep unrelated services on their existing ports.
+2. On a new machine run `bash prepare.sh <public-ip> [--deploy-key <publisher-key.pub>] [--firewall]` as root from that directory. It creates a service account, the restricted `driftcall-deploy` [publishing account](#publishing-account), the backup folder /var/backups/driftcall, runtime, fresh TLS identity, media credentials and a first-use invitation. `--deploy-key` authorizes one OpenSSH public key for publishing. `--firewall` is described in step 4. Existing deployments retain /etc/driftcall and /var/lib/driftcall. Restore the original certificate and key for existing clients.
+3. Place server/*.mjs and server/package*.json in /opt/driftcall/server. Set `PATH=/opt/driftcall/runtime/bin:$PATH` and run `npm ci --omit=dev --ignore-scripts` in that directory. Install driftcall.service and drift-media.service into /etc/systemd/system. Run `systemctl daemon-reload` then `systemctl enable --now drift-media driftcall`. Then set up [database backups](#database-backups).
+4. The Node service owns TCP 443. LiveKit signaling is on loopback TCP 7880. Media uses UDP 7882 with TCP 7881 fallback. See [LiveKit ports](https://docs.livekit.io/transport/self-hosting/ports-firewall/). Keep unrelated services on their existing ports. prepare.sh changes no firewall rules unless you pass `--firewall`. With the flag it enables ufw, denies other incoming traffic and allows only SSH (TCP 22, or `SSH_PORT=<port>`), 443/tcp, 7881/tcp and 7882/udp. Leave the flag out on a host that runs other services, or open their ports first.
 5. On a fresh deployment, copy the public certificate to desktop/server.crt, update the fingerprint and host in desktop/host.json and allowed connections in index.html. Supply a matching Ed25519 release verification key and protect the private key separately. Deliver the first invitation privately to the owner or place only its value in the owner profile at %APPDATA%/Driftcall/owner-invite. The app removes this file after successful sign-in.
 6. Verify `curl --cacert desktop/server.crt https://<public-ip>/health` returns a true ok value. Test registration in an isolated database, then check text, audio and a moving test window with two clients. Read actual received FPS in the overlay. No live owner registration is needed for this test.
+
+## Upgrade to 1.0.7
+
+Upgrade the chat service first. The desktop client uses new account, blocking, channel management and profile actions. Existing 1.0.6 clients can use the updated service. Keep the current TLS identity, service.env, LiveKit service and media configuration. Do not rerun prepare.sh on an existing installation.
+
+1. On the Windows build PC run `npm ci`, `npm run typecheck`, `npm test` and `npm run test:ui`. Stage the four server modules and both package files in a private folder on the host. Check the installed Node 24 runtime and available space for both the snapshot and release files.
+2. As an administrator, keep the old server directory and update manifest in a private recovery directory. Stop driftcall briefly and copy the entire data directory, including SQLite sidecar files and attachments. Use the actual DB location from service.env. Confirm `PRAGMA integrity_check` returns `ok` and `PRAGMA foreign_key_check` returns no rows on the copied database.
+3. Replace index.mjs, store.mjs, customization.mjs and livekit.mjs together. Use root ownership and mode 0644. The production package files are unchanged from 1.0.6. For a different baseline, stage dependencies using the production lockfile and the command in First installation. Start driftcall. Startup adds blocks and id_counters without rebuilding existing tables. The counters keep deleted IDs out of later server and channel allocations.
+4. Check `systemctl is-active driftcall drift-media`, the pinned HTTPS health response and the new tables. An installer GET with `Range: bytes=0-3` should return HTTP 206 with four bytes. Set [upload limits](../server/API.md#storage-limits) in service.env if needed. Install and verify the [backup timer](#database-backups) separately.
+5. Publish the Windows setup and block map in GitHub Releases. Label the smaller optional payload `Driftcall-Update-<version>.exe` there. Publish the signed in-app files using the distinct host filenames below. Verify the public download hashes and the live manifest.
+
+If validation fails before rollout, stop driftcall, restore the previous server modules and dependencies, and start it again. The 1.0.6 server ignores the new tables and cannot enforce blocks or serve the new account actions. Withhold the client rollout or withdraw the manifest until the service is corrected. Restoring older data discards intervening changes. Restore a database and its matched attachments only when necessary.
 
 ## Desktop updates
 
@@ -20,6 +32,35 @@ On Windows x64, `npm run release:windows` builds the complete installer and bloc
 - The client verifies the Ed25519 manifest, payload length and SHA-256. [The compact updater](Update.cs) checks the SHA-256 of `%LOCALAPPDATA%\driftcall-updater\installer.exe` cached by NSIS. It reconstructs the new setup in a temporary file. An unavailable or incompatible base prompts for the full installer over certificate-pinned HTTPS. Both paths check the expected full size and SHA-256 embedded in the signed payload before launching NSIS.
 - Run `node ops/verify-update.cjs --download` to verify the published payload without installing. For **compact builds only**, the staged executable accepts `--verify <path-to-previous-full-setup>` and `--verify-full`. Both check the final hash and exit without installing. The latter downloads the complete fallback from the application host. Exit 0 means success. A normal NSIS setup does not support these verification switches.
 - Keep each previous manifest with all matching payloads for rollback. Restoring it stops the new rollout. Already updated clients require a higher version for corrections. No chat or media service restart is needed.
+- The 1.0.7 client saves an interrupted download as a digest-specific .part file in the temporary folder. A retry requests the remaining bytes. A full HTTP 200 response restarts from zero. The compact updater can resume its own full fallback twice during a run. Both paths verify the entire file.
+- From 1.0.7 the client starts the downloaded updater with a visible window, so the compact updater's prompts and the NSIS progress appear on screen. Earlier clients started it hidden.
+- The Windows build sets Electron fuses through `build.electronFuses` in package.json. `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect` have no effect on the installed app, and Electron loads only the bundled app.asar after checking its embedded integrity hash. Check a build with `npx @electron/fuses read --app <win-unpacked>/Driftcall.exe`. Debug with `npm run dev`, which uses the unmodified Electron from node_modules.
+
+## Publishing account
+
+`npm run publish:windows` connects as the account in `DRIFTCALL_DEPLOY_USER`. Without it, publishing uses `root` as in earlier releases. `driftcall-deploy` owns no service files. Through the `driftcall-deploy` group it can write /opt/driftcall/updates (mode 2775, owner root) and nothing else in the service tree. Server code updates and restores still need an administrator account.
+
+To switch an existing host, run these commands as root. Replace the placeholder with the publisher's public key, for example the contents of `~/.ssh/id_ed25519.pub`. The `restrict` prefix turns off port forwarding, agent forwarding and terminals for that key.
+
+```sh
+useradd --create-home --user-group --shell /bin/bash driftcall-deploy
+install -d -m 0700 -o driftcall-deploy -g driftcall-deploy /home/driftcall-deploy/.ssh
+printf 'restrict %s\n' '<ssh-ed25519 AAAA... publisher>' > /home/driftcall-deploy/.ssh/authorized_keys
+chown driftcall-deploy:driftcall-deploy /home/driftcall-deploy/.ssh/authorized_keys
+chmod 0600 /home/driftcall-deploy/.ssh/authorized_keys
+chgrp -R driftcall-deploy /opt/driftcall/updates
+chmod 2775 /opt/driftcall/updates
+```
+
+Existing files in the folder keep mode 0644. The account replaces them by renaming new files over them, which needs write access to the folder only. On the publishing PC, select the account in PowerShell and confirm it can write the folder without changing it:
+
+```powershell
+[Environment]::SetEnvironmentVariable('DRIFTCALL_DEPLOY_USER', 'driftcall-deploy', 'User')
+$env:DRIFTCALL_DEPLOY_USER = 'driftcall-deploy'
+ssh driftcall-deploy@<public-ip> 'test -w /opt/driftcall/updates && echo writable'
+```
+
+The expected output is `writable`. The next `npm run publish:windows -- <version>` then uploads as driftcall-deploy. `npm run publish:windows -- --upload-only` re-sends the release already in `release/updates/` if you want an end-to-end check. To roll back, remove the variable with `[Environment]::SetEnvironmentVariable('DRIFTCALL_DEPLOY_USER', $null, 'User')` and open a new terminal. The server-side group permission can stay.
 
 ## Maintenance and recovery
 
@@ -38,7 +79,42 @@ WHERE audioBitrate=0;
 
 Version 1.0.3 adds `server/customization.mjs` alongside `index.mjs` and `store.mjs`. Install all three together. The server creates the additional SQLite tables on startup. Profile images and files up to 8 MiB stay in SQLite. Larger attachments use the `attachments` directory beside the configured database. The service creates that directory on demand. Include it with the database in a consistent snapshot. Track free disk space, especially on hosts with multiple large uploads. To roll back the server, restore the previous code files together and restart the chat service. Keep the new tables and attachments intact. Older servers cannot serve large files or profile artwork.
 
-- Inspect `systemctl status drift-media driftcall` and service logs. Track free disk space because attachments share the SQLite file. Use the SQLite backup API for a consistent copy or stop the service before copying the database and WAL files. Store database copies, TLS material and service.env outside Git.
+- Inspect `systemctl status drift-media driftcall` and service logs. Track space for both SQLite and the attachments directory. Use the [daily snapshots](#database-backups) or stop the service before copying the database and WAL files. Store database copies, TLS material and service.env outside Git.
 - For a server update keep the previous server directory, package lock and consistent database snapshot. Install dependencies from the new lock, restart driftcall and check health. To roll back, restore the previous server directory and restart it. Restore data only after reviewing changes made since the snapshot.
 - Publishing a desktop version does not restart the chat service. To withdraw an update, restore the previous signed latest.json with its matching installer. Already updated clients only accept a higher version, so ship the corrected code with a new version.
 - Windows Authenticode and the in-app Ed25519 signature serve different purposes. This build verifies the in-app manifest and SHA-256 after download. It does not have a public Authenticode certificate.
+
+## Database backups
+
+[backup.mjs](backup.mjs) copies the chat database with the SQLite backup API in one read transaction, so the snapshot reflects one moment while the chat service keeps running. It converts the copy to a single self-contained file, runs `PRAGMA integrity_check` and only then renames it to `driftcall-<UTC time>.sqlite`. It keeps the newest 14 snapshots and deletes older files that match that name pattern only. A failed run leaves the previous snapshots in place and exits with status 1.
+
+Install it once as root from a folder containing the three files from `ops/`:
+
+```sh
+install -m 0644 backup.mjs /opt/driftcall/backup.mjs
+install -d -o driftcall -g driftcall -m 0700 /var/backups/driftcall
+install -m 0644 driftcall-backup.service driftcall-backup.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now driftcall-backup.timer
+systemctl start driftcall-backup.service
+journalctl -u driftcall-backup.service -n 5 --no-pager
+```
+
+The log should end with `Saved /var/backups/driftcall/driftcall-<time>.sqlite (<bytes> bytes). Kept 1, removed 0.` The timer runs daily at 03:30 server time with up to 20 minutes of random delay. It catches up after downtime. `systemctl list-timers driftcall-backup.timer` shows the next run. Change `KEEP`, `DB` or `BACKUP_DIR` in the service file, or run `node /opt/driftcall/backup.mjs --db <file> --dir <folder> --keep <count>` by hand as the driftcall user.
+
+- **Attachments are separate.** Files over 8 MiB live in `/var/lib/driftcall/attachments`, outside the database. Copy that directory after each snapshot, for example with `rsync -a /var/lib/driftcall/attachments/ <backup-host>:driftcall/attachments/`. Leave out `--delete` so files referenced by older snapshots stay available.
+- Snapshots stay on the same disk as the database. They protect against mistakes and damaged files, not disk loss. Copy them to another machine regularly. They contain every message, every attachment up to 8 MiB, profiles and session hashes, so keep them private.
+
+To restore, run as root on the server:
+
+```sh
+systemctl stop driftcall
+install -d -o driftcall -g driftcall -m 0700 /var/lib/driftcall/before-restore
+mv /var/lib/driftcall/chat.sqlite* /var/lib/driftcall/before-restore/
+install -o driftcall -g driftcall -m 0600 /var/backups/driftcall/driftcall-<time>.sqlite /var/lib/driftcall/chat.sqlite
+rsync -a <attachment-copy>/ /var/lib/driftcall/attachments/
+chown -R driftcall:driftcall /var/lib/driftcall/attachments
+systemctl start driftcall
+```
+
+Move the `-wal` and `-shm` files aside together with the old database, as the `mv` above does. A leftover WAL file from the old database must never meet the restored file. Check `curl --cacert desktop/server.crt https://<public-ip>/health` and sign in with a test account. Messages, accounts and sign-ins created after the snapshot are gone. Clients signed in after the snapshot return to the sign-in screen. Attachments missing from the copied directory fail to download. Extra files are harmless. Delete `before-restore` only after reviewing the result. The media service needs no restart.

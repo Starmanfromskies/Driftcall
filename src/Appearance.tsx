@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { Check, Gem } from 'lucide-react'
+import { useState, useEffect, type CSSProperties } from 'react'
+import { Check, Gem, RotateCcw } from 'lucide-react'
 import { lightColor } from './Avatar'
 import type { Server, State } from './model'
 import './appearance.css'
@@ -54,6 +54,7 @@ function iconImage(index: number) {
   return canvas.toDataURL()
 }
 const images = icons.map((_, i) => (i ? iconImage(i) : ''))
+const defaultIcon = new URL('../desktop/icon.png', import.meta.url).href
 export function useAppearance() {
   const [custom, setCustom] = useState<string>(() =>
     /^#[\da-f]{6},#[\da-f]{6}$/i.test(localStorage.tint || '') ? localStorage.tint : '',
@@ -82,7 +83,9 @@ export function useAppearance() {
   }, [icon])
   return { theme, selectTheme, icon, selectIcon, custom, setCustom }
 }
-export function Appearance({
+// The full appearance section of the settings page, with a live preview of the
+// current colors and a small window preview for every theme.
+export function AppearancePage({
   theme,
   selectTheme,
   icon,
@@ -92,61 +95,126 @@ export function Appearance({
 }: ReturnType<typeof useAppearance>) {
   const colors = custom ? custom.split(',') : themes[theme].slice(1)
   return (
-    <section className="looks">
-      <header>
-        Color theme <span>{custom ? 'Custom' : themes[theme][0]}</span>
-      </header>
-      <div className="swatches">
-        {themes.map(([name, accent, bg], n) => (
-          <button
-            type="button"
-            aria-pressed={!custom && n === theme}
-            title={name}
-            key={name}
-            onClick={() => {
-              setCustom('')
-              selectTheme(n)
-            }}
-            style={{ background: 'linear-gradient(130deg,' + accent + ' 0 42%,' + bg + ' 44%)' }}
-          >
-            {!custom && n === theme && <Check size={14} />}
-          </button>
-        ))}
+    <div className="ap-page">
+      <div className="ap-preview" aria-hidden>
+        <div className="ap-p-bar">
+          <i />
+          <span />
+        </div>
+        <div className="ap-p-body">
+          <div className="ap-p-rail">
+            <b className="on" />
+            <b />
+            <b />
+          </div>
+          <div className="ap-p-side">
+            <i className="ap-p-title" />
+            <span className="on" />
+            <span />
+            <span />
+            <span />
+            <div className="ap-p-dock">
+              <i />
+            </div>
+          </div>
+          <div className="ap-p-chat">
+            {[62, 44, 70].map((width, n) => (
+              <div className="ap-p-message" key={n}>
+                <b />
+                <span>
+                  <i />
+                  <i style={{ width: width + '%' }} />
+                </span>
+              </div>
+            ))}
+            <div className="ap-p-input">
+              <i />
+            </div>
+          </div>
+        </div>
       </div>
-      <div className="theme-colors">
-        {['Accent', 'Background tint'].map((name, i) => (
-          <label key={name}>
-            <input
-              type="color"
-              value={colors[i]}
-              aria-label={name}
-              onChange={(e) => setCustom(colors.map((v, n) => (n === i ? e.target.value : v)).join(','))}
-            />
-            {name}
-          </label>
-        ))}
-      </div>
-      <header>
-        Window and tray icon <span>{icons[icon]}</span>
-      </header>
-      <div className="icons">
-        {icons.map((name, n) => (
-          <button
-            key={name}
-            title={name + ' icon'}
-            type="button"
-            aria-pressed={icon === n}
-            onClick={() => selectIcon(n)}
-          >
-            {images[n] ? (
-              <img src={images[n]} alt="" />
-            ) : (
-              <img src={new URL('../desktop/icon.png', import.meta.url).href} alt="" />
-            )}
-          </button>
-        ))}
-      </div>
-    </section>
+      <section className="ap-block" aria-labelledby="ap-theme-title">
+        <header>
+          <h3 id="ap-theme-title">Color theme</h3>
+          <span>{custom ? 'Custom colors' : themes[theme][0]}</span>
+        </header>
+        <div className="ap-themes" role="group" aria-label="Color themes">
+          {themes.map(([name, accent, base], n) => {
+            const chosen = !custom && n === theme
+            return (
+              <button
+                type="button"
+                className="ap-theme"
+                aria-pressed={chosen}
+                key={name}
+                onClick={() => {
+                  setCustom('')
+                  selectTheme(n)
+                }}
+                style={{ '--ap-accent': accent, '--ap-base': base } as CSSProperties}
+              >
+                <span className="ap-mini" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span className="ap-name">
+                  {name}
+                  {chosen && <Check size={13} strokeWidth={3} />}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+      <section className="ap-block" aria-labelledby="ap-custom-title">
+        <header>
+          <h3 id="ap-custom-title">Custom colors</h3>
+          {custom && (
+            <button type="button" className="ap-reset" onClick={() => setCustom('')}>
+              <RotateCcw size={13} />
+              Use {themes[theme][0]} colors
+            </button>
+          )}
+        </header>
+        <p>Choose your own accent and background tint. Dark accents are lightened so text stays readable.</p>
+        <div className="ap-colors">
+          {['Accent', 'Background tint'].map((name, i) => (
+            <label key={name}>
+              <input
+                type="color"
+                value={colors[i]}
+                onChange={(e) => setCustom(colors.map((v, n) => (n === i ? e.target.value : v)).join(','))}
+              />
+              <span>
+                <b>{name}</b>
+                <small>{colors[i].toUpperCase()}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section className="ap-block" aria-labelledby="ap-icon-title">
+        <header>
+          <h3 id="ap-icon-title">Window and tray icon</h3>
+          <span>{icons[icon]}</span>
+        </header>
+        <div className="ap-icons" role="group" aria-label="Window and tray icons">
+          {icons.map((name, n) => (
+            <button
+              key={name}
+              type="button"
+              className="ap-icon"
+              aria-pressed={icon === n}
+              onClick={() => selectIcon(n)}
+            >
+              <img src={images[n] || defaultIcon} alt="" />
+              <span>{name}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
   )
 }
 export function Boosts({

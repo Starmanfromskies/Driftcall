@@ -5,10 +5,19 @@ const invoke =
     ipc.invoke(name, ...args)
 contextBridge.exposeInMainWorld('drift', {
   ...Object.fromEntries(
-    ['init', 'session', 'copy', 'sources', 'select', 'open', 'save', 'check', 'upgrade'].map((name) => [
-      name,
-      invoke(name),
-    ]),
+    [
+      'init',
+      'session',
+      'copy',
+      'sources',
+      'select',
+      'open',
+      'save',
+      'check',
+      'upgrade',
+      'appSettings',
+      'setAppSettings',
+    ].map((name) => [name, invoke(name)]),
   ),
   chrome: (action) => ipc.send('chrome', action),
   tenor: (command) => ipc.send('tenor:control', command),

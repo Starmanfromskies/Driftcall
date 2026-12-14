@@ -30,14 +30,16 @@ export function livekit(config, store) {
   }
 
   async function upgrade(req, client, head) {
-    // Re-check membership on reconnection, including after a kick.
+    // Re-check membership on reconnection, including after a kick, a deleted
+    // channel or a block between the two people in a direct call.
     try {
       const params = new URL(req.url, 'https://localhost').searchParams
       const token = params.get('access_token')
       if (!token || params.getAll('access_token').length !== 1) throw Error()
       const claims = await verify.verify(token)
       const channelId = Number(/^channel-(\d+)$/.exec(claims.video?.room)?.[1])
-      if (!claims.video?.roomJoin || !channelId || !store.access(Number(claims.sub), channelId)) throw Error()
+      if (!claims.video?.roomJoin || !channelId || !store.voiceAccess(Number(claims.sub), channelId))
+        throw Error()
     } catch {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
@@ -77,5 +79,11 @@ export function livekit(config, store) {
       })
     }
   }
-  return { validate, upgrade, kick }
+  // Disconnects everyone in a deleted channel or a blocked direct call.
+  function closeRoom(cid) {
+    rooms.deleteRoom(`channel-${cid}`).catch((e) => {
+      if (e.code !== 'not_found' && e.status !== 404) console.warn('LiveKit room removal failed.', e.code)
+    })
+  }
+  return { validate, upgrade, kick, closeRoom }
 }

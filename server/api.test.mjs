@@ -1,7 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync, existsSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  rmdirSync,
+  existsSync,
+  readdirSync,
+} from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +24,7 @@ import { start } from './index.mjs'
 
 const random = () => randomBytes(32).toString('hex')
 
-test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
+test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'driftcall-test-'))
   const config = {
     HOST: '127.0.0.1',
@@ -54,9 +64,17 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
   writeFileSync(exe, 'installer')
   writeFileSync(manifest, '{"version":"1.0"}')
   const ca = readFileSync(config.TLS_CERT)
+  // Records LiveKit room service calls such as RemoveParticipant and DeleteRoom.
+  const roomCalls = []
   const upstream = createServer((req, res) => {
-    if (req.url.startsWith('/rtc')) res.end('valid')
-    else res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+    if (req.url.startsWith('/rtc')) return res.end('valid')
+    let body = ''
+    req.setEncoding('utf8')
+    req.on('data', (chunk) => (body += chunk))
+    req.on('end', () => {
+      roomCalls.push({ method: req.url.split('/').pop(), ...JSON.parse(body || '{}') })
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+    })
   })
   const media = new WebSocketServer({ server: upstream })
   media.on('connection', (ws) => ws.on('message', (data) => ws.send(data)))
@@ -103,7 +121,7 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
           })
           res.on('end', () => {
             if (res.statusCode !== expected)
-              return reject(new Error(`${path} got ${res.statusCode} expected ${expected}`))
+              return reject(new Error(`${path} got ${res.statusCode} expected ${expected} ${data}`))
             if (res.headers['access-control-allow-origin'] !== '*') return reject(new Error('CORS'))
             resolve(data)
           })
@@ -119,6 +137,7 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
       JSON.parse(await fetch('/api/' + action, body, token, status))
   const anon = call(null)
   const password = random()
+  const samPassword = random()
   const register = (username) => anon('register', { username, password, invite: config.INVITE })
   const open = async (path) => {
     const ws = new WebSocket(`wss://127.0.0.1:${app.address().port}${path}`, { ca })
@@ -133,6 +152,28 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.equal(JSON.parse((await ready)[0]).type, 'ready')
     return ws
   }
+  async function eventually(check, what) {
+    for (let i = 0; i < 100; i++) {
+      if (await check()) return
+      await sleep(20)
+    }
+    assert.fail('Timed out waiting for ' + what)
+  }
+  // Reads or adjusts the test database through a second connection.
+  function inspect(sql, ...args) {
+    const db = new DatabaseSync(config.DB)
+    try {
+      return db.prepare(sql).all(...args)
+    } finally {
+      db.close()
+    }
+  }
+  const count = (sql, ...args) => inspect(sql, ...args)[0].n
+  const attachments = () =>
+    existsSync(join(dir, 'attachments')) ? readdirSync(join(dir, 'attachments')) : []
+  const upload = (data, token, status, meta) =>
+    fetch('/api/upload', data, token, status, meta).then((body) => JSON.parse(body))
+  const voiceOf = async (viewer, uid) => (await viewer('state')).users.find((u) => u.id === uid)?.voiceId
   function waitEvent(ws, type) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(Error('No ' + type + ' event')), 2000)
@@ -173,6 +214,38 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
   const { me: k } = await kai('state')
   const { me: s } = await sam('state')
   const [chat, voice] = home.channels
+
+  await t.test(
+    'installer responses support open, bounded and suffix ranges and reject bad offsets',
+    async () => {
+      const read = (range, method = 'GET') =>
+        new Promise((resolve, reject) => {
+          const req = request(
+            {
+              host: config.HOST,
+              port: app.address().port,
+              ca,
+              method,
+              path: '/updates/Setup-1.0.exe',
+              headers: { Range: 'bytes=' + range },
+            },
+            async (res) => {
+              let body = ''
+              for await (const chunk of res) body += chunk
+              resolve([res.statusCode, res.headers['content-range'], body])
+            },
+          )
+          req.on('error', reject)
+          req.end()
+        })
+      assert.deepEqual(await read('3-'), [206, 'bytes 3-8/9', 'taller'])
+      assert.deepEqual(await read('1-4'), [206, 'bytes 1-4/9', 'nsta'])
+      assert.deepEqual(await read('-3'), [206, 'bytes 6-8/9', 'ler'])
+      assert.deepEqual(await read('9-'), [416, 'bytes */9', ''])
+      assert.deepEqual(await read('6-2'), [416, 'bytes */9', ''])
+      assert.deepEqual(await read('3-', 'HEAD'), [200, undefined, ''])
+    },
+  )
 
   await t.test('first invite ownership, sessions, presence and profile', async () => {
     assert.equal(home.members.find((m) => m.userId === a).role, 'owner')
@@ -221,6 +294,46 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.equal((await ada('state')).users.find((u) => u.id === k).effect, '')
     await kai('profile', { status: 'Ready' })
     assert.equal((await ada('state')).users.find((u) => u.id === k).avatar, id)
+  })
+  await t.test('banner scenes are saved globally or for one server like effects', async () => {
+    await kai('profile', { scene: 'aurora' })
+    await kai('profile', { scope: 'server', serverId: home.id, scene: 'harbor' })
+    const st = await ada('state')
+    assert.equal(st.users.find((u) => u.id === k).scene, 'aurora')
+    assert.equal(st.servers[0].members.find((m) => m.userId === k).look.scene, 'harbor')
+    await kai('profile', { scene: 'x'.repeat(25) }, 400)
+    await kai('profile', { scope: 'server', serverId: home.id, reset: true })
+    await kai('profile', { scene: '' })
+    const after = await ada('state')
+    assert.equal(after.users.find((u) => u.id === k).scene, '')
+    assert.equal(after.servers[0].members.find((m) => m.userId === k).look, undefined)
+  })
+  await t.test('profile images are limited per member while unsaved and in total', async () => {
+    const gif = (size) => {
+      const bytes = Buffer.alloc(size)
+      bytes.write('GIF89a')
+      return 'data:image/gif;base64,' + bytes.toString('base64')
+    }
+    const small = gif(1024)
+    const ids = []
+    for (let i = 0; i < 12; i++) ids.push((await sam('uploadPicture', { data: small })).id)
+    assert.match((await sam('uploadPicture', { data: small }, 429)).error, /Save your profile/)
+    await sam('profile', { avatar: ids[0] })
+    await sam('uploadPicture', { data: small })
+    await sam('uploadPicture', { data: small }, 429)
+    // Unsaved images older than ten minutes are removed before the next upload.
+    inspect('UPDATE pictures SET created=created-600001 WHERE userId=?', s)
+    const large = gif(8 * 1024 * 1024)
+    for (let i = 0; i < 7; i++) await sam('uploadPicture', { data: large })
+    assert.equal(count('SELECT count(*) AS n FROM pictures WHERE userId=?', s), 8)
+    assert.match((await sam('uploadPicture', { data: large }, 413)).error, /64 MiB/)
+    const left = 8 * 1024 * 1024 - Buffer.from(small.split(',')[1], 'base64').length
+    await sam('uploadPicture', { data: gif(left) })
+    await sam('uploadPicture', { data: small }, 413)
+    assert.equal((await ada('picture', { id: ids[0] })).data, small)
+    inspect('UPDATE pictures SET created=created-600001 WHERE userId=?', s)
+    await sam('uploadPicture', { data: small })
+    assert.equal(count('SELECT count(*) AS n FROM pictures WHERE userId=?', s), 2)
   })
   await t.test('server boosts are shared, portable and independent of admin rights', async () => {
     const data = { serverId: home.id }
@@ -271,6 +384,55 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.equal((await kai('messages', { channelId })).messages[0].replyTo, null)
     await ada('delete', { messageId: reply.id })
   })
+  await t.test('reaction limit, reactions loaded per page and non-ASCII search', async () => {
+    const channelId = chat.id
+    const first = (await ada('send', { channelId, text: 'Привет, Мир' })).message
+    const file = { name: 'ОТЧЁТ.txt', data: 'YQ==' }
+    const second = (await kai('send', { channelId, text: 'Ärger über Öl', file })).message
+    const emoji = Array.from({ length: 20 }, (_, i) => String.fromCodePoint(0x1f600 + i))
+    for (const e of emoji) await ada('react', { messageId: first.id, emoji: e })
+    assert.match((await kai('react', { messageId: first.id, emoji: '🚀' }, 400)).error, /20 different/)
+    await kai('react', { messageId: first.id, emoji: emoji[3] })
+    await kai('react', { messageId: second.id, emoji: '🚀' })
+    const page = (await sam('messages', { channelId })).messages
+    const one = page.find((m) => m.id === first.id)
+    assert.deepEqual(
+      one.reactions.map((r) => r.emoji),
+      emoji,
+    )
+    assert.deepEqual(one.reactions[3].userIds, [a, k])
+    assert.deepEqual(page.find((m) => m.id === second.id).reactions, [{ emoji: '🚀', userIds: [k] }])
+    await kai('react', { messageId: first.id, emoji: emoji[3] })
+    await ada('react', { messageId: first.id, emoji: emoji[0] })
+    await kai('react', { messageId: first.id, emoji: '🚀' })
+    assert.equal((await ada('messages', { channelId })).messages[0].reactions.at(-1).emoji, '🚀')
+    const search = async (query) =>
+      (await ada('messages', { channelId, search: query })).messages.map((m) => m.id)
+    assert.deepEqual(await search('мир'), [first.id])
+    assert.deepEqual(await search('ПРИВЕТ'), [first.id])
+    assert.deepEqual(await search('ärger ÜBER'), [second.id])
+    assert.deepEqual(await search('отчёт'), [second.id])
+    assert.deepEqual(await search('missing'), [])
+    await ada('delete', { messageId: first.id })
+    await kai('delete', { messageId: second.id })
+    assert.equal(count('SELECT count(*) AS n FROM reactions'), 0)
+  })
+  await t.test('a burst of state changes reaches clients as one follow-up event', async () => {
+    await sleep(120)
+    let events = 0
+    const counter = (raw) => {
+      if (JSON.parse(raw).type === 'state') events++
+    }
+    adaWs.on('message', counter)
+    for (let i = 0; i < 10; i++)
+      kaiWs.send(JSON.stringify({ type: 'voice', channelId: voice.id, muted: i % 2 === 0 }))
+    kaiWs.send(JSON.stringify({ type: 'voice', channelId: null }))
+    await eventually(() => events >= 2, 'the follow-up state event')
+    await sleep(120)
+    adaWs.off('message', counter)
+    assert.ok(events <= 3, `${events} state events for 11 changes`)
+    assert.equal(await voiceOf(ada, k), null)
+  })
 
   await t.test('friends, private DMs and access boundaries', async () => {
     await kai('friend', { username: 'ada' })
@@ -294,6 +456,58 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.deepEqual((await kai('state')).friends, [])
   })
 
+  await t.test('blocking stops messages, calls and requests in both directions', async () => {
+    assert.deepEqual((await sam('state')).blocked, [])
+    await kai('friend', { username: 'sam' })
+    await sam('friend', { username: 'kai' })
+    assert.deepEqual((await sam('state')).friends, [k])
+    const dm = await sam('dm', { userId: k })
+    const { message: beforeBlock } = await kai('send', { ...dm, text: 'History' })
+    kaiWs.send(JSON.stringify({ type: 'voice', channelId: dm.channelId }))
+    await eventually(async () => (await voiceOf(sam, k)) === dm.channelId, 'the direct call')
+    const { token } = await kai('voice', dm)
+    roomCalls.length = 0
+    await sam('block', { userId: k, block: true })
+    const st = await sam('state')
+    assert.deepEqual(st.blocked, [k])
+    assert.deepEqual(st.friends, [])
+    assert.ok(st.users.some((u) => u.id === k))
+    assert.equal(await voiceOf(sam, k), null)
+    assert.deepEqual((await kai('state')).blocked, [])
+    await eventually(
+      () => roomCalls.some((c) => c.method === 'DeleteRoom' && c.room === 'channel-' + dm.channelId),
+      'the call to close',
+    )
+    for (const [person, username] of [
+      [kai, 'sam'],
+      [sam, 'kai'],
+    ]) {
+      await person('send', { ...dm, text: 'Hello?' }, 403)
+      await person('voice', dm, 403)
+      await person('friend', { username }, 403)
+    }
+    assert.ok((await kai('state')).dms.find((d) => d.channelId === dm.channelId).readOnly)
+    for (const action of ['pin', 'edit', 'react']) {
+      await kai(action, { messageId: beforeBlock.id, text: 'edited', emoji: 'a' }, 403)
+    }
+    assert.equal((await sam('messages', dm)).messages.at(-1).text, 'History')
+    assert.deepEqual(await kai('dm', { userId: s }), dm)
+    await assert.rejects(open('/rtc?access_token=' + token), /403/)
+    kaiWs.send(JSON.stringify({ type: 'voice', channelId: dm.channelId }))
+    await upload(Buffer.alloc(8388609), kaiToken, 403, { channelId: dm.channelId, name: 'blocked.bin' })
+    await sleep(50)
+    assert.equal(await voiceOf(sam, k), null)
+    assert.deepEqual(attachments(), [])
+    await ada('block', { userId: s, block: true })
+    await ada('dm', { userId: s }, 403)
+    await sam('dm', { userId: a }, 403)
+    await ada('block', { userId: s, block: false })
+    await sam('block', { userId: k, block: false })
+    await sam('block', { userId: s, block: true }, 400)
+    assert.deepEqual((await sam('state')).blocked, [])
+    await kai('send', { ...dm, text: 'Hello again' })
+  })
+
   await t.test('streamed file, restricted download and deletion', async () => {
     const { channelId } = await kai('dm', { userId: a })
     const data = Buffer.alloc(8388609, 65)
@@ -306,6 +520,29 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.equal(await fetch('/api/download', payload, adaToken), data.toString())
     await kai('delete', payload)
     await kai('download', payload, 404)
+  })
+  await t.test('large uploads respect the member quota and the free space reserve', async () => {
+    const { channelId } = await kai('dm', { userId: a })
+    const data = Buffer.alloc(8388609, 66)
+    const meta = { name: 'quota.bin', channelId }
+    try {
+      config.USER_QUOTA_BYTES = String(data.length * 2 - 1)
+      const first = (await upload(data, kaiToken, 200, meta)).message
+      assert.match((await upload(data, kaiToken, 413, meta)).error, /Large files you share are limited/)
+      const other = (await upload(data, adaToken, 200, meta)).message
+      await kai('delete', { messageId: first.id })
+      const second = (await upload(data, kaiToken, 200, meta)).message
+      assert.equal(attachments().length, 2)
+      await kai('delete', { messageId: second.id })
+      await ada('delete', { messageId: other.id })
+      delete config.USER_QUOTA_BYTES
+      config.MIN_FREE_BYTES = String(Number.MAX_SAFE_INTEGER)
+      assert.match((await upload(data, adaToken, 507, meta)).error, /low on storage/)
+    } finally {
+      delete config.USER_QUOTA_BYTES
+      delete config.MIN_FREE_BYTES
+    }
+    assert.deepEqual(attachments(), [])
   })
   if (process.env.DRIFTCALL_LARGE_TEST === '1')
     await t.test('1 GB streamed without buffering the complete file', async () => {
@@ -473,6 +710,177 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     }
   })
 
+  await t.test('a member leaves with boosts, server profile and voice removed', async () => {
+    const louToken = (await register('lou')).token
+    const lou = call(louToken)
+    const { me: l } = await lou('state')
+    await lou('boost', { serverId: home.id })
+    await lou('profile', { scope: 'server', serverId: home.id, displayName: 'Lou here' })
+    await lou('block', { userId: k, block: true })
+    const louWs = await connect(louToken)
+    louWs.send(JSON.stringify({ type: 'voice', channelId: voice.id }))
+    await eventually(async () => (await voiceOf(ada, l)) === voice.id, 'Lou in voice')
+    roomCalls.length = 0
+    await ada('leave', { serverId: home.id }, 403)
+    await lou('leave', { serverId: home.id })
+    await lou('leave', { serverId: home.id }, 403)
+    const own = await lou('state')
+    assert.deepEqual(own.servers, [])
+    // Blocked people stay in the state after every other link is gone.
+    assert.deepEqual(
+      own.users.map((u) => u.id),
+      [l, k],
+    )
+    assert.equal(own.users[0].voiceId, null)
+    const hq = (await ada('state')).servers[0]
+    assert.ok(!hq.members.some((m) => m.userId === l))
+    assert.deepEqual(hq.boosts, [k])
+    assert.equal(count('SELECT count(*) AS n FROM profiles WHERE userId=? AND serverId=?', l, home.id), 0)
+    await eventually(
+      () =>
+        roomCalls.some(
+          (c) =>
+            c.method === 'RemoveParticipant' && c.room === 'channel-' + voice.id && c.identity === String(l),
+        ),
+      'Lou to leave the call',
+    )
+    louWs.close()
+    await once(louWs, 'close')
+  })
+
+  await t.test('owners and admins delete channels with their messages, files and calls', async () => {
+    const scratch = (await ada('createChannel', { serverId: home.id, name: 'scratch', type: 'text' }))
+      .channelId
+    const stage = (await ada('createChannel', { serverId: home.id, name: 'Stage', type: 'voice' })).channelId
+    await ada('editChannel', { channelId: stage, name: 'Stage', topic: 'Live', audioBitrate: 0 })
+    const note = (
+      await sam('send', { channelId: scratch, text: 'Soon gone', file: { name: 'n', data: 'YQ==' } })
+    ).message
+    await kai('react', { messageId: note.id, emoji: '👍' })
+    await upload(Buffer.alloc(8388609, 67), samToken, 200, { channelId: scratch, name: 'big.bin' })
+    assert.equal(attachments().length, 1)
+    kaiWs.send(JSON.stringify({ type: 'voice', channelId: stage }))
+    await eventually(async () => (await voiceOf(ada, k)) === stage, 'Kai on stage')
+    const { token } = await kai('voice', { channelId: stage })
+    const dm = await kai('dm', { userId: a })
+    await sam('deleteChannel', { channelId: scratch }, 403)
+    await ada('deleteChannel', dm, 400)
+    roomCalls.length = 0
+    await kai('deleteChannel', { channelId: stage })
+    const st = await ada('state')
+    assert.ok(!st.servers[0].channels.some((c) => c.id === stage))
+    assert.equal(st.users.find((u) => u.id === k).voiceId, null)
+    await eventually(
+      () => roomCalls.some((c) => c.method === 'DeleteRoom' && c.room === 'channel-' + stage),
+      'the stage room to close',
+    )
+    await assert.rejects(open('/rtc?access_token=' + token), /403/)
+    await ada('deleteChannel', { channelId: scratch })
+    await ada('messages', { channelId: scratch }, 403)
+    assert.deepEqual(attachments(), [])
+    for (const table of ['messages', 'channel_settings'])
+      assert.equal(count(`SELECT count(*) AS n FROM ${table} WHERE channelId IN (?,?)`, scratch, stage), 0)
+    assert.equal(count('SELECT count(*) AS n FROM reactions WHERE messageId=?', note.id), 0)
+    assert.equal(count('SELECT count(*) AS n FROM large_files'), 0)
+    assert.match((await ada('deleteChannel', { channelId: chat.id }, 400)).error, /at least one text channel/)
+  })
+
+  await t.test('ownership transfers and the owner deletes a whole server', async () => {
+    const other = (await kai('state')).servers.find((x) => x.name === 'Other group')
+    const target = { serverId: other.id, userId: a }
+    await kai('transfer', target, 400)
+    await ada('join', { invite: other.invite })
+    await sam('join', { invite: other.invite })
+    await sam('transfer', target, 403)
+    await kai('transfer', target)
+    const roles = (await kai('state')).servers.find((x) => x.id === other.id).members
+    assert.deepEqual(Object.fromEntries(roles.map((m) => [m.userId, m.role])), {
+      [a]: 'owner',
+      [k]: 'admin',
+      [s]: 'member',
+    })
+    await kai('deleteServer', { serverId: other.id }, 403)
+    await ada('leave', { serverId: other.id }, 403)
+    await ada('deleteServer', { serverId: home.id }, 403)
+    const [text, lounge] = other.channels
+    const { message } = await sam('send', { channelId: text.id, text: 'Bye' })
+    await ada('react', { messageId: message.id, emoji: '👋' })
+    await upload(Buffer.alloc(8388609, 68), samToken, 200, { channelId: text.id, name: 'bye.bin' })
+    await sam('boost', { serverId: other.id })
+    await sam('profile', { scope: 'server', serverId: other.id, status: 'Visiting' })
+    await ada('editServer', { serverId: other.id, audioBitrate: 96 })
+    await ada('editChannel', { channelId: lounge.id, name: 'Lounge', topic: 'Quiet' })
+    const samWs = await connect(samToken)
+    samWs.send(JSON.stringify({ type: 'voice', channelId: lounge.id }))
+    await eventually(async () => (await voiceOf(sam, s)) === lounge.id, 'Sam in the lounge')
+    roomCalls.length = 0
+    await ada('deleteServer', { serverId: other.id })
+    assert.ok(!(await sam('state')).servers.some((x) => x.id === other.id))
+    assert.equal(await voiceOf(sam, s), null)
+    await eventually(
+      () => roomCalls.some((c) => c.method === 'DeleteRoom' && c.room === 'channel-' + lounge.id),
+      'the lounge room to close',
+    )
+    assert.deepEqual(attachments(), [])
+    for (const [table, column] of [
+      ['servers', 'id'],
+      ['members', 'serverId'],
+      ['channels', 'serverId'],
+      ['boosts', 'serverId'],
+      ['profiles', 'serverId'],
+      ['server_quality', 'serverId'],
+    ])
+      assert.equal(count(`SELECT count(*) AS n FROM ${table} WHERE ${column}=?`, other.id), 0, table)
+    for (const table of ['messages', 'channel_settings'])
+      assert.equal(
+        count(`SELECT count(*) AS n FROM ${table} WHERE channelId IN (?,?)`, text.id, lounge.id),
+        0,
+      )
+    assert.equal(count('SELECT count(*) AS n FROM reactions WHERE messageId=?', message.id), 0)
+    // The freed boost can be used again.
+    await sam('boost', { serverId: home.id })
+    await sam('boost', { serverId: home.id, remove: true })
+    samWs.close()
+    await once(samWs, 'close')
+  })
+
+  await t.test('deleted server and channel IDs cannot be reused by stale calls or drafts', async () => {
+    const create = async () => {
+      const { serverId } = await ada('createServer', { name: 'Temporary' })
+      const { channelId } = await ada('createChannel', { serverId, name: 'Temp', type: 'voice' })
+      return { serverId, channelId }
+    }
+    const original = await create()
+    const { token } = await ada('voice', original)
+    await ada('deleteServer', original)
+    const replacement = await create()
+    assert.ok(replacement.serverId > original.serverId)
+    assert.ok(replacement.channelId > original.channelId)
+    await assert.rejects(open('/rtc?access_token=' + token), /403/)
+    await ada('deleteServer', replacement)
+  })
+
+  await t.test('a password change keeps only this session and sign out everywhere ends all', async () => {
+    const second = (await anon('login', { username: 'sam', password })).token
+    const secondWs = await connect(second)
+    const wrong = await sam('password', { current: random(), next: random() }, 403)
+    assert.equal(wrong.error, 'Incorrect current password.')
+    await sam('password', { current: password, next: 'short' }, 400)
+    const closed = once(secondWs, 'close')
+    await sam('password', { current: password, next: samPassword })
+    assert.equal((await closed)[0], 4001)
+    await call(second)('state', {}, 401)
+    assert.equal((await sam('state')).me, s)
+    await anon('login', { username: 'sam', password }, 401)
+    const third = (await anon('login', { username: 'sam', password: samPassword })).token
+    const thirdWs = await connect(third)
+    const ended = once(thirdWs, 'close')
+    await call(third)('logoutAll')
+    assert.equal((await ended)[0], 4001)
+    await sam('state', {}, 401)
+    await call(third)('state', {}, 401)
+  })
+
   await t.test('logout closes socket and restart retains sessions and messages', async () => {
     const closed = once(kaiWs, 'close')
     await kai('logout')
@@ -494,5 +902,19 @@ test('Driftcall HTTPS integration', { timeout: 30000 }, async (t) => {
     assert.equal(saved.name, 'Studio')
     assert.equal(saved.audioBitrate, 96)
     assert.equal((await ada('state')).users.find((u) => u.id === k).bio, 'hello')
+  })
+
+  // Runs after the restart, which also resets the per-address limit of 30 per minute.
+  await t.test('failed sign-ins are limited per username without revealing accounts', async () => {
+    const login = (username, secret, status) => anon('login', { username, password: secret }, status)
+    for (let i = 0; i < 3; i++) await login('sam', random(), 401)
+    await login('sam', samPassword)
+    for (let i = 0; i < 10; i++) await login(i % 2 ? 'SAM' : 'sam', random(), 401)
+    const locked = await login('Sam', samPassword, 429)
+    assert.match(locked.error, /Too many failed sign-in attempts for this username/)
+    for (let i = 0; i < 10; i++) await login('nobody', random(), 401)
+    const unknown = await login('nobody', random(), 429)
+    assert.equal(unknown.error.replace(/\d+/g, 'N'), locked.error.replace(/\d+/g, 'N'))
+    await login('ada', password)
   })
 })
