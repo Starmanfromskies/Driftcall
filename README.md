@@ -2,7 +2,7 @@
 
 > **Status: Open Beta** — Lucid is currently in **Beta** with open registration (no invite code required to create an account).
 
-An English desktop app for Windows and Linux x64. Version 1.0.25 Beta includes servers, friend requests, direct messages, group voice with a live microphone threshold equalizer, customizable server entrance sounds, video and live screen sharing.
+An English desktop app for Windows and Linux x64. Version 1.0.26 Beta includes servers, friend requests, direct messages, group voice with a live microphone threshold equalizer, customizable server entrance sounds, video and live screen sharing.
 
 [Download Lucid for Linux or Windows](https://github.com/Starmanfromskies/Lucid/releases/latest). Existing Driftcall users can update in place. The account, settings and local storage stay in the same Windows profile.
 
@@ -12,10 +12,10 @@ The four Clearwave bars beside a member's name move when you hear them speaking 
 
 ## Linux x64
 
-Choose one package from [GitHub Releases](https://github.com/Starmanfromskies/Lucid/releases/tag/v1.0.25). The desktop client connects to the same servers as Windows.
+Choose one package from [GitHub Releases](https://github.com/Starmanfromskies/Lucid/releases/tag/v1.0.26). The desktop client connects to the same servers as Windows.
 
-- **Debian or Ubuntu**. From your downloads folder run `sudo apt install ./Lucid-1.0.25-linux-amd64.deb` and open Lucid from Applications. The package name is `lucid-desktop`.
-- **AppImage**. Save the file in a stable location, run `chmod +x Lucid-1.0.25-linux-x86_64.AppImage`, then `./Lucid-1.0.25-linux-x86_64.AppImage` as your normal user. Use a graphical session with FUSE 2 and Chromium sandbox support. On Ubuntu, choose the Debian package if the desktop cannot mount or sandbox an AppImage.
+- **Debian or Ubuntu**. From your downloads folder run `sudo apt install ./Lucid-1.0.26-linux-amd64.deb` and open Lucid from Applications. The package name is `lucid-desktop`.
+- **AppImage**. Save the file in a stable location, run `chmod +x Lucid-1.0.26-linux-x86_64.AppImage`, then `./Lucid-1.0.26-linux-x86_64.AppImage` as your normal user. Use a graphical session with FUSE 2 and Chromium sandbox support. On Ubuntu, choose the Debian package if the desktop cannot mount or sandbox an AppImage.
 - **Updates**. Install 1.0.22 manually once if upgrading from an earlier Linux version. For subsequent releases choose **Install and restart** in the title bar or **Settings → About**. Lucid checks the publisher signature, package size and SHA-256 digest. Keep AppImages on a writable filesystem with hard links. Debian installations require pkexec, a desktop authorization agent and dpkg. Installing ends active calls.
 - **Desktop**. Close to tray is off by default. Enable it under **Settings → Linux** if your desktop shows tray icons. Launching the app a second time restores its window. Login startup uses XDG autostart. Without a supported unlocked desktop keyring, sign in again after quitting.
 - **Media and games**. Screen sharing sends video only. Use the desktop capture portal with PipeWire on Wayland. Native and manually added games are matched by executable. Steam titles can also come from the local library. Compatibility layers can hide the game executable.
@@ -27,10 +27,10 @@ Use Node.js 24 and npm on a Linux x64 build host with GTK 3, NSS, ALSA and the E
 ```sh
 xvfb-run -a node_modules/electron/dist/electron tests/linux-smoke.cjs --packaged
 xvfb-run -a node_modules/electron/dist/electron tests/audio-smoke.cjs --packaged
-(cd release && sha256sum Lucid-1.0.25-linux-*.AppImage Lucid-1.0.25-linux-*.deb > Lucid-1.0.25-linux-SHA256SUMS.txt)
+(cd release && sha256sum Lucid-1.0.26-linux-*.AppImage Lucid-1.0.26-linux-*.deb > Lucid-1.0.26-linux-SHA256SUMS.txt)
 ```
 
-Copy both packages and checksums to the signing workstation's release/ directory. Run `npm run sign:linux` with the release key outside the checkout. Upload all four Linux files including Lucid-1.0.25-linux-update.json to the matching GitHub version tag. Future versions must substitute their own version in every filename. Without a matching manifest the client skips that release. For rollback, quit Lucid and reinstall a previously verified package or restore the earlier AppImage. The Linux profile lives in `$XDG_CONFIG_HOME/lucid` or `~/.config/lucid`. Keep a backup before downgrading.
+Copy both packages and checksums to the signing workstation's release/ directory. Run `npm run sign:linux` with the release key outside the checkout. Upload all four Linux files including Lucid-1.0.26-linux-update.json to the matching GitHub version tag. Future versions must substitute their own version in every filename. Without a matching manifest the client skips that release. For rollback, quit Lucid and reinstall a previously verified package or restore the earlier AppImage. The Linux profile lives in `$XDG_CONFIG_HOME/lucid` or `~/.config/lucid`. Keep a backup before downgrading.
 
 ## Call routing
 

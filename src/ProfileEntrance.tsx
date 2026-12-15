@@ -1,22 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AudioLines, Check, Play, Search, VolumeX } from 'lucide-react'
 import type { Look } from './model'
-import { builtinSounds, findBuiltinSound, type SoundGenre } from './soundLibrary'
+import { builtinSounds, findBuiltinSound, soundGenres, type SoundGenre } from './soundLibrary'
 import { playBuiltinSound, stopPreviewSound } from './soundPlayer'
 
-const genreTabs: ('All' | SoundGenre)[] = [
-  'All',
-  'Spooky',
-  'Violent',
-  'Rock',
-  'Heavy Metal',
-  'Rap',
-  'Hip Hop',
-  'Car Engine',
-  'Aircraft Jet',
-  'Urban',
-  'Classic',
-]
+const genreTabs: ('All' | SoundGenre)[] = ['All', ...soundGenres]
 
 export function EntranceOptions({ look, change }: { look: Look; change: (updates: Look) => void }) {
   const [genre, setGenre] = useState<'All' | SoundGenre>('All')
@@ -99,7 +87,7 @@ export function EntranceOptions({ look, change }: { look: Look; change: (updates
         <input
           type="search"
           aria-label="Search entrance sounds"
-          placeholder={'Search ' + builtinSounds.length + ' sounds (V12, Jet, Metal, Spooky, 808…)'}
+          placeholder={'Search ' + builtinSounds.length + ' sounds (V12, Jet, Metal, Trap, Lamborghini…)'}
           value={query}
           onChange={(e) => setQuery(e.currentTarget.value)}
         />

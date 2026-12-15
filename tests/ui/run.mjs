@@ -440,7 +440,7 @@ try {
     'Entrance overflows',
   )
   await choose('Car Engine')
-  await choose('V12 Supercar Rev')
+  await choose('V12 Engine Rev')
   await shot('entrance')
   assert.ok(
     await $('.pc-preview-header + .pc-card').evaluate((el) => el.getAnimations({ subtree: true }).length > 0),
@@ -452,7 +452,7 @@ try {
   const look = await page.evaluate(() => window.__harness.calls.findLast((c) => c.action === 'profile').body)
   assert.deepEqual(
     [look.scope, look.scene, look.decoration, look.effect, look.nameStyle, look.entranceSound],
-    ['global', 'spacestation', 'wisps', 'chart', 'spectrum', 'car-v12-scream'],
+    ['global', 'spacestation', 'wisps', 'chart', 'spectrum', 'car-01'],
   )
   await button('Edit profile').click()
   await choose('Artwork')

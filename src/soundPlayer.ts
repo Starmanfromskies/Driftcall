@@ -1,11 +1,28 @@
 import { getPreferences, subscribePreferences } from './preferences'
-import { findBuiltinSound, renderBuiltinSamples, soundSampleRate } from './soundLibrary'
+import { builtinSoundUrl, findBuiltinSound } from './soundLibrary'
 
-const bufferCache = new WeakMap<AudioContext, Map<string, AudioBuffer>>()
+const rawCache = new Map<string, Promise<ArrayBuffer>>()
+const bufferCache = new WeakMap<AudioContext, Map<string, Promise<AudioBuffer>>>()
 
-export function getBuiltinAudioBuffer(ctx: AudioContext, idOrIndex: string | number): AudioBuffer {
+function loadRawSound(id: string, url: string): Promise<ArrayBuffer> {
+  const cached = rawCache.get(id)
+  if (cached) return cached
+  const req = fetch(url)
+    .then((res) => {
+      if (!res.ok) throw Error('Could not load sound ' + id)
+      return res.arrayBuffer()
+    })
+    .catch((err) => {
+      rawCache.delete(id)
+      throw err
+    })
+  rawCache.set(id, req)
+  return req
+}
+
+export function getBuiltinAudioBuffer(ctx: AudioContext, idOrIndex: string | number): Promise<AudioBuffer> {
   const entry = findBuiltinSound(idOrIndex)
-  if (!entry) throw Error('Unknown sound.')
+  if (!entry) return Promise.reject(Error('Unknown sound.'))
   let map = bufferCache.get(ctx)
   if (!map) {
     map = new Map()
@@ -13,11 +30,14 @@ export function getBuiltinAudioBuffer(ctx: AudioContext, idOrIndex: string | num
   }
   const existing = map.get(entry.id)
   if (existing) return existing
-  const samples = renderBuiltinSamples(entry.id)
-  const buffer = ctx.createBuffer(1, samples.length, soundSampleRate)
-  buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0)
-  map.set(entry.id, buffer)
-  return buffer
+  const decoded = loadRawSound(entry.id, builtinSoundUrl(entry))
+    .then((raw) => ctx.decodeAudioData(raw.slice(0)))
+    .catch((err) => {
+      map!.delete(entry.id)
+      throw err
+    })
+  map.set(entry.id, decoded)
+  return decoded
 }
 
 // Shared, idle-closing playback engine for Profile previews & Server entrance sounds.
@@ -25,6 +45,7 @@ let sharedCtx: AudioContext | undefined
 let sharedReady: Promise<void> = Promise.resolve()
 let sharedIdleTimer = 0
 let activeSource: AudioBufferSourceNode | undefined
+let previewSeq = 0
 
 function closeShared() {
   window.clearTimeout(sharedIdleTimer)
@@ -38,6 +59,7 @@ subscribePreferences((next, old) => {
 })
 
 export function stopPreviewSound() {
+  previewSeq++
   if (activeSource) {
     try {
       activeSource.stop()
@@ -66,6 +88,9 @@ export async function playBuiltinSound(id: string, volumeMultiplier = 1): Promis
   const gainLevel = Math.min(1.5, Math.max(0, (prefs.outputVolume / 100) * volumeMultiplier))
   if (gainLevel <= 0) return
 
+  stopPreviewSound()
+  const seq = previewSeq
+
   window.clearTimeout(sharedIdleTimer)
   if (!sharedCtx || sharedCtx.state === 'closed') {
     const ctx = new AudioContext()
@@ -78,12 +103,13 @@ export async function playBuiltinSound(id: string, volumeMultiplier = 1): Promis
     })()
   }
   const ctx = sharedCtx
-  await sharedReady
-  if (ctx !== sharedCtx || ctx.state === 'closed') return
+  const [buffer] = await Promise.all([getBuiltinAudioBuffer(ctx, id), sharedReady])
+  if (seq !== previewSeq || ctx !== sharedCtx || ctx.state === 'closed') return
+  if (ctx.state === 'suspended') await ctx.resume()
+  if (seq !== previewSeq || ctx !== sharedCtx) return
 
-  stopPreviewSound()
   const source = ctx.createBufferSource()
-  source.buffer = getBuiltinAudioBuffer(ctx, id)
+  source.buffer = buffer
   const gain = ctx.createGain()
   gain.gain.value = gainLevel
   source.connect(gain).connect(ctx.destination)

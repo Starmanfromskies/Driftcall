@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Headphones, Music2, Search, Trash2, Upload, X } from 'lucide-react'
 import type { Room } from 'livekit-client'
-import { builtinSounds, findBuiltinSound, type SoundGenre } from './soundLibrary'
+import { builtinSounds, findBuiltinSound, soundGenres, type SoundGenre } from './soundLibrary'
 import { getBuiltinAudioBuffer, shouldPlayEntrance } from './soundPlayer'
 
 // Each built-in sound sends a single byte index (0..255). User clips are mono PCM samples
@@ -27,24 +27,11 @@ const factory: Clip[] = builtinSounds.map(({ id, index, name, genre, description
   bytes: new Uint8Array([index]),
 }))
 
-const genreFilters: ('All' | 'Custom' | SoundGenre)[] = [
-  'All',
-  'Custom',
-  'Spooky',
-  'Violent',
-  'Rock',
-  'Heavy Metal',
-  'Rap',
-  'Hip Hop',
-  'Car Engine',
-  'Aircraft Jet',
-  'Urban',
-  'Classic',
-]
+const genreFilters: ('All' | 'Custom' | SoundGenre)[] = ['All', 'Custom', ...soundGenres]
 
 type Output = { deafened: boolean; output: string; outputVolume: number; volumes: Record<string, number> }
 
-function audioBuffer(ctx: AudioContext, bytes: Uint8Array) {
+async function audioBuffer(ctx: AudioContext, bytes: Uint8Array): Promise<AudioBuffer> {
   if (bytes.length === 1) return getBuiltinAudioBuffer(ctx, bytes[0])
   const samples = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2)
   const buffer = ctx.createBuffer(1, samples.length, sampleRate)
@@ -122,7 +109,8 @@ export default function Soundboard({
     ready?: Promise<void>
     idleTimer: number
     active: Map<string, { source: AudioBufferSourceNode; gain: GainNode }>
-  }>({ idleTimer: 0, active: new Map() })
+    seq: Map<string, number>
+  }>({ idleTimer: 0, active: new Map(), seq: new Map() })
   const mix = useRef(output)
   mix.current = output
   const profileEntranceRef = useRef(profileEntrance)
@@ -142,6 +130,7 @@ export default function Soundboard({
       } catch {}
     })
     engine.active.clear()
+    engine.seq.clear()
     if (engine.ctx) void engine.ctx.close().catch(() => {})
     engine.ctx = undefined
     engine.ready = undefined
@@ -177,9 +166,12 @@ export default function Soundboard({
         })()
       }
       const ctx = engine.ctx
-      await engine.ready
-      if (ctx !== engine.ctx || ctx.state === 'closed') return
+      const nextSeq = (engine.seq.get(id) ?? 0) + 1
+      engine.seq.set(id, nextSeq)
+      const [buffer] = await Promise.all([audioBuffer(ctx, bytes), engine.ready])
+      if (ctx !== engine.ctx || ctx.state === 'closed' || engine.seq.get(id) !== nextSeq) return
       if (ctx.state === 'suspended') await ctx.resume()
+      if (ctx !== engine.ctx || engine.seq.get(id) !== nextSeq) return
 
       const previous = engine.active.get(id)
       if (previous) {
@@ -189,7 +181,7 @@ export default function Soundboard({
         engine.active.delete(id)
       }
       const source = ctx.createBufferSource()
-      source.buffer = audioBuffer(ctx, bytes)
+      source.buffer = buffer
       const gain = ctx.createGain()
       gain.gain.value = volume(id)
       source.connect(gain).connect(ctx.destination)
@@ -330,7 +322,7 @@ export default function Soundboard({
               <input
                 type="search"
                 aria-label="Search sounds"
-                placeholder={'Search ' + sounds.length + ' sounds (V12, Jet, Metal, Spooky, Rap…)'}
+                placeholder={'Search ' + sounds.length + ' sounds (V12, Jet, Metal, Trap, Lamborghini…)'}
                 value={query}
                 onChange={(e) => setQuery(e.currentTarget.value)}
               />
