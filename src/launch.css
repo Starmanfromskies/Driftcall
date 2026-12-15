@@ -47,12 +47,27 @@
 .launch-mark .clearwave[data-state='speaking'] {
   color: #101114;
 }
+.launch-word {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 13px;
+}
 .launch-center strong {
   font-size: 40px;
   line-height: 1.15;
   font-weight: 710;
   letter-spacing: -0.06em;
-  margin-top: 13px;
+}
+.launch-beta {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: #b5f369;
+  background: #b5f36918;
+  border: 1px solid #b5f36940;
 }
 .launch-phrase {
   font-size: 14px;

@@ -189,6 +189,7 @@ export function customization({
       nameStyle: 'profile.nameStyles',
       effect: 'profile.effects',
       scene: 'profile.scenes',
+      entranceSound: 'audio.customSounds',
     }
     for (const [k, max] of Object.entries({
       bio: 320,
@@ -197,6 +198,7 @@ export function customization({
       nameStyle: 24,
       effect: 24,
       scene: 24,
+      entranceSound: 48,
     })) {
       if (body[k] === undefined) continue
       const value = text(body[k], max, 0)
@@ -325,5 +327,19 @@ export function customization({
       run('INSERT INTO boosts(serverId,userId) VALUES(?,?)', sid, me)
     }
   }
-  return { decorate, upload, picture, update, grant, pass, boost, revokeStyle }
+  function entranceSound(uid, serverId = 0) {
+    if (entitlements && !entitlements.allowed(uid, 'audio.customSounds')) return ''
+    if (serverId) {
+      const serverLook = JSON.parse(
+        get('SELECT data FROM profiles WHERE userId=? AND serverId=?', uid, serverId)?.data || '{}',
+      )
+      if (typeof serverLook.entranceSound === 'string' && serverLook.entranceSound)
+        return serverLook.entranceSound
+    }
+    const globalLook = JSON.parse(
+      get('SELECT data FROM profiles WHERE userId=? AND serverId=0', uid)?.data || '{}',
+    )
+    return typeof globalLook.entranceSound === 'string' ? globalLook.entranceSound : ''
+  }
+  return { decorate, upload, picture, update, grant, pass, boost, revokeStyle, entranceSound }
 }

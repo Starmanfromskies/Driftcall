@@ -1,13 +1,25 @@
 import { Activity, useGames } from './activity'
 import { Clearwave } from './Clearwave'
 import { useLaunchReady } from './Launch'
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import {
+  AudioLines,
   Ban,
   Check,
   Copy,
   Crown,
   Gem,
+  ChevronRight,
   Hash,
   Headphones,
   HeadphoneOff,
@@ -16,13 +28,12 @@ import {
   Mic,
   MicOff,
   MonitorUp,
+  PanelLeft,
   PhoneCall,
   PhoneOff,
   Plus,
   Settings,
-  Settings2,
   Shield,
-  Signal,
   UserPlus,
   Users,
   Volume2,
@@ -38,11 +49,16 @@ import { ChannelMenu, SidebarGrip, useMix, type ChannelAnchor } from './ChannelM
 import { ChannelSettings } from './ChannelSettings'
 import ServerSettings from './ServerSettings'
 import SettingsPage, { type SettingsSection } from './Settings'
-import { Boosts, useAppearance } from './Appearance'
+import { useAppearance } from './Appearance'
+import { usePresence } from './presence'
+import { StatusLine, type StatusLineState } from './StatusLine'
+import './dock.css'
 import core from '../desktop/host.json'
 import { api, ws } from './api'
 import { setInCall } from './callState'
-import { playCue, stopSounds } from './sounds'
+import { playCue, soundVolume, stopSounds } from './sounds'
+import { findBuiltinSound } from './soundLibrary'
+import { playBuiltinSound, shouldPlayEntrance } from './soundPlayer'
 import type { Channel, Panel, Server, State, Status, User } from './model'
 import { FeatureProvider } from './FeatureGate'
 import { RoleBadge } from './RoleBadge'
@@ -71,7 +87,7 @@ function usersForServer(state: State, server?: Server) {
   })
 }
 
-function Person({
+const Person = memo(function Person({
   user,
   children,
   click,
@@ -119,7 +135,7 @@ function Person({
       {children}
     </button>
   )
-}
+})
 function Badge({ n }: { n: number }) {
   return n ? <span className="badge">{n}</span> : null
 }
@@ -147,15 +163,17 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     if (value > 0) previousVolume.current[identity] = value
     mix(identity, value)
   }
+  // The member panel floats over the chat and starts closed.
+  const [dockRoster, showDockRoster] = useState(false)
+  const [roomsOpen, showRooms] = useState(true)
+  const [started, setStarted] = useState(false)
   const [state, setState] = useState<State>(),
     [error, fail] = useState(''),
     [online, wire] = useState(false)
   const appearance = useAppearance(state?.features)
-  const [started, setStarted] = useState(false)
   const [serverId, switchServer] = useState<number>(),
     [channelId, switchChannel] = useState<number>()
-  const [members, showMembers] = useState(true),
-    [panel, modal] = useState<Panel | null>(null),
+  const [panel, modal] = useState<Panel | null>(null),
     [person, inspect] = useState<number>()
   const [busy, work] = useState(false),
     [copied, mark] = useState(false),
@@ -179,7 +197,24 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     [pending, connecting] = useState(false)
   const status = call ? voiceStatus : deafened ? silentStatus : emptyStatus
   const [ping, setPing] = useState<number | null>(null)
+  const updatePing = useCallback((ms: number | null) => {
+    setPing((prev) => (prev === ms ? prev : ms))
+  }, [])
+  const [entranceToast, setEntranceToast] = useState('')
+  useEffect(() => {
+    if (!entranceToast) return
+    const timer = window.setTimeout(() => setEntranceToast(''), 3200)
+    return () => window.clearTimeout(timer)
+  }, [entranceToast])
   const [speakers, setSpeakers] = useState<string[]>([])
+  const rosterOpen = dockRoster
+  const toggleRoster = () => showDockRoster(!dockRoster)
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem('chatOpen') !== 'false')
+  useEffect(() => localStorage.setItem('chatOpen', String(chatOpen)), [chatOpen])
+  const stagePane = usePresence(!!call)
+  const chatPane = usePresence(chatOpen)
+  const roomsPane = usePresence(roomsOpen, 240)
+  const rosterPane = usePresence(dockRoster, 220)
   // Each request remounts the settings page on the requested section.
   const [settings, setSettings] = useState<{ section: SettingsSection; n: number }>()
   // A second step inside the open panel: delete a channel or block a member.
@@ -305,8 +340,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       }),
     [call, status.sharing, deafened],
   )
-  const latest = useRef({ state, active, watch, call, status })
-  latest.current = { state, active, watch, call, status }
+  const latest = useRef({ state, active, watch, call, status, volumes })
+  latest.current = { state, active, watch, call, status, volumes }
   function send(data: unknown) {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
   }
@@ -370,7 +405,12 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       }
       s.onmessage = (e) => {
         if (stopped || s !== current) return
-        const event = JSON.parse(e.data)
+        let event
+        try {
+          event = JSON.parse(e.data)
+        } catch {
+          return
+        }
         if (event.type === 'ready') {
           if (attempt) void refresh()
           attempt = 0
@@ -404,7 +444,32 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )
           reconnect()
         if (event.type === 'state') void refresh()
-        const { state, active, watch, status } = latest.current
+        const { state, active, watch, status, volumes: mixVolumes } = latest.current
+        if (
+          event.type === 'entrance' &&
+          typeof event.soundId === 'string' &&
+          event.userId !== state?.me &&
+          !status.deafened &&
+          !state?.blocked?.includes(event.userId) &&
+          soundVolume() > 0 &&
+          shouldPlayEntrance(event.userId)
+        ) {
+          const sound = findBuiltinSound(event.soundId)
+          if (sound) {
+            const userVol = (mixVolumes[String(event.userId)] ?? 100) / 100
+            const vol = (soundVolume() / 100) * userVol
+            if (vol > 0) {
+              void playBuiltinSound(sound.id, vol).catch(() => {})
+              const srv = state?.servers.find((s) => s.id === event.serverId)
+              const memberLook = srv?.members.find((m) => m.userId === event.userId)?.look
+              const who =
+                memberLook?.displayName ||
+                state?.users.find((u) => u.id === event.userId)?.displayName ||
+                'A member'
+              setEntranceToast(who + (srv ? ' entered ' + srv.name : ' entered') + ' · ' + sound.name)
+            }
+          }
+        }
         if (event.type === 'messages' && event.action === 'send' && event.userId !== state?.me) {
           if (watch || event.channelId !== active?.id)
             unread((n) => ({ ...n, [event.channelId]: (n[event.channelId] || 0) + 1 }))
@@ -522,7 +587,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const orphan =
     (panel === 'editChannel' && !edited) ||
     (panel === 'editServer' && server?.id !== editingId) ||
-    ((panel === 'invite' || panel === 'boost' || panel === 'createChannel' || panel === 'kick') && !server)
+    ((panel === 'invite' || panel === 'createChannel' || panel === 'kick') && !server)
   useEffect(() => {
     if (orphan && !busy) modal(null)
   }, [orphan, busy])
@@ -550,6 +615,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     return () => window.removeEventListener('drift-profile', show)
   }, [state, server?.id, watch, callServer?.id])
   function leave() {
+    const { status, call } = latest.current
     if (status.connected && !status.deafened) playCue('leave')
     setMenu(undefined)
     if (call?.channel.type === 'dm') ignore((ids) => [...ids, call.channel.id])
@@ -602,7 +668,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         channel.type === 'dm' &&
         !reconnect &&
         !same &&
-        !latest.current.state?.users.some((u) => u.id !== me?.id && u.voiceId === channel.id)
+        !latest.current.state?.users.some(
+          (u) => u.id !== latest.current.state?.me && u.voiceId === channel.id,
+        )
       changeCall({
         channel,
         token,
@@ -624,13 +692,16 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     }
   }
   function reconnect() {
-    const { call } = latest.current
-    if (call) void join(liveChannel?.id === call.channel.id ? liveChannel : call.channel, true)
+    const { call, state } = latest.current
+    if (!call) return
+    const fresh = state?.servers.flatMap((s) => s.channels).find((c) => c.id === call.channel.id)
+    void join(fresh ?? call.channel, true)
   }
   function navigate(sid: number, cid?: number) {
     setMenu(undefined)
     switchServer(sid)
     switchChannel(cid)
+    if (cid !== undefined || sid === 0) setChatOpen(true)
     joinSeq.current++
     connecting(false)
     focusCall(false)
@@ -649,6 +720,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     invalid('')
     mark(false)
   }
+  const serverUsers = useMemo(() => (state ? usersForServer(state, server) : []), [state, server])
+  const callUsers = useMemo(() => (state ? usersForServer(state, callServer) : []), [state, callServer])
   useLaunchReady(!!error || (!!me && (!active || watch)))
   if (!state || !me)
     return (
@@ -664,7 +737,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )}
       </div>
     )
-  const st = { ...state, users: usersForServer(state, server) },
+  const st = { ...state, users: serverUsers },
     self = st.users.find((u) => u.id === me.id)!
   const profileRoom = state.servers.find((s) => s.id === profileServerId)
   const subjectId = panel === 'profile' ? self.id : person
@@ -673,6 +746,23 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const profileScope = member ? scope : 'global'
   const view = subject && profileScope === 'server' ? { ...subject, ...member?.look } : subject
   const user = (id: number) => st.users.find((u) => u.id === id)!
+  // Dock layout: people in the current call, online members and the dock's mic and headphone state.
+  const stageUsers = call ? st.users.filter((u) => u.voiceId === call.channel.id) : []
+  if (call && !stageUsers.some((u) => u.id === self.id)) stageUsers.unshift(self)
+  const onlineMembers = server ? server.members.map((m) => user(m.userId)).filter((u) => u?.online) : []
+  const micOff = manualMute || deafened || (status.connected && status.muted)
+  const deafOn = deafened || (status.connected && status.deafened)
+  const lineState: StatusLineState = !call
+    ? pending
+      ? 'joining'
+      : 'idle'
+    : voiceStatus.phase === 'connected'
+      ? 'connected'
+      : voiceStatus.phase === 'reconnecting'
+        ? 'interrupted'
+        : voiceStatus.phase === 'failed'
+          ? 'error'
+          : 'joining'
   const role = (id: number) => server?.members.find((m) => m.userId === id)?.role
   const owner = role(self.id) === 'owner',
     manager = owner || role(self.id) === 'admin'
@@ -725,7 +815,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       new: 'Create a server',
       join: 'Join a server',
       profile: 'Your profile',
-      boost: 'Server boosts',
       friend: 'Add a friend',
       user: 'Profile',
       createChannel: 'Create a channel',
@@ -788,7 +877,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       } else modal(null)
       return
     }
-    if (panel === 'boost') return
     if (panel === 'invite') {
       if (server) void window.drift.copy(server.invite).then(() => mark(true))
       return
@@ -826,276 +914,297 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       )
     )
   }
-  const boostState = getFeatureState(state?.features, 'app.boosts')
+  const stageView = call && (
+    <Voice
+      micControl={micControl}
+      speakerControl={speakerControl}
+      key={call.token}
+      master={volumes['c' + call.channel.id] ?? 100}
+      toggleMembers={server ? toggleRoster : undefined}
+      volumes={volumes}
+      onVolume={volumeFor}
+      users={callUsers}
+      url={call.url}
+      turn={call.turn}
+      onRouteFailure={
+        call.retried
+          ? undefined
+          : () => {
+              if (latest.current.call?.token === call.token) void join(call.channel, true, true)
+            }
+      }
+      token={call.token}
+      channelName={liveChannel?.name ?? call.channel.name}
+      outgoing={call.outgoing}
+      topic={liveChannel?.topic}
+      audioBitrate={liveChannel?.audioBitrate}
+      serverStream={callServer?.quality?.stream}
+      onSpeakers={setSpeakers}
+      onLeave={leave}
+      onStatus={setStatus}
+      onPing={updatePing}
+      onReconnect={reconnect}
+      hidden={false}
+    />
+  )
+  const conversation = active ? (
+    <Chat
+      key={active.id}
+      channel={active}
+      blocked={activeDM && (blocked(activeDM.userId) ? 'self' : activeDM.readOnly ? 'other' : undefined)}
+      users={st.users}
+      me={self.id}
+      canManage={manager}
+      membersOpen={rosterOpen}
+      onMembers={toggleRoster}
+      onInvite={() => open('invite')}
+      onCall={() => join(active)}
+      onClose={() => setChatOpen(false)}
+      onTyping={(channelId) => send({ type: 'typing', channelId })}
+    />
+  ) : (
+    <main className="friends">
+      <div className="sidehead">
+        Friends
+        <button className="primary" onClick={() => open('friend')}>
+          <UserPlus size={16} />
+          Add a friend
+        </button>
+        <button
+          type="button"
+          className="tool"
+          title="Close"
+          aria-label="Close friends"
+          onClick={() => setChatOpen(false)}
+        >
+          <X />
+        </button>
+      </div>
+      {friendList(st.incoming, 'Requests')}
+      {friendList(st.friends, 'Friends')}
+      {friendList(st.outgoing, 'Sent')}
+      {!st.incoming.length && !st.friends.length && !st.outgoing.length && (
+        <section>
+          <h2>Find your friends</h2>
+          <p>Add a friend by username or select a member in your server.</p>
+        </section>
+      )}
+    </main>
+  )
   const screenShareState = getFeatureState(state?.features, 'stream.screenShare')
   const friendPassState = getFeatureState(state?.features, 'app.friendPasses')
   return (
     <FeatureProvider features={state?.features}>
       <div
         className="workspace"
+        data-layout="dock"
         onContextMenu={showMenu}
         onKeyDown={(e) => {
           if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(e)
         }}
       >
-        <nav className="rail">
+        <nav className="spaces" aria-label="Servers">
           <button
-            className={!server ? 'chosen' : ''}
+            type="button"
+            className="tool spaces-rooms"
+            title={roomsOpen ? 'Hide rooms' : 'Show rooms'}
+            aria-label={roomsOpen ? 'Hide rooms' : 'Show rooms'}
+            aria-pressed={roomsOpen}
+            onClick={() => showRooms(!roomsOpen)}
+          >
+            <PanelLeft />
+          </button>
+          <button
+            type="button"
+            className={'space' + (!server ? ' chosen' : '')}
             title="Friends and direct messages"
             onClick={() => navigate(0)}
           >
             <Users />
+            <span>Friends</span>
             <Badge n={sum(dms) + st.incoming.length} />
           </button>
-          <hr />
           {st.servers.map((s) => (
             <button
+              type="button"
               key={s.id}
-              className={(s === server ? 'chosen' : '') + (s.boosts?.length ? ' boosted' : '')}
+              className={'space' + (s === server ? ' chosen' : '') + (s.boosts?.length ? ' boosted' : '')}
               title={s.name}
               onClick={() => navigate(s.id)}
             >
-              {s.name
-                .split(/\s+/)
-                .slice(0, 2)
-                .map((w) => w[0])
-                .join('')
-                .toUpperCase()}
+              <i aria-hidden>
+                {s.name
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((w) => w[0])
+                  .join('')
+                  .toUpperCase()}
+              </i>
+              <span>{s.name}</span>
+              {st.users.some((u) => s.channels.some((c) => c.id === u.voiceId)) && (
+                <em className="space-live" title="People in voice" />
+              )}
               <Badge n={sum(s.channels)} />
             </button>
           ))}
-          <button title="Create or join a server" onClick={() => open('new')}>
+          <button
+            type="button"
+            className="space space-add"
+            title="Create or join a server"
+            aria-label="Create or join a server"
+            onClick={() => open('new')}
+          >
             <Plus />
           </button>
         </nav>
-        <aside className="sidebar">
-          <SidebarGrip />
-          <div className="sidehead">
-            <b title={server?.name} style={{ flex: 1 }}>
-              {server?.name || 'Messages'}
-            </b>
-            {server && (
-              <button
-                type="button"
-                className="tool"
-                title="Server settings"
-                aria-label="Server settings"
-                onClick={() => {
-                  setEditingId(server.id)
-                  open('editServer')
-                }}
-              >
-                <Settings />
-              </button>
-            )}
-            {server && boostState !== 'hidden' && (
-              <button
-                type="button"
-                className={'tool boost-icon' + (server.boosts?.length ? ' active' : '')}
-                title={
-                  boostState !== 'enabled' ? featureMessage(boostState, 'Server boosts') : 'Server boosts'
-                }
-                onClick={() => open('boost')}
-              >
-                {boostState === 'locked' ? <LockKeyhole /> : boostState === 'disabled' ? <Ban /> : <Gem />}
-              </button>
-            )}
-            <button
-              className="tool"
-              title={server ? 'Invite friends' : 'Add a friend'}
-              onClick={() => open(server ? 'invite' : 'friend')}
-            >
-              <UserPlus />
-            </button>
-          </div>
-          <div className="channels">
-            {server ? (
-              <>
-                {(['text', 'voice'] as const).map((type) => (
-                  <section key={type}>
-                    <h4>
-                      {type} channels{' '}
-                      {manager && (
-                        <button
-                          className="tool"
-                          title={'Create ' + type + ' channel'}
-                          onClick={() => open('createChannel', type === 'text' ? 1 : 2)}
-                        >
-                          <Plus />
-                        </button>
-                      )}
-                    </h4>
-                    {server.channels
-                      .filter((c) => c.type === type)
-                      .map((c) => (
-                        <div key={c.id}>
-                          <div className="channel-row">
-                            <button
-                              className={
-                                'channel' +
-                                ((watch ? call?.channel.id : active?.id) === c.id ? ' current' : '')
-                              }
-                              onClick={() => (type === 'voice' ? join(c) : navigate(server.id, c.id))}
-                              data-channel-id={c.id}
-                              aria-haspopup="dialog"
-                              title={c.topic || c.name}
-                            >
-                              {type === 'voice' ? <Volume2 /> : <Hash />}
-                              <span>{c.name}</span>
-                              <Badge n={counts[c.id]} />
-                            </button>
-                          </div>
-                          {type === 'voice' &&
-                            st.users
-                              .filter((u) => u.voiceId === c.id)
-                              .map((u) => (
-                                <button
-                                  key={u.id}
-                                  className="speaker"
-                                  data-member-id={u.id}
-                                  aria-haspopup="dialog"
-                                  onClick={() => join(c)}
-                                  aria-label={isSpeaking(u) ? u.displayName + ' speaking' : u.displayName}
-                                >
-                                  <Avatar
-                                    user={u}
-                                    size={22}
-                                    speaking={call?.channel.id === c.id && isSpeaking(u)}
-                                  />
-                                  <DisplayName user={u} />
-                                  <Clearwave
-                                    indicator
-                                    speaking={call?.channel.id === c.id && isSpeaking(u)}
-                                    muted={isMuted(u)}
-                                  />
-                                  {u.streaming && <em>LIVE</em>}
-                                  {call?.channel.id === c.id && volumes[u.id] === 0 && (
-                                    <VolumeX aria-label="Muted for you" />
-                                  )}
-                                  {u.deafened && <HeadphoneOff />}
-                                </button>
-                              ))}
-                        </div>
-                      ))}
-                  </section>
-                ))}
-              </>
-            ) : (
-              <>
+        {roomsPane.mounted && (
+          <aside className="sidebar" data-leaving={roomsPane.leaving || undefined}>
+            <SidebarGrip />
+            <div className="sidehead">
+              <b title={server?.name} style={{ flex: 1 }}>
+                {server?.name || 'Messages'}
+              </b>
+              {server && (
                 <button
-                  className={'channel' + (!active && !watch ? ' current' : '')}
-                  onClick={() => navigate(0)}
+                  type="button"
+                  className="tool"
+                  title="Server settings"
+                  aria-label="Server settings"
+                  onClick={() => {
+                    setEditingId(server.id)
+                    open('editServer')
+                  }}
                 >
-                  <Users />
-                  Friends
-                  <Badge n={st.incoming.length} />
+                  <Settings />
                 </button>
-                <h4>Direct messages</h4>
-                {st.dms.map((d) => (
-                  <Person
-                    user={user(d.userId)}
-                    speaking={isSpeaking(user(d.userId))}
-                    key={d.channelId}
-                    click={() => navigate(0, d.channelId)}
-                    active={active?.id === d.channelId && !watch}
-                    sub={blocked(d.userId) ? 'Blocked' : undefined}
-                    blocked={blocked(d.userId)}
-                  >
-                    {blocked(d.userId) ? (
-                      <Ban size={15} className="blocked-mark" aria-label="Blocked" />
-                    ) : (
-                      <Badge n={counts[d.channelId]} />
-                    )}
-                  </Person>
-                ))}
-                {!dms.length && <p>Open a member’s profile to start a conversation.</p>}
-              </>
-            )}
-          </div>
-          <div className="call-card">
-            {call && (
-              <section className="dock">
-                <div>
-                  <button className="dock-room" title={liveChannel?.name} onClick={() => focusCall(true)}>
-                    <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
-                    <span>{liveChannel?.name}</span>
-                  </button>
-                  <span
-                    className="dock-ping"
-                    title={
-                      (call.turn
-                        ? 'Voice and streams relayed via ' + call.turn.host + ' → Iran'
-                        : (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server')) +
-                      ' · Round-trip time'
-                    }
-                  >
-                    <Signal aria-hidden="true" />
-                    {status.connected && ping !== null ? ping : '—'} ms
-                  </span>
-                  <button className="tool danger" title="Leave call" onClick={leave}>
-                    <PhoneOff />
-                  </button>
-                </div>
-                <div>
-                  {[
-                    ['mute', status.muted ? <MicOff /> : <Mic />, 'Toggle microphone', false],
-                    ['deafen', status.deafened ? <HeadphoneOff /> : <Headphones />, 'Toggle deafen', false],
-                    ...(screenShareState === 'hidden'
-                      ? []
-                      : [
-                          [
-                            'share',
-                            screenShareState === 'locked' ? (
-                              <LockKeyhole />
-                            ) : screenShareState === 'disabled' ? (
-                              <Ban />
-                            ) : (
-                              <MonitorUp />
-                            ),
-                            screenShareState !== 'enabled'
-                              ? featureMessage(screenShareState, 'Screen sharing')
-                              : 'Screen sharing',
-                            screenShareState !== 'enabled' && !status.sharing,
-                          ] as const,
-                        ]),
-                  ].map(([event, icon, title, disabled], i) => (
-                    <button
-                      key={String(event)}
-                      title={String(title)}
-                      disabled={Boolean(disabled)}
-                      onClick={() => {
-                        if (i === 2) focusCall(true)
-                        window.dispatchEvent(new Event('voice-' + event))
-                      }}
-                    >
-                      {icon}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-            <div className="self">
-              <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
+              )}
               <button
                 className="tool"
-                title="Microphone and speakers"
-                aria-label="Microphone and speakers"
-                onClick={audioSettings}
+                title={server ? 'Invite friends' : 'Add a friend'}
+                onClick={() => open(server ? 'invite' : 'friend')}
               >
-                <Settings2 />
-              </button>
-              <button
-                className="tool"
-                title="Settings"
-                aria-label="Settings"
-                onClick={() => openSettings('account')}
-              >
-                <Settings />
+                <UserPlus />
               </button>
             </div>
-          </div>
-        </aside>
+            <div className="channels" key={server?.id ?? 0}>
+              {server ? (
+                <>
+                  {(['text', 'voice'] as const).map((type) => (
+                    <section key={type}>
+                      <h4>
+                        {type === 'text' ? 'Rooms' : 'Voice rooms'}{' '}
+                        {manager && (
+                          <button
+                            className="tool"
+                            title={'Create ' + type + ' channel'}
+                            onClick={() => open('createChannel', type === 'text' ? 1 : 2)}
+                          >
+                            <Plus />
+                          </button>
+                        )}
+                      </h4>
+                      {server.channels
+                        .filter((c) => c.type === type)
+                        .map((c) => (
+                          <div key={c.id}>
+                            <div className="channel-row">
+                              <button
+                                className={
+                                  'channel' +
+                                  ((
+                                    type === 'voice'
+                                      ? call?.channel.id === c.id
+                                      : chatOpen && active?.id === c.id
+                                  )
+                                    ? ' current'
+                                    : '')
+                                }
+                                onClick={() => (type === 'voice' ? join(c) : navigate(server.id, c.id))}
+                                data-channel-id={c.id}
+                                aria-haspopup="dialog"
+                                title={c.topic || c.name}
+                              >
+                                {type === 'voice' ? <Volume2 /> : <Hash />}
+                                <span>{c.name}</span>
+                                <Badge n={counts[c.id]} />
+                              </button>
+                            </div>
+                            {type === 'voice' &&
+                              st.users
+                                .filter((u) => u.voiceId === c.id)
+                                .map((u) => (
+                                  <button
+                                    key={u.id}
+                                    className="speaker"
+                                    data-member-id={u.id}
+                                    aria-haspopup="dialog"
+                                    onClick={() => join(c)}
+                                    aria-label={isSpeaking(u) ? u.displayName + ' speaking' : u.displayName}
+                                  >
+                                    <Avatar
+                                      user={u}
+                                      size={22}
+                                      speaking={call?.channel.id === c.id && isSpeaking(u)}
+                                    />
+                                    <DisplayName user={u} />
+                                    <Clearwave
+                                      indicator
+                                      speaking={call?.channel.id === c.id && isSpeaking(u)}
+                                      muted={isMuted(u)}
+                                    />
+                                    {u.streaming && <em>LIVE</em>}
+                                    {call?.channel.id === c.id && volumes[u.id] === 0 && (
+                                      <VolumeX aria-label="Muted for you" />
+                                    )}
+                                    {u.deafened && <HeadphoneOff />}
+                                  </button>
+                                ))}
+                          </div>
+                        ))}
+                    </section>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <button
+                    className={'channel' + (!active && !watch ? ' current' : '')}
+                    onClick={() => navigate(0)}
+                  >
+                    <Users />
+                    Friends
+                    <Badge n={st.incoming.length} />
+                  </button>
+                  <h4>Direct messages</h4>
+                  {st.dms.map((d) => (
+                    <Person
+                      user={user(d.userId)}
+                      speaking={isSpeaking(user(d.userId))}
+                      key={d.channelId}
+                      click={() => navigate(0, d.channelId)}
+                      active={active?.id === d.channelId && !watch}
+                      sub={blocked(d.userId) ? 'Blocked' : undefined}
+                      blocked={blocked(d.userId)}
+                    >
+                      {blocked(d.userId) ? (
+                        <Ban size={15} className="blocked-mark" aria-label="Blocked" />
+                      ) : (
+                        <Badge n={counts[d.channelId]} />
+                      )}
+                    </Person>
+                  ))}
+                  {!dms.length && <p>Open a member’s profile to start a conversation.</p>}
+                </>
+              )}
+            </div>
+          </aside>
+        )}
         <div className="body">
+          {entranceToast && (
+            <div className="strip entrance-strip" role="status">
+              <AudioLines size={16} />
+              {entranceToast}
+            </div>
+          )}
           {invitation && invited && invitedServer && (
             <div className="strip" role="status">
               {st.users.find((u) => u.id === invitation.userId)?.displayName} invited you to{' '}
@@ -1134,79 +1243,87 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
               <button onClick={() => ignore((a) => [...a, ringing.id])}>Dismiss</button>
             </div>
           )}
-          {call && (
-            <Voice
-              micControl={micControl}
-              speakerControl={speakerControl}
-              key={call.token}
-              master={volumes['c' + call.channel.id] ?? 100}
-              toggleMembers={server ? () => showMembers(!members) : undefined}
-              volumes={volumes}
-              onVolume={volumeFor}
-              users={usersForServer(state, callServer)}
-              url={call.url}
-              turn={call.turn}
-              onRouteFailure={
-                call.retried
-                  ? undefined
-                  : () => {
-                      if (latest.current.call?.token === call.token) void join(call.channel, true, true)
-                    }
-              }
-              token={call.token}
-              channelName={liveChannel?.name ?? call.channel.name}
-              outgoing={call.outgoing}
-              topic={liveChannel?.topic}
-              audioBitrate={liveChannel?.audioBitrate}
-              serverStream={callServer?.quality?.stream}
-              onSpeakers={setSpeakers}
-              onLeave={leave}
-              onStatus={setStatus}
-              onPing={setPing}
-              onReconnect={reconnect}
-              hidden={!watch}
-            />
-          )}
-          {!watch &&
-            (active ? (
-              <Chat
-                key={active.id}
-                channel={active}
-                blocked={
-                  activeDM && (blocked(activeDM.userId) ? 'self' : activeDM.readOnly ? 'other' : undefined)
-                }
-                users={st.users}
-                me={self.id}
-                canManage={manager}
-                membersOpen={members}
-                onMembers={() => showMembers(!members)}
-                onInvite={() => open('invite')}
-                onCall={() => join(active)}
-                onTyping={(channelId) => send({ type: 'typing', channelId })}
-              />
-            ) : (
-              <main className="friends">
-                <div className="sidehead">
-                  Friends
-                  <button className="primary" onClick={() => open('friend')}>
-                    <UserPlus size={16} />
-                    Add a friend
-                  </button>
+          <div className="ld-panes">
+            {stagePane.mounted && (
+              <section
+                className="ld-pane ld-stage-pane"
+                data-leaving={stagePane.leaving || undefined}
+                aria-label="Call stage"
+              >
+                {call ? stageView : <div className="ld-ended">Call ended</div>}
+              </section>
+            )}
+            {chatPane.mounted && (
+              <section
+                className="ld-pane ld-chat-pane"
+                data-leaving={chatPane.leaving || undefined}
+                aria-label="Conversation"
+              >
+                {conversation}
+              </section>
+            )}
+            {!call && !chatOpen && (
+              <div className="ld-home">
+                <Clearwave size={64} />
+                <h2>{server ? server.name : 'Friends'}</h2>
+                <p>Open a room to chat, or join a voice room to start the stage.</p>
+                <div className="ld-home-rooms">
+                  {(active || !server) && (
+                    <button type="button" className="ld-room-card" onClick={() => setChatOpen(true)}>
+                      <i aria-hidden>{!server ? active ? <MessageCircle /> : <Users /> : <Hash />}</i>
+                      <span>
+                        <b>{active ? active.name : 'Friends'}</b>
+                        <small>
+                          {server
+                            ? 'Continue the conversation'
+                            : active
+                              ? 'Direct message'
+                              : 'Requests and friends'}
+                        </small>
+                      </span>
+                      <ChevronRight className="ld-room-go" aria-hidden />
+                    </button>
+                  )}
+                  {server?.channels
+                    .filter((c) => c.type === 'voice')
+                    .map((c) => {
+                      const inside = st.users.filter((u) => u.voiceId === c.id)
+                      return (
+                        <button
+                          type="button"
+                          className="ld-room-card voice"
+                          data-live={inside.length > 0 || undefined}
+                          key={c.id}
+                          onClick={() => join(c)}
+                        >
+                          <i aria-hidden>
+                            <Volume2 />
+                          </i>
+                          <span>
+                            <b>{c.name}</b>
+                            <small>
+                              {inside.length
+                                ? inside.length + ' inside · join the stage'
+                                : 'Empty · start the stage'}
+                            </small>
+                          </span>
+                          {inside.length > 0 && (
+                            <span className="ld-faces" aria-hidden>
+                              {inside.slice(0, 3).map((u) => (
+                                <Avatar key={u.id} user={u} size={22} />
+                              ))}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
                 </div>
-                {friendList(st.incoming, 'Requests')}
-                {friendList(st.friends, 'Friends')}
-                {friendList(st.outgoing, 'Sent')}
-                {!st.incoming.length && !st.friends.length && !st.outgoing.length && (
-                  <section>
-                    <h2>Find your friends</h2>
-                    <p>Add a friend by username or select a member in your server.</p>
-                  </section>
-                )}
-              </main>
-            ))}
+              </div>
+            )}
+          </div>
         </div>
-        {server && members && (
-          <aside className="roster">
+        {server && rosterPane.mounted && (
+          <aside className="roster" data-leaving={rosterPane.leaving || undefined}>
             <div className="sidehead">Members · {server.members.length}</div>
             {[true, false].map((flag) => {
               const users = server.members.map((m) => user(m.userId)).filter((u) => u.online === flag)
@@ -1242,6 +1359,130 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             })}
           </aside>
         )}
+        <footer className="ld-dock" aria-label="Your status and call" data-line={lineState}>
+          <StatusLine state={lineState} />
+          <div className="ld-self">
+            <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
+          </div>
+          <div className="ld-center">
+            {call ? (
+              <button
+                type="button"
+                className="ld-room"
+                title={chatOpen ? 'Focus the call' : 'Show the chat'}
+                onClick={() => setChatOpen(!chatOpen)}
+              >
+                <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
+                <span>{liveChannel?.name}</span>
+                <small
+                  title={
+                    (call.turn
+                      ? 'Voice and streams relayed via ' + call.turn.host + ' → Iran'
+                      : (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server')) +
+                    ' · Round-trip time'
+                  }
+                >
+                  {status.connected && ping !== null ? ping + ' ms' : '—'}
+                </small>
+              </button>
+            ) : (
+              <span className="ld-idle">Not in a voice room</span>
+            )}
+            <button
+              type="button"
+              className={'ld-key' + (micOff ? ' off' : '')}
+              title="Toggle microphone"
+              aria-label="Toggle microphone"
+              aria-pressed={micOff}
+              onClick={() => {
+                if (call) return window.dispatchEvent(new Event('voice-mute'))
+                if (deafened) {
+                  setDeafened(false)
+                  setManualMute(false)
+                } else setManualMute((v) => !v)
+              }}
+            >
+              {micOff ? <MicOff /> : <Mic />}
+            </button>
+            <button
+              type="button"
+              className={'ld-key' + (deafOn ? ' off' : '')}
+              title="Toggle deafen"
+              aria-label="Toggle deafen"
+              aria-pressed={deafOn}
+              onClick={() =>
+                call ? window.dispatchEvent(new Event('voice-deafen')) : setDeafened((v) => !v)
+              }
+            >
+              {deafOn ? <HeadphoneOff /> : <Headphones />}
+            </button>
+            {call && (
+              <>
+                {screenShareState !== 'hidden' && (
+                  <button
+                    type="button"
+                    className={'ld-key' + (status.sharing ? ' on' : '')}
+                    disabled={screenShareState !== 'enabled' && !status.sharing}
+                    title={
+                      screenShareState !== 'enabled'
+                        ? featureMessage(screenShareState, 'Screen sharing')
+                        : 'Screen sharing'
+                    }
+                    aria-label="Screen sharing"
+                    onClick={() => {
+                      focusCall(true)
+                      window.dispatchEvent(new Event('voice-share'))
+                    }}
+                  >
+                    {screenShareState === 'locked' ? (
+                      <LockKeyhole />
+                    ) : screenShareState === 'disabled' ? (
+                      <Ban />
+                    ) : (
+                      <MonitorUp />
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ld-key leave"
+                  title="Leave call"
+                  aria-label="Leave call"
+                  onClick={leave}
+                >
+                  <PhoneOff />
+                </button>
+              </>
+            )}
+          </div>
+          <div className="ld-right">
+            {server && (
+              <button
+                type="button"
+                className="ld-people"
+                title="Members"
+                aria-pressed={rosterOpen}
+                onClick={toggleRoster}
+              >
+                <span className="ld-faces">
+                  {onlineMembers.slice(0, 4).map((u) => (
+                    <Avatar key={u.id} user={u} size={24} />
+                  ))}
+                </span>
+                <span>{onlineMembers.length} online</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="tool"
+              title="Settings"
+              aria-label="Settings"
+              onClick={() => openSettings('account')}
+            >
+              <Settings />
+            </button>
+          </div>
+        </footer>
         {channelMenu && menuChannel && server && (
           <ChannelMenu
             key={menuChannel.id}
@@ -1550,8 +1791,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                 {panel === 'invite' && server && (
                   <>
                     <p>
-                      Share this code with friends you want in <b>{server.name}</b>. They can use it when they
-                      create an account or join a server.
+                      Share this code with friends you want in <b>{server.name}</b>. They can use it to join
+                      this server.
                     </p>
                     <input readOnly value={server.invite} onClick={(e) => e.currentTarget.select()} />
                     <button className="primary">
@@ -1620,16 +1861,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                     }}
                     remove={() => void action('deleteChannel', { channelId: edited.id })}
                     audioSettings={audioSettings}
-                  />
-                )}
-                {panel === 'boost' && server && (
-                  <Boosts
-                    server={server}
-                    state={st}
-                    change={async (remove) => {
-                      await api('boost', { serverId: server.id, remove })
-                      await refresh()
-                    }}
                   />
                 )}
                 {panel === 'logout' && (

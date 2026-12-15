@@ -303,8 +303,19 @@
   display: flex;
   position: relative;
   gap: 13px;
-  padding: 6px 21px;
-  margin-top: 5px;
+  padding: 8px 21px;
+  margin-top: 6px;
+}
+/* A faint rule between message groups, aligned with the text column. */
+.dc-row:not(.dc-compact) + .dc-row:not(.dc-compact)::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 70px;
+  right: 21px;
+  height: 1px;
+  background: #ffffff0b;
+  pointer-events: none;
 }
 .dc-row:hover,
 .dc-row:focus-within,
@@ -312,7 +323,7 @@
   background: #ffffff05;
 }
 .dc-row.dc-compact {
-  padding-block: 1px;
+  padding-block: 3px;
   margin: 0;
 }
 .dc-avatar {
@@ -352,7 +363,7 @@
   min-width: 0;
 }
 .dc-by b {
-  font-size: 14px;
+  font-size: var(--chat-text, 15px);
   letter-spacing: -0.012em;
   font-weight: 630;
 }
@@ -371,7 +382,7 @@
   gap: 4px;
 }
 .dc-text {
-  font-size: 14px;
+  font-size: var(--chat-text, 15px);
   line-height: 1.52;
   color: #dcdee5;
   white-space: pre-wrap;
@@ -481,6 +492,7 @@
   width: 100%;
   min-height: 60px;
   padding: 8px 10px;
+  font-size: var(--chat-text, 15px);
   border-radius: 7px;
   color: var(--dc-fg);
   background: #24252b;
@@ -566,8 +578,8 @@
   min-height: 34px;
   padding: 6px 1px;
   overflow-y: auto;
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--chat-text, 15px);
+  line-height: max(22px, 1.45em);
   scrollbar-width: thin;
 }
 .dc-input-row small {

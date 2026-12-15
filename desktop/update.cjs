@@ -33,6 +33,7 @@ function fetchFile({ host, ca, port = 443, agent }, name, offset) {
 function verify(info, current, admin = false) {
   const { version, sha256, size, signature } = info
   if (
+    typeof signature !== 'string' ||
     !/^\d+\.\d+\.\d+$/.test(version) ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
     !Number.isSafeInteger(size) ||
@@ -59,7 +60,10 @@ async function check(current, admin = false) {
   let text = ''
   for await (const part of res) {
     text += part
-    if (text.length > 16384) throw Error('Invalid release information')
+    if (text.length > 16384) {
+      res.destroy()
+      throw Error('Invalid release information')
+    }
   }
   const info = JSON.parse(text)
   return verify(info, current, admin) ? info : null
@@ -83,7 +87,7 @@ async function install(info, dir, onProgress, get = download, admin = false) {
   })
   let offset = cached?.size ?? 0
   if (cached && (!cached.isFile() || !offset || offset > size)) {
-    await fs.promises.unlink(partial)
+    await fs.promises.rm(partial, { recursive: true, force: true })
     offset = 0
   }
   if (offset < size) {

@@ -22,7 +22,7 @@ type State = {me:number,ownerId:number,canShare:boolean,features?:Record<string,
 
 | Action | Body | Result |
 |---|---|---|
-| register | {username,password,invite} | {token:string} |
+| register | {username,password,invite?} | {token:string} |
 | login | {username,password} | {token:string} After ten failed attempts for one username within 15 minutes, further attempts return 429 until the window ends. A successful sign-in clears the count. Unknown usernames are counted the same way. |
 | logout | {} | |
 | logoutAll | {} | 1.0.7. Ends every session of this account, including the current one, and closes their sockets. |
@@ -95,7 +95,7 @@ GET and HEAD under `/updates/` serve the signed manifest and installer files. In
 
 ## Accounts and events
 
-Username 2–32 ASCII letters/digits or dot, dash, underscore. Password 8–256 characters. Text and search max 4000 characters. File-only messages may use an empty text string. Names max 48, status 100. Invite codes are reusable and allow registration into the named server. First registration with INVITE owns The Hangout. Subsequent startups load its current invite from SQLite. New servers have #general and Lounge. The state includes all users known to you (friends, requests, DMs, shared server members and users you blocked). Register and login share a limit of 30 requests per minute per address, in addition to the per-username limit on failed sign-ins.
+Username 2–32 ASCII letters/digits or dot, dash, underscore. Password 8–256 characters. Text and search max 4000 characters. File-only messages may use an empty text string. Names max 48, status 100. Registration is open without an invite code; an optional valid server invite code joins that server during sign-up. First registration owns The Hangout. Subsequent startups load its current invite from SQLite. New servers have #general and Lounge. The state includes all users known to you (friends, requests, DMs, shared server members and users you blocked). Register and login share a limit of 30 requests per minute per address, in addition to the per-username limit on failed sign-ins.
 
 WebSocket /ws sends JSON strings. Authenticate by sending {type:"auth",token} first. Server responds {type:"ready"}, then {type:"state"} to refetch state, {type:"messages",channelId,userId,messageId,action} to refetch messages on send / edit / delete / pin / react, or {type:"typing",channelId,userId}. Typing is echoed to the sender. Reconnect and refetch after a disconnect. 4001 means invalid auth. The first state change after a quiet period sends {type:"state"} at once. Further changes within the next 50 ms share one more event at the end of that interval, so the state fetched after the last event includes them all. Typing and voice events in a DM where either person blocked the other are ignored.
 

@@ -62,7 +62,7 @@ export async function serveUpdate(req, res, folder, name) {
 }
 
 export function start(config) {
-  for (const key of ['DB', 'TLS_KEY', 'TLS_CERT', 'INVITE', 'LK_KEY', 'LK_SECRET', 'UPDATES']) {
+  for (const key of ['DB', 'TLS_KEY', 'TLS_CERT', 'LK_KEY', 'LK_SECRET', 'UPDATES']) {
     if (!config[key]) throw Error('Missing configuration ' + key)
   }
 
@@ -95,8 +95,40 @@ export function start(config) {
     if (stateTimer) stateDirty = true
     else sendState()
   }
+  const lastEntrance = new Map()
+  function announceEntrance(userId, serverId, channelId, respectCooldown = false) {
+    const now = Date.now()
+    if (respectCooldown && now - (lastEntrance.get(userId) ?? 0) < 45000) return
+    const targets = store.entranceTargets(userId, serverId)
+    if (!targets.length) return
+    if (respectCooldown) lastEntrance.set(userId, now)
+    for (const target of targets) {
+      const payload = JSON.stringify({
+        type: 'entrance',
+        userId,
+        serverId: target.serverId,
+        ...(channelId ? { channelId } : {}),
+        soundId: target.soundId,
+      })
+      for (const client of wss.clients) {
+        if (
+          !client.session ||
+          client.session.userId === userId ||
+          client.session.expires <= now ||
+          client.readyState !== WebSocket.OPEN
+        )
+          continue
+        if (!store.member(client.session.userId, target.serverId)) continue
+        if (store.blocked(client.session.userId, userId)) continue
+        client.send(payload)
+      }
+    }
+  }
   const store = createStore(config, {
     changed,
+    entrance(uid, sid) {
+      announceEntrance(uid, sid, undefined, false)
+    },
     message(channelId, userId, messageId, action) {
       broadcast({ type: 'messages', channelId, userId, messageId, action }, channelId)
     },
@@ -153,7 +185,7 @@ export function start(config) {
       for (const ws of wss.clients) {
         if (ws.session?.userId === uid && channelIds.includes(ws.voice?.voiceId)) {
           ws.voice = null
-          ws.send(JSON.stringify({ type: 'disconnected' }))
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'disconnected' }))
         }
       }
       store.fleet.moderate(uid, channelIds)
@@ -206,13 +238,26 @@ export function start(config) {
         return ws.close(1007)
       }
       if (!ws.session) {
-        ws.session = event?.type === 'auth' && store.authenticate(event.token)
-        if (!ws.session) return ws.close(4001)
+        const candidate = event?.type === 'auth' && store.authenticate(event.token)
+        if (!candidate) return ws.close(4001)
+        let alreadyOnline = false
+        for (const other of wss.clients) {
+          if (
+            other !== ws &&
+            other.session?.userId === candidate.userId &&
+            other.readyState === WebSocket.OPEN
+          ) {
+            alreadyOnline = true
+            break
+          }
+        }
+        ws.session = candidate
         ws.voiceActions = event.voiceActions === true
         store.lastSeen(ws.session.userId)
         clearTimeout(timeout)
         ws.send(JSON.stringify({ type: 'ready' }))
         changed()
+        if (!alreadyOnline) announceEntrance(ws.session.userId, undefined, undefined, true)
         return
       }
       const userId = ws.session.userId
@@ -222,19 +267,27 @@ export function start(config) {
           store.entitlements.allowed(userId, 'app.gameActivity') && typeof event.name === 'string'
             ? event.name.trim().slice(0, 100)
             : ''
-        if (name && (/[\x00-\x1f\\/]/.test(name) || (ws.game && Date.now() - ws.game.since < 3000))) return
+        if (name && /[\x00-\x1f\\/]/.test(name)) return
         if (name === (ws.game?.name ?? '')) return
+        const now = Date.now()
+        if (name && ws.lastGame && now - ws.lastGame < 3000) return
+        ws.lastGame = now
         ws.game = name
           ? {
               name,
-              since: Date.now(),
+              since: now,
               total: Number.isSafeInteger(event.total) ? Math.max(0, Math.min(event.total, 3153600000)) : 0,
             }
           : undefined
         changed()
         return
       }
-      if (event?.type === 'pings' && event.pings) {
+      if (
+        event?.type === 'pings' &&
+        event.pings &&
+        typeof event.pings === 'object' &&
+        !Array.isArray(event.pings)
+      ) {
         ws.pings = event.pings
         ws.measured = Date.now()
         return
@@ -253,6 +306,7 @@ export function start(config) {
         ws.lastTyping = Date.now()
         broadcast({ type: 'typing', userId, channelId }, channelId)
       } else if (event.type === 'voice' && channel.type !== 'text') {
+        const entered = ws.voice?.voiceId !== channelId
         ws.voice = {
           voiceId: channelId,
           nodeId: store.fleet.assigned(channelId),
@@ -261,6 +315,7 @@ export function start(config) {
           deafened: !!event.deafened,
         }
         changed()
+        if (entered && channel.serverId) announceEntrance(userId, channel.serverId, channelId, false)
       }
     })
   })

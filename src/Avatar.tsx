@@ -1,5 +1,5 @@
 import { pauseOffscreen } from './cosmetics/motion'
-import { useRef, useSyncExternalStore, useState, type CSSProperties } from 'react'
+import { memo, useRef, useSyncExternalStore, useState, type CSSProperties } from 'react'
 import { usePicture } from './pictures'
 import { AvatarFrame } from './AvatarFrame'
 import type { Look } from './model'
@@ -11,14 +11,33 @@ const palette = ['#b5f369', '#9dd6fd', '#ffcf81', '#c9afff', '#ffada8', '#a2ede0
 type Identity = Look & { id: number; displayName: string; vip?: boolean }
 
 // Freeze even uploaded GIFs and animated WebP files if Windows motion is reduced.
-function subscribeMotion(callback: () => void) {
-  const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-  media.addEventListener('change', callback)
-  return () => media.removeEventListener('change', callback)
+// Share one MediaQueryList listener across every mounted Picture.
+let reducedQuery: MediaQueryList | undefined
+const motionListeners = new Set<() => void>()
+function getReducedQuery() {
+  return (reducedQuery ??= window.matchMedia('(prefers-reduced-motion: reduce)'))
 }
-const motion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+function notifyMotion() {
+  for (const cb of motionListeners) cb()
+}
+function subscribeMotion(callback: () => void) {
+  const query = getReducedQuery()
+  if (motionListeners.size === 0) query.addEventListener('change', notifyMotion)
+  motionListeners.add(callback)
+  return () => {
+    motionListeners.delete(callback)
+    if (motionListeners.size === 0) query.removeEventListener('change', notifyMotion)
+  }
+}
+const motion = () => getReducedQuery().matches
 
-export function Picture({ picture, className }: { picture: string; className?: string }) {
+export const Picture = memo(function Picture({
+  picture,
+  className,
+}: {
+  picture: string
+  className?: string
+}) {
   const src = usePicture(picture)
   const reduced = useSyncExternalStore(subscribeMotion, motion, () => false)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -47,30 +66,35 @@ export function Picture({ picture, className }: { picture: string; className?: s
       />
     </>
   )
-}
+})
 
 // Keep dark custom colors legible in the member list and chat.
+const lightCache = new Map<string, string>()
 export function lightColor(value?: string) {
   if (!value || !/^#[a-f0-9]{6}$/i.test(value)) return '#b5f369'
+  const cached = lightCache.get(value)
+  if (cached) return cached
   const rgb = [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16))
   const y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-  if (y >= 150) return value
-  const factor = (150 - y) / (255 - y)
-  return (
-    '#' +
-    rgb
-      .map((c) =>
-        Math.round(c + (255 - c) * factor)
-          .toString(16)
-          .padStart(2, '0'),
-      )
-      .join('')
-  )
+  const out =
+    y >= 150
+      ? value
+      : '#' +
+        rgb
+          .map((c) =>
+            Math.round(c + (255 - c) * ((150 - y) / (255 - y)))
+              .toString(16)
+              .padStart(2, '0'),
+          )
+          .join('')
+  if (lightCache.size > 512) lightCache.clear()
+  lightCache.set(value, out)
+  return out
 }
 
 // The name stays one text node so Persian and Arabic letters keep joining. Layered styles draw their
 // copies from `data-text` in pseudo-elements, which screen readers skip.
-export function DisplayName({ user }: { user: Identity }) {
+export const DisplayName = memo(function DisplayName({ user }: { user: Identity }) {
   return (
     <span
       ref={user.nameStyle ? pauseOffscreen : undefined}
@@ -83,9 +107,9 @@ export function DisplayName({ user }: { user: Identity }) {
       {user.displayName}
     </span>
   )
-}
+})
 
-export function Avatar({
+export const Avatar = memo(function Avatar({
   user,
   size = 34,
   speaking = false,
@@ -121,4 +145,4 @@ export function Avatar({
       {decoration && <AvatarFrame frame={decoration} compact={size <= 36} />}
     </span>
   )
-}
+})

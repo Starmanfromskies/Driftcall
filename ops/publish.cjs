@@ -45,6 +45,7 @@ const command = [
   'set -eu',
   'cd /opt/driftcall/updates',
   'dir=$(mktemp -d .stage-XXXXXXXX)',
+  'trap \'rm -rf -- "/opt/driftcall/updates/$dir"\' EXIT',
   'tar -xf - -C "$dir"',
   'cd "$dir"',
   ...files.map(
@@ -62,7 +63,7 @@ const pack = spawn('tar', ['-cf', '-', '-C', dir, ...files, 'latest.json'], {
 })
 const knownHosts = process.env.DRIFTCALL_KNOWN_HOSTS
 const options = knownHosts
-  ? ['-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile="' + path.resolve(knownHosts) + '"']
+  ? ['-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + path.resolve(knownHosts)]
   : []
 const ssh = spawn('ssh', [...options, user + '@' + host, command], { stdio: ['pipe', 'inherit', 'inherit'] })
 pack.stdout.pipe(ssh.stdin)

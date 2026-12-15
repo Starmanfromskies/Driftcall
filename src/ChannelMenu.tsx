@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRightLeft, Check, Hash, Settings2, UserPlus, Volume2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, Check, Hash, Settings, UserPlus, Volume2, X } from 'lucide-react'
 import type { Channel, Server, User } from './model'
 import { api } from './api'
 import { Avatar } from './Avatar'
@@ -227,7 +227,7 @@ export function ChannelMenu({
             </>
           )}
           <button onClick={edit}>
-            <Settings2 />
+            <Settings />
             Channel settings
           </button>
         </>

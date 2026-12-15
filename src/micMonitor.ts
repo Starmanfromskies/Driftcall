@@ -46,6 +46,10 @@ export function createMonitor(
   source.connect(mono)
   const analyser = ctx.createAnalyser()
   analyser.fftSize = 1024
+  const inputAnalyser = ctx.createAnalyser()
+  inputAnalyser.fftSize = 512
+  inputAnalyser.smoothingTimeConstant = 0.65
+  mono.connect(inputAnalyser)
   const volume = ctx.createGain()
   volume.gain.value = 0
   analyser.connect(volume).connect(ctx.destination)
@@ -55,7 +59,8 @@ export function createMonitor(
 
   let before = false
   let revision = 0
-  let current: { gain: GainNode; close(): void } | undefined
+  let current: { gain: GainNode; hasGate: boolean; setThreshold(n: number): void; close(): void } | undefined
+  let lastSettings: { noiseMode: string; enhancement: string; micThreshold?: number } | undefined
   const routes = new Set<{ gain: GainNode; close(): void }>()
   function fade(node: GainNode, level: number) {
     node.gain.setTargetAtTime(level, ctx.currentTime, 0.006)
@@ -66,7 +71,20 @@ export function createMonitor(
     if (current) fade(current.gain, before ? 0 : 1)
   }
 
-  async function configure(settings: { noiseMode: string; enhancement: string }) {
+  async function configure(settings: { noiseMode: string; enhancement: string; micThreshold?: number }) {
+    const threshold = Math.max(0, Math.min(100, settings.micThreshold ?? 0))
+    if (
+      current &&
+      lastSettings &&
+      lastSettings.noiseMode === settings.noiseMode &&
+      lastSettings.enhancement === settings.enhancement &&
+      (current.hasGate || threshold === 0)
+    ) {
+      lastSettings = { ...settings, micThreshold: threshold }
+      current.setThreshold(threshold)
+      return
+    }
+    lastSettings = { ...settings, micThreshold: threshold }
     const id = ++revision
     loading(true)
     try {
@@ -75,7 +93,7 @@ export function createMonitor(
       // Give each graph its own input. Closing an old chain disconnects
       // its input and must never disconnect the new chain or dry path.
       const inlet = ctx.createGain()
-      const chain = await voiceChain(ctx, inlet, settings)
+      const chain = await voiceChain(ctx, inlet, { noiseMode: settings.noiseMode, micThreshold: threshold })
       if (id !== revision) {
         chain.close()
         return
@@ -90,6 +108,8 @@ export function createMonitor(
         .connect(analyser)
       const route = {
         gain,
+        hasGate: chain.hasGate,
+        setThreshold: chain.setThreshold,
         close() {
           if (!routes.delete(route)) return
           mono.disconnect(inlet)
@@ -120,6 +140,7 @@ export function createMonitor(
 
   return {
     analyser,
+    inputAnalyser,
     configure,
     select,
     setVolume(input: number, output: number) {
@@ -130,6 +151,7 @@ export function createMonitor(
       routes.forEach((route) => route.close())
       source.disconnect()
       mono.disconnect()
+      inputAnalyser.disconnect()
       analyser.disconnect()
       volume.disconnect()
     },

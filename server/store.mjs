@@ -192,7 +192,10 @@ export function createStore(config, events) {
     const now = Date.now()
     let record = failures.get(key)
     if (!record || record.until <= now) {
-      if (failures.size >= 10000) for (const [k, r] of failures) if (r.until <= now) failures.delete(k)
+      if (failures.size >= 10000) {
+        for (const [k, r] of failures) if (r.until <= now) failures.delete(k)
+        while (failures.size >= 10000) failures.delete(failures.keys().next().value)
+      }
       failures.set(key, (record = { count: 0, until: now + FAILURE_WINDOW }))
     }
     if (record.count >= MAX_FAILURES) {
@@ -242,13 +245,21 @@ export function createStore(config, events) {
     )
     let userId
     if (registration) {
-      const invite = text(body.invite, 256)
+      const invite = typeof body.invite === 'string' ? text(body.invite, 256, 0) : ''
+      if (invite) {
+        const firstCheck = !get('SELECT id FROM servers LIMIT 1')
+        requireValue(
+          firstCheck ? invite === config.INVITE : get('SELECT id FROM servers WHERE invite=?', invite),
+          'Invalid invite code.',
+        )
+      }
+      requireValue(!get('SELECT id FROM users WHERE username=?', username), 'Username already in use.', 409)
       const salt = random(16)
       const hash = await hashPassword(password, salt, 64)
       userId = transaction(() => {
         const first = !get('SELECT id FROM servers LIMIT 1')
-        const server = get('SELECT id FROM servers WHERE invite=?', invite)
-        requireValue(first ? invite === config.INVITE : server, 'Invalid invite code.')
+        const server = invite ? get('SELECT id FROM servers WHERE invite=?', invite) : undefined
+        if (invite) requireValue(first ? invite === config.INVITE : server, 'Invalid invite code.')
         requireValue(!get('SELECT id FROM users WHERE username=?', username), 'Username already in use.', 409)
         const { lastInsertRowid: uid } = run(
           'INSERT INTO users(username,displayName,salt,hash) VALUES(?,?,?,?)',
@@ -258,8 +269,8 @@ export function createStore(config, events) {
           hash,
         )
         run('INSERT INTO people(userId,joined) VALUES(?,?)', uid, Date.now())
-        if (first) createServer(uid, 'The Hangout', invite)
-        else run("INSERT INTO members VALUES(?,?,'member')", server.id, uid)
+        if (first) createServer(uid, 'The Hangout', invite || config.INVITE || random(16))
+        else if (server) run("INSERT INTO members VALUES(?,?,'member')", server.id, uid)
         return uid
       })
       events.changed()
@@ -610,16 +621,24 @@ export function createStore(config, events) {
     switch (action) {
       case 'admin':
         return control.admin(session, body)
-      case 'logout':
+      case 'logout': {
         run('DELETE FROM sessions WHERE hash=?', session.hash)
+        const remaining = get('SELECT 1 FROM sessions WHERE userId=? AND expires>?', me, Date.now())
         events.logout(session.hash)
+        if (!remaining) {
+          const voiceId = events.presence(me).voice?.voiceId
+          if (voiceId) events.kick(me, [voiceId])
+        }
         return
+      }
       case 'logoutAll': {
         const hashes = transaction(() => {
           const rows = all('SELECT hash FROM sessions WHERE userId=?', me)
           run('DELETE FROM sessions WHERE userId=?', me)
           return rows
         })
+        const voiceId = events.presence(me).voice?.voiceId
+        if (voiceId) events.kick(me, [voiceId])
         for (const { hash } of hashes) events.logout(hash)
         return
       }
@@ -711,8 +730,9 @@ export function createStore(config, events) {
       case 'join': {
         const server = get('SELECT id FROM servers WHERE invite=?', text(body.invite, 256))
         requireValue(server, 'Invalid invite code.')
-        run("INSERT OR IGNORE INTO members VALUES(?,?,'member')", server.id, me)
+        const added = run("INSERT OR IGNORE INTO members VALUES(?,?,'member')", server.id, me)
         result.serverId = server.id
+        if (added.changes) events.entrance?.(me, server.id)
         break
       }
       case 'createChannel': {
@@ -979,6 +999,19 @@ export function createStore(config, events) {
     channel(me, file.channelId)
     return { size: file.size, path: join(storage, file.storageKey) }
   }
+  function entranceTargets(uid, serverId) {
+    const ids = serverId
+      ? member(uid, serverId)
+        ? [serverId]
+        : []
+      : all('SELECT serverId FROM members WHERE userId=?', uid).map((r) => r.serverId)
+    const list = []
+    for (const sid of ids) {
+      const soundId = looks.entranceSound(uid, sid)
+      if (soundId) list.push({ serverId: sid, soundId })
+    }
+    return list
+  }
   return {
     fleet,
     entitlements,
@@ -986,6 +1019,9 @@ export function createStore(config, events) {
     authenticate,
     api,
     access,
+    member,
+    blocked,
+    entranceTargets,
     voiceAccess,
     lastSeen(uid) {
       run(

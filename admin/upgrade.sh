@@ -18,6 +18,7 @@ save=$(mktemp -d /var/backups/lucid-upgrade-XXXXXXXX)
 cp -a /opt/driftcall/server "$save/"
 rollback(){
   trap - ERR HUP INT TERM
+  set +e
   systemctl stop driftcall || true
   echo "Failed at $stage" >&2
   cp -a "$save/server/." /opt/driftcall/server/

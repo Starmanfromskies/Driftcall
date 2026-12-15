@@ -60,15 +60,21 @@ export function startNode(config) {
       })
     }
     async function report() {
-      if (last < Date.now() - 25000) return socket.terminate()
-      const [ok, forward] = await Promise.all([
-        check(config.LK_PORT || 7880),
-        config.TURN_PORT && check(config.TURN_PORT),
-      ])
-      if (socket.readyState !== 1 || ws !== socket) return
-      turn = forward ? Number(config.TURN_PORT) : 0
-      ready = ok
-      socket.send(JSON.stringify({ type: 'report', ready, relay: 1, turn, stats: usage(config.UPDATES) }))
+      try {
+        if (last < Date.now() - 25000) return socket.terminate()
+        const [ok, forward] = await Promise.all([
+          check(config.LK_PORT || 7880),
+          config.TURN_PORT && check(config.TURN_PORT),
+        ])
+        if (socket.readyState !== 1 || ws !== socket) return
+        turn = forward ? Number(config.TURN_PORT) : 0
+        ready = ok
+        let stats = {}
+        try {
+          stats = usage(config.UPDATES)
+        } catch {}
+        socket.send(JSON.stringify({ type: 'report', ready, relay: 1, turn, stats }))
+      } catch {}
     }
     socket.on('open', () => {
       report()

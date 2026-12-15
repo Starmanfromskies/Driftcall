@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0b0d12" />
+    <title>لوسید — ویس شفاف، استریم روان و چت خصوصی برای دوستان</title>
+    <meta
+      name="description"
+      content="لوسید (Lucid) یک اپلیکیشن دسکتاپ سریع و اختصاصی برای مکالمه صوتی با حذف نویز هوش مصنوعی، استریم صفحه تا 4K/60FPS، چت و انتقال فایل تا ۱ گیگابایت روی ویندوز و لینوکس است."
+    />
+    <meta property="og:title" content="Lucid — لوسید" />
+    <meta
+      property="og:description"
+      content="ویس شفاف با حذف نویز هوش مصنوعی، استریم صفحه تا 4K و 60 FPS، مسیریابی هوشمند رله و چت خصوصی برای دوستان روی ویندوز و لینوکس."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="liquid-bg" aria-hidden="true">
+      <span class="orb orb-1"></span>
+      <span class="orb orb-2"></span>
+      <span class="orb orb-3"></span>
+      <span class="orb orb-4"></span>
+    </div>
+
+    <header class="nav-wrap">
+      <nav class="nav glass-pill container" aria-label="Primary navigation">
+        <a class="brand" href="#top">
+          <span class="brand-mark" aria-hidden="true">
+            <svg class="clearwave" viewBox="0 0 100 100" width="22" height="22" fill="currentColor">
+              <rect class="bar b1" x="22" y="21" width="10" height="58" rx="5" />
+              <rect class="bar b2" x="37" y="33" width="10" height="34" rx="5" />
+              <rect class="bar b3" x="52" y="26" width="10" height="48" rx="5" />
+              <rect class="bar b4" x="67" y="38" width="10" height="24" rx="5" />
+            </svg>
+          </span>
+          <span class="brand-name">Lucid</span>
+          <span class="version-pill" id="nav-version">v1.0.25 Beta</span>
+        </a>
+
+        <div class="nav-links" id="nav-links">
+          <a href="#download" data-i18n="nav.download">دانلود</a>
+          <a href="#features" data-i18n="nav.features">امکانات</a>
+          <a href="#faq" data-i18n="nav.faq">سوالات متداول</a>
+          <a
+            href="https://github.com/Starmanfromskies/Lucid"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="nav.github"
+            >گیت‌هاب</a
+          >
+        </div>
+
+        <div class="nav-actions">
+          <div class="lang-switch" role="group" aria-label="Language switcher">
+            <button type="button" class="lang-btn active" data-lang="fa" aria-pressed="true">فا</button>
+            <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+          </div>
+          <a class="btn btn-primary btn-sm" href="#download" data-i18n="nav.cta">دانلود لوسید</a>
+        </div>
+      </nav>
+    </header>
+
+    <main id="top">
+      <!-- HERO -->
+      <section class="hero container">
+        <div class="hero-copy">
+          <div class="eyebrow glass-chip">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span data-i18n="hero.badge">نسخه ۱.۰.۲۴ منتشر شد · ویندوز و لینوکس x64</span>
+          </div>
+
+          <h1 data-i18n="hero.title">صدای شفاف، استریم روان، ساخته شده برای دورهمی دوستان</h1>
+
+          <p class="hero-sub" data-i18n="hero.subtitle">
+            لوسید یک اپلیکیشن دسکتاپ سبک و اختصاصی برای ویس، ویدیو، اسکرین‌شیر تا 4K و چت خصوصی است — با
+            حذف نویز عصبی روی سیستم شما، مسیریابی هوشمند رله و بدون نیاز به اشتراک پولی.
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg" id="hero-download" href="#download">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span id="hero-download-label" data-i18n="hero.primaryCta">دانلود برای ویندوز (x64)</span>
+            </a>
+            <a class="btn btn-glass btn-lg" href="#download" data-i18n="hero.secondaryCta">دانلود برای لینوکس</a>
+          </div>
+
+          <div class="hero-meta">
+            <span id="hero-file-meta">Lucid-Setup-1.0.25.exe · 139.6 MB · Beta</span>
+            <span class="dot" aria-hidden="true">•</span>
+            <span data-i18n="hero.metaTrust">آپدیت درون‌برنامه‌ای امضاشده با Ed25519</span>
+          </div>
+        </div>
+
+        <!-- INTERACTIVE APP PREVIEW -->
+        <div class="hero-stage" aria-label="Lucid desktop interface preview">
+          <div class="app-window glass-surface" dir="ltr">
+            <div class="app-titlebar">
+              <div class="app-title-left">
+                <svg class="clearwave sm" viewBox="0 0 100 100" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <rect x="22" y="21" width="10" height="58" rx="5" />
+                  <rect x="37" y="33" width="10" height="34" rx="5" />
+                  <rect x="52" y="26" width="10" height="48" rx="5" />
+                  <rect x="67" y="38" width="10" height="24" rx="5" />
+                </svg>
+                <span>Lucid</span>
+              </div>
+              <div class="route-chip">
+                <span class="route-dot"></span>
+                <span>Relayed via EU → Iran · 38 ms</span>
+              </div>
+              <div class="win-controls" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+            </div>
+
+            <div class="app-body">
+              <aside class="app-rail" aria-hidden="true">
+                <div class="rail-icon active">TH</div>
+                <div class="rail-icon">GG</div>
+                <div class="rail-icon add">+</div>
+              </aside>
+
+              <aside class="app-sidebar">
+                <div class="server-head">
+                  <strong>The Hangout</strong>
+                  <span class="ping-pill">24 ms</span>
+                </div>
+                <div class="chan-group">TEXT</div>
+                <div class="chan-item"># general</div>
+                <div class="chan-item"># clips-and-files</div>
+                <div class="chan-group">VOICE</div>
+                <div class="chan-item active">
+                  <span class="vol-dot"></span>
+                  <span>Lounge</span>
+                  <span class="bitrate-badge">256 kbps</span>
+                </div>
+                <div class="voice-roster">
+                  <div class="roster-row speaking">
+                    <span class="mini-av av1">S</span>
+                    <span>Soheil</span>
+                    <svg class="clearwave speaking" viewBox="0 0 100 100" width="14" height="14" fill="currentColor" aria-hidden="true">
+                      <rect class="bar b1" x="22" y="21" width="10" height="58" rx="5" />
+                      <rect class="bar b2" x="37" y="33" width="10" height="34" rx="5" />
+                      <rect class="bar b3" x="52" y="26" width="10" height="48" rx="5" />
+                      <rect class="bar b4" x="67" y="38" width="10" height="24" rx="5" />
+                    </svg>
+                  </div>
+                  <div class="roster-row">
+                    <span class="mini-av av2">A</span>
+                    <span>Armin</span>
+                    <span class="live-chip">LIVE</span>
+                  </div>
+                  <div class="roster-row">
+                    <span class="mini-av av3">M</span>
+                    <span>Mina</span>
+                  </div>
+                </div>
+              </aside>
+
+              <div class="app-stage">
+                <div class="stream-card">
+                  <div class="stream-badge-row">
+                    <span class="live-chip">LIVE</span>
+                    <span class="stream-stats">Receiving · 1920 × 1080 · 60 FPS · 15.8 Mbps</span>
+                  </div>
+                  <div class="stream-visual">
+                    <div class="wave-visualizer" id="demo-waves" data-mode="dfn3">
+                      <span></span><span></span><span></span><span></span><span></span>
+                      <span></span><span></span><span></span><span></span><span></span>
+                      <span></span><span></span><span></span><span></span><span></span>
+                      <span></span>
+                    </div>
+                    <div class="stream-caption">
+                      <strong id="demo-mode-title">DeepFilterNet 3 · Full band</strong>
+                      <small id="demo-mode-desc" dir="auto" data-i18n="demo.dfn3">مدل تمام‌باند DeepFilterNet 3 (۴۸ کیلوهرتز) + حذف اکوی Chrome-wide</small>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="demo-controls">
+                  <span class="demo-label" dir="auto" data-i18n="demo.label">فیلتر نویز میکروفون:</span>
+                  <div class="mode-pills" role="group" aria-label="Noise cancellation modes">
+                    <button type="button" class="mode-pill" data-mode="rnnoise">RNNoise</button>
+                    <button type="button" class="mode-pill" data-mode="gtcrn">GTCRN</button>
+                    <button type="button" class="mode-pill active" data-mode="dfn3">DeepFilterNet 3</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- METRICS STRIP -->
+      <section class="stats-strip glass-surface container" aria-label="Highlights">
+        <div class="stat-item">
+          <strong>48 kHz</strong>
+          <span data-i18n="stats.audio">پردازش صدای عصبی + حذف اکو</span>
+        </div>
+        <div class="stat-item">
+          <strong>4K · 60 FPS</strong>
+          <span data-i18n="stats.stream">استریم صفحه تا ۶۴ مگابیت‌برثانیه</span>
+        </div>
+        <div class="stat-item">
+          <strong>1 GB</strong>
+          <span data-i18n="stats.files">ارسال فایل استریم‌شده بدون محدودیت</span>
+        </div>
+        <div class="stat-item">
+          <strong>$0</strong>
+          <span data-i18n="stats.free">همه قابلیت‌ها، فریم‌ها و کیفیت‌ها رایگان</span>
+        </div>
+      </section>
+
+      <!-- DOWNLOAD HUB -->
+      <section id="download" class="section container">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="download.kicker">دریافت مستقیم</span>
+          <h2 data-i18n="download.title">دانلود آخرین نسخه لوسید</h2>
+          <p data-i18n="download.subtitle">
+            فایل‌های رسمی آخرین نسخه مستقیم از GitHub Releases بارگذاری می‌شوند. همه آپدیت‌های بعدی درون خود برنامه به‌صورت خودکار و کم‌حجم نصب می‌شوند.
+          </p>
+        </div>
+
+        <div class="download-grid">
+          <!-- WINDOWS CARD -->
+          <article class="dl-card glass-surface" id="card-windows">
+            <div class="dl-card-top">
+              <div class="os-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
+                  <path d="M3 5.55 10.35 4.5v7.05H3V5.55Zm8.4-1.2L21 3v8.55h-9.6V4.35ZM3 12.6h7.35v7.05L3 18.6v-6Zm8.4 0H21V21l-9.6-1.35V12.6Z" />
+                </svg>
+              </div>
+              <div>
+                <div class="dl-title-row">
+                  <h3 data-i18n="download.win.title">ویندوز ۱۰ و ۱۱ (x64)</h3>
+                  <span class="os-badge hidden" id="badge-win" data-i18n="download.recommended">پیشنهادی برای سیستم شما</span>
+                </div>
+                <p class="dl-ver" id="win-version-line">v1.0.25 Beta · Windows x64</p>
+              </div>
+            </div>
+
+            <p class="dl-desc" data-i18n="download.win.desc">
+              نصب سریع تک‌کلیک بدون نیاز به دسترسی ادمین. شامل استریم صدای سیستم بدون بک خوردن صدای کال، تشخیص محلی بازی‌ها و آیکون زنده Clearwave در تسک‌بار.
+            </p>
+
+            <div class="dl-buttons">
+              <a class="btn btn-primary btn-block" id="dl-win-full" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.25/Lucid-Setup-1.0.25.exe">
+                <span data-i18n="download.win.full">دانلود فایل نصب کامل (.exe)</span>
+                <small id="dl-win-full-size">139.6 MB</small>
+              </a>
+              <a class="btn btn-glass btn-block" id="dl-win-update" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.25/Lucid-Update-1.0.25.exe">
+                <span data-i18n="download.win.compact">آپدیتر کم‌حجم (برای کاربران فعلی)</span>
+                <small id="dl-win-update-size">23.0 MB</small>
+              </a>
+            </div>
+
+            <ul class="dl-notes">
+              <li data-i18n="download.win.note1">پروفایل و تنظیمات نسخه‌های قبلی Driftcall / Lucid حفظ می‌شود.</li>
+              <li data-i18n="download.win.note2">آپدیت‌های بعدی با امضای Ed25519 مستقیم از نوار بالای برنامه نصب می‌شوند.</li>
+            </ul>
+          </article>
+
+          <!-- LINUX CARD -->
+          <article class="dl-card glass-surface" id="card-linux">
+            <div class="dl-card-top">
+              <div class="os-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="14" rx="2.5" />
+                  <path d="m7 9 3 2.5L7 14" />
+                  <path d="M12.5 14H17" />
+                  <path d="M8 21h8" />
+                </svg>
+              </div>
+              <div>
+                <div class="dl-title-row">
+                  <h3 data-i18n="download.linux.title">لینوکس (x64)</h3>
+                  <span class="os-badge hidden" id="badge-linux" data-i18n="download.recommended">پیشنهادی برای سیستم شما</span>
+                </div>
+                <p class="dl-ver" id="linux-version-line">v1.0.22 · Debian / Ubuntu &amp; AppImage</p>
+              </div>
+            </div>
+
+            <p class="dl-desc" data-i18n="download.linux.desc">
+              یکپارچه‌سازی کامل با دسکتاپ لینوکس، XDG autostart، Keyring امن، اسکرین‌شیر با PipeWire/Wayland و آپدیت درون‌برنامه‌ای امضاشده.
+            </p>
+
+            <div class="dl-buttons">
+              <a class="btn btn-primary btn-block" id="dl-linux-deb" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.22/Lucid-1.0.22-linux-amd64.deb">
+                <span data-i18n="download.linux.deb">بسته Debian / Ubuntu (.deb)</span>
+                <small id="dl-linux-deb-size">121.3 MB</small>
+              </a>
+              <a class="btn btn-glass btn-block" id="dl-linux-appimage" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.22/Lucid-1.0.22-linux-x86_64.AppImage">
+                <span data-i18n="download.linux.appimage">فایل مستقل AppImage</span>
+                <small id="dl-linux-appimage-size">147.5 MB</small>
+              </a>
+            </div>
+
+            <div class="code-box" dir="ltr">
+              <code id="linux-cmd">sudo apt install ./Lucid-1.0.22-linux-amd64.deb</code>
+              <button type="button" class="copy-btn" id="copy-linux-cmd" data-i18n="download.copy">کپی</button>
+            </div>
+
+            <div class="dl-links-row">
+              <a id="dl-linux-sums" href="https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.22/Lucid-1.0.22-linux-SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
+              <span class="dot" aria-hidden="true">•</span>
+              <span data-i18n="download.linux.note">امضای ناشر و هش SHA-256 پیش از نصب بررسی می‌شود.</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- FEATURES BENTO -->
+      <section id="features" class="section container">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="features.kicker">امکانات کلیدی</span>
+          <h2 data-i18n="features.title">ساخته‌شده برای کیفیت، سرعت و آرامش در تماس</h2>
+          <p data-i18n="features.subtitle">
+            بدون شلوغی اضافه، بدون تبلیغات و بدون قفل کردن کیفیت پشت اشتراک‌های ماهانه.
+          </p>
+        </div>
+
+        <div class="bento">
+          <article class="bento-card glass-surface span-2">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="22" />
+              </svg>
+            </div>
+            <h3 data-i18n="features.f1.title">حذف نویز هوش مصنوعی و اکوی واقعی روی سیستم شما</h3>
+            <p data-i18n="features.f1.desc">
+              بین RNNoise، GTCRN، DeepFilterNet 3 (تمام‌باند ۴۸ کیلوهرتز) یا فیلتر سیستمی انتخاب کنید. اکولایزر شنیداری (Clarity و Studio) فقط روی صدای دیگران اعمال می‌شود و صدای میکروفون شما همیشه شفاف و بدون اکو می‌ماند.
+            </p>
+            <div class="tag-row">
+              <span>DeepFilterNet 3</span>
+              <span>GTCRN</span>
+              <span>RNNoise</span>
+              <span>ChromeWide AEC</span>
+              <span>256 kbps Opus</span>
+            </div>
+          </article>
+
+          <article class="bento-card glass-surface">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            </div>
+            <h3 data-i18n="features.f2.title">اسکرین‌شیر تا 4K و 60 FPS</h3>
+            <p data-i18n="features.f2.desc">
+              پروفایل‌های Sharp HD (1080p/60fps/16Mbps)، Smooth، Data Saver و High Detail تا 2160p و ۶۴ مگابیت‌برثانیه، همراه با نمایشگر زنده رزولوشن، فریم‌ریت و بیت‌ریت.
+            </p>
+          </article>
+
+          <article class="bento-card glass-surface">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="19" r="3" />
+                <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+                <circle cx="18" cy="5" r="3" />
+              </svg>
+            </div>
+            <h3 data-i18n="features.f3.title">مسیریابی هوشمند و رله ضداختلال</h3>
+            <p data-i18n="features.f3.desc">
+              پیش از ورود، مسیر مستقیم و گیت‌وی‌های تاییدشده را می‌سنجد و پایدارترین مسیر با کمترین پینگ را انتخاب می‌کند — حتی اگر شرکت‌کنندگان با مسیرهای متفاوت به یک اتاق مشترک وصل شوند.
+            </p>
+          </article>
+
+          <article class="bento-card glass-surface">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8-5-3.6-5 3.6 1.9-5.8-4.9-3.6h6.1z" />
+              </svg>
+            </div>
+            <h3 data-i18n="features.f4.title">پروفایل، فریم و افکت بدون پرداخت</h3>
+            <p data-i18n="features.f4.desc">
+              ۳۰ بنر متحرک، ۵۰ فریم آواتار، ۳۴ افکت، ۲۴ تم، ۳۲۰ استیکر، ۴۰ گیف آماده، جستجوی Tenor، Soundboard و تار کردن پس‌زمینه وب‌کم — همه رایگان و قابل استفاده در پروفایل کلی یا هر سرور.
+            </p>
+          </article>
+
+          <article class="bento-card glass-surface">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+            </div>
+            <h3 data-i18n="features.f5.title">چت سریع و فایل تا ۱ گیگابایت</h3>
+            <p data-i18n="features.f5.desc">
+              کانال‌های متنی و پیام خصوصی، ریپلای، جستجو، پین، ری‌اکشن‌های متحرک و ارسال فایل‌های سنگین تا ۱ GB با انتقال استریم‌شده و پیش‌نمایش رسانه تا ۸ مگابایت.
+            </p>
+          </article>
+
+          <article class="bento-card glass-surface">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+            </div>
+            <h3 data-i18n="features.f6.title">امنیت و آپدیت امضاشده</h3>
+            <p data-i18n="features.f6.desc">
+              اتصال با TLS Pinning مستقیم تا هسته اصلی، آپدیت‌های دیفرانسیل کم‌حجم با تایید امضای Ed25519 و تشخیص بازی‌های در حال اجرا به‌صورت کاملاً محلی بدون ارسال مسیر فایل‌ها.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- HOW TO START -->
+      <section class="section container">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="start.kicker">شروع سریع</span>
+          <h2 data-i18n="start.title">در کمتر از یک دقیقه وارد ویس شوید</h2>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card glass-surface">
+            <span class="step-num">01</span>
+            <h3 data-i18n="start.s1.title">دانلود و نصب</h3>
+            <p data-i18n="start.s1.desc">
+              فایل نصب ویندوز یا بسته لینوکس را دانلود و اجرا کنید. روی ویندوز با یک کلیک بدون نیاز به تنظیم اضافه نصب می‌شود.
+            </p>
+          </div>
+          <div class="step-card glass-surface">
+            <span class="step-num">02</span>
+            <h3 data-i18n="start.s2.title">ساخت حساب رایگان (بتای باز)</h3>
+            <p data-i18n="start.s2.desc">
+              گزینه Create account را بزنید و بدون نیاز به کد دعوت حساب کاربری خود را بسازید. سپس می‌توانید سرور بسازید یا با کد دوستانتان عضو سرورشان شوید.
+            </p>
+          </div>
+          <div class="step-card glass-surface">
+            <span class="step-num">03</span>
+            <h3 data-i18n="start.s3.title">ورود به ویس و استریم</h3>
+            <p data-i18n="start.s3.desc">
+              وارد Lounge شوید، میکروفون را با تست زنده تنظیم کنید و صفحه یا وب‌کم خود را با کیفیت بالا به اشتراک بگذارید.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section id="faq" class="section container">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="faq.kicker">پاسخ به سوالات رایج</span>
+          <h2 data-i18n="faq.title">سوالات متداول</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item glass-surface">
+            <summary data-i18n="faq.q1.q">چرا ویندوز هنگام اجرای فایل نصب هشدار SmartScreen نشان می‌دهد؟</summary>
+            <p data-i18n="faq.q1.a">
+              نسخه ویندوز لوسید گواهی تجاری Authenticode ندارد؛ روی «More info» و سپس «Run anyway» کلیک کنید. آپدیت‌های درون‌برنامه‌ای لوسید به‌طور جداگانه با کلید Ed25519 و هش SHA-256 بررسی و تایید می‌شوند.
+            </p>
+          </details>
+          <details class="faq-item glass-surface">
+            <summary data-i18n="faq.q2.q">فرق فایل نصب کامل (Setup) با فایل آپدیت (Update) در ویندوز چیست؟</summary>
+            <p data-i18n="faq.q2.a">
+              برای نصب اول حتماً فایل کامل Lucid-Setup را دانلود کنید. فایل کم‌حجم Lucid-Update (حدود ۲۵ مگابایت) فقط تغییرات نسخه جدید نسبت به نسخه‌های قبلی نصب‌شده روی سیستم شما را دارد.
+            </p>
+          </details>
+          <details class="faq-item glass-surface">
+            <summary data-i18n="faq.q3.q">چطور می‌توانم عضو سرور شوم؟ آیا نیاز به ایمیل یا شماره تلفن هست؟</summary>
+            <p data-i18n="faq.q3.a">
+              خیر. در نسخه بتای باز لوسید نیازی به ایمیل، شماره تلفن یا کد دعوت برای ساخت حساب نیست؛ فقط با یک نام کاربری و رمز عبور می‌توانید ثبت‌نام کنید.
+            </p>
+          </details>
+          <details class="faq-item glass-surface">
+            <summary data-i18n="faq.q4.q">روی لینوکس نسخه .deb بهتر است یا AppImage؟</summary>
+            <p data-i18n="faq.q4.a">
+              روی اوبونتو و دبیان، بسته .deb راحت‌تر و سازگارتر است (بدون نیاز به FUSE 2). روی سایر توزیع‌ها می‌توانید از AppImage استفاده کنید. هر دو از نسخه ۱.۰.۲۲ به بعد از آپدیت امضاشده درون‌برنامه‌ای پشتیبانی می‌کنند.
+            </p>
+          </details>
+          <details class="faq-item glass-surface">
+            <summary data-i18n="faq.q5.q">آیا هنگام اختلال اینترنت یا با VPN هم کار می‌کند؟</summary>
+            <p data-i18n="faq.q5.a">
+              بله. لوسید به‌صورت خودکار مسیر مستقیم و گیت‌وی‌های رله تاییدشده را تست می‌کند و کم‌تاخیرترین مسیر پایدار را انتخاب می‌کند؛ بدون جمع‌آوری موقعیت مکانی و بدون قطع تماس هنگام تغییر مسیرهای جدید.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer container">
+      <div class="footer-brand">
+        <span class="brand-mark sm" aria-hidden="true">
+          <svg class="clearwave" viewBox="0 0 100 100" width="18" height="18" fill="currentColor">
+            <rect x="22" y="21" width="10" height="58" rx="5" />
+            <rect x="37" y="33" width="10" height="34" rx="5" />
+            <rect x="52" y="26" width="10" height="48" rx="5" />
+            <rect x="67" y="38" width="10" height="24" rx="5" />
+          </svg>
+        </span>
+        <div>
+          <strong>Lucid</strong>
+          <p data-i18n="footer.tagline">ویس، استریم و چت خصوصی برای دوستان</p>
+        </div>
+      </div>
+
+      <div class="footer-links">
+        <a href="#download" data-i18n="nav.download">دانلود</a>
+        <a href="#features" data-i18n="nav.features">امکانات</a>
+        <a href="#faq" data-i18n="nav.faq">سوالات متداول</a>
+        <a href="https://github.com/Starmanfromskies/Lucid" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer: ipc } = require('electron')
+const { contextBridge, ipcRenderer: ipc, webFrame } = require('electron')
 ipc.on('window-motion', (_, hidden, inactive) => {
   document.documentElement?.toggleAttribute('data-art-paused', hidden)
   document.documentElement?.toggleAttribute('data-inactive', inactive)
@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('drift', {
     ].map((name) => [name, invoke(name)]),
   ),
   chrome: (action) => ipc.send('chrome', action),
+  // Interface scale from Settings > Appearance, between 0.8 and 1.4.
+  zoom: (factor) => webFrame.setZoomFactor(Math.min(Math.max(Number(factor) || 1, 0.5), 2)),
   tenor: (command) => ipc.send('tenor:control', command),
   onTenor: (cb) => {
     const listener = (_, event) => cb(event)

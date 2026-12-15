@@ -1,5 +1,6 @@
 import { deepFilter } from './deepFilter'
 import deepURL from './deepFilter.worklet.js?url&no-inline'
+import { createMicGate, type MicGateHandle } from './micGate'
 import { RnnoiseWorkletNode, GtcrnWorkletNode } from '@sapphi-red/web-noise-suppressor'
 import rnURL from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url&no-inline'
 import gtURL from '@sapphi-red/web-noise-suppressor/gtcrnWorklet.js?url&no-inline'
@@ -7,13 +8,14 @@ import rnData from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url&inline'
 import gtData from '@sapphi-red/web-noise-suppressor/gtcrn.wasm?url&inline'
 
 const modules = new WeakMap<AudioContext, Map<string, Promise<void>>>()
-export type Processing = { noiseMode: string }
+export type Processing = { noiseMode: string; micThreshold?: number }
 // This graph feeds the published microphone. Playback EQ must stay downstream
 // of remote microphones or in the separate local listening preview.
 export async function voiceChain(ctx: AudioContext, source: AudioNode, settings: Processing) {
   const nodes: AudioNode[] = []
   let model: RnnoiseWorkletNode | GtcrnWorkletNode | undefined
   let deep: Awaited<ReturnType<typeof deepFilter>> | undefined
+  let gate: MicGateHandle | undefined
   const df = settings.noiseMode === 'dfn3'
   const gt = settings.noiseMode === 'gtcrn'
   if (df || gt || settings.noiseMode === 'rnnoise') {
@@ -46,12 +48,22 @@ export async function voiceChain(ctx: AudioContext, source: AudioNode, settings:
       nodes.push(model)
     }
   }
+  const threshold = Math.max(0, Math.min(100, settings.micThreshold ?? 0))
+  if (threshold > 0) {
+    gate = await createMicGate(ctx, threshold)
+    nodes.push(gate.node)
+  }
   const output = nodes.reduce((from, to) => from.connect(to), source)
   return {
     output,
+    hasGate: !!gate,
+    setThreshold(next: number) {
+      gate?.setThreshold(next)
+    },
     close() {
       source.disconnect()
       for (const n of nodes) n.disconnect()
+      gate?.close()
       model?.destroy()
       deep?.destroy()
     },

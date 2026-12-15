@@ -9,7 +9,7 @@ import {
   Gem,
   Hash,
   MessageCircle,
-  Settings2,
+  Mic,
   Shield,
   UserMinus,
   UserPlus,
@@ -247,7 +247,7 @@ export default function MemberMenu({
         </button>
         {me && (
           <button onClick={() => activate(audioSettings)}>
-            <Settings2 />
+            <Mic />
             Microphone and speakers
           </button>
         )}

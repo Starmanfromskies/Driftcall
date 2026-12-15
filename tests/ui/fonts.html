@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lucid Persian font lab</title>
+    <!-- Local comparison page only. Unlike index.html it loads web fonts from Google Fonts and jsDelivr,
+         so keep it out of npm run test:ui, which blocks every request outside the fixture. -->
+    <script>
+      window.__fontLab = true
+    </script>
+  </head>
+  <body style="margin: 0; background: #141519">
+    <div id="root"></div>
+    <script type="module" src="./mocks.ts"></script>
+    <script type="module" src="../../src/main.tsx"></script>
+    <script type="module" src="./fonts.ts"></script>
+  </body>
+</html>

@@ -100,7 +100,7 @@ const groups: { title: string; items: Entry[] }[] = [
         id: 'appearance',
         label: 'Appearance',
         icon: Palette,
-        blurb: 'Colors and the window icon on this PC.',
+        blurb: 'Text size, interface size, colors and the window icon on this PC.',
       },
       {
         id: 'voice',
@@ -250,7 +250,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             ))}
           </div>
         ))}
-        <small className="st-nav-foot">Lucid{version && ' ' + version}</small>
+        <small className="st-nav-foot">Lucid{version ? ' ' + version + ' Beta' : ' Beta'}</small>
       </nav>
       <div className="st-main" ref={main}>
         <div className="st-content" key={section}>
@@ -637,8 +637,8 @@ function ProfileSection({ me, onEditProfile }: { me: User; onEditProfile: () => 
       <div className="st-profile-side">
         <h3>Make it yours</h3>
         <p>
-          Change your picture, banner, colors, frame, name style and profile effect. You can also give each
-          server its own look.
+          Change your picture, banner, colors, frame, name style, profile effect and server entrance sound.
+          You can also give each server its own look.
         </p>
         <button type="button" className="st-button accent" onClick={onEditProfile}>
           <Pencil size={15} />
@@ -1105,9 +1105,11 @@ function AboutSection() {
           <Clearwave size={56} />
         </span>
         <div>
-          <b>Lucid</b>
+          <b className="st-about-title">
+            Lucid <span className="beta-badge">Beta</span>
+          </b>
           <small>
-            {version ? 'Version ' + version : 'Version unavailable'} · {platformName} x64
+            {version ? 'Version ' + version + ' Beta' : 'Beta'} · {platformName} x64
           </small>
         </div>
       </section>

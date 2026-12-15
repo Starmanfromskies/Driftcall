@@ -13,6 +13,7 @@ interface Window {
     signalReady?(): void
     waitForScreen?(): Promise<void>
     expand?(): Promise<void>
+    zoom?(factor: number): void
     tenor(
       command: { id: string } & (
         | { action: 'open'; query: string; bounds: TenorBounds }

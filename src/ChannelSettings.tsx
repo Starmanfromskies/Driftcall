@@ -1,4 +1,4 @@
-import { Settings2, Trash2, Hash, Volume2 } from 'lucide-react'
+import { Mic, Trash2, Hash, Volume2 } from 'lucide-react'
 import type { Channel, Server } from './model'
 import { voiceRates } from './ServerSettings'
 import { FeatureNotice, optionLabel, useFeature } from './FeatureGate'
@@ -116,7 +116,7 @@ export function ChannelSettings({
         <button className="primary">{manager || edited.type === 'text' ? 'Save changes' : 'Done'}</button>
         {edited.type === 'voice' && (
           <button className="secondary" type="button" onClick={audioSettings}>
-            <Settings2 size={16} />
+            <Mic size={16} />
             Microphone and speakers
           </button>
         )}

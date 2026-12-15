@@ -9,6 +9,7 @@ export const defaults = {
   output: '',
   inputVolume: 100,
   outputVolume: 100,
+  micThreshold: 0,
   camera: '',
   background: '',
   denoise: true,

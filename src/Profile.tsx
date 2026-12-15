@@ -1,6 +1,7 @@
 import { Activity } from './activity'
 import { useState, useRef, useEffect, type ReactNode, type CSSProperties } from 'react'
 import {
+  AudioLines,
   Ban,
   CalendarDays,
   Camera,
@@ -21,11 +22,13 @@ import {
 import type { User, Look } from './model'
 import { Avatar, DisplayName, lightColor, Picture } from './Avatar'
 import { SceneOptions, FrameOptions, EffectOptions } from './ProfileGallery'
+import { EntranceOptions } from './ProfileEntrance'
 import { uploadPicture } from './pictures'
 import { ProfileBanner, themes } from './ProfileArt'
 import { RoleBadge } from './RoleBadge'
 import { FeatureGuard, FeatureNotice, optionLabel, useFeature } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
+import { stopPreviewSound } from './soundPlayer'
 import './profile.css'
 
 type Scope = 'global' | 'server'
@@ -55,6 +58,7 @@ const tabs = [
   ['Artwork', Palette],
   ['Frames', CircleDashed],
   ['Effects', Sparkles],
+  ['Entrance', AudioLines],
 ] as const
 async function readPhoto(
   file: File,
@@ -96,6 +100,7 @@ function presentation(user: User) {
     effect = '',
     decoration = '',
     nameStyle = '',
+    entranceSound = '',
   } = user
   return {
     displayName,
@@ -111,6 +116,7 @@ function presentation(user: User) {
     effect,
     decoration,
     nameStyle,
+    entranceSound,
   }
 }
 
@@ -374,11 +380,13 @@ export default function Profile({
   const backgroundState = useFeature('profile.background')
   const scenesState = useFeature('profile.scenes')
   const colorsState = useFeature('profile.colors')
+  const customSoundsState = useFeature('audio.customSounds')
   const visibleTabs = tabs.filter(([name]) => {
     if (name === 'Artwork')
       return [avatarState, bannerState, backgroundState, scenesState, colorsState].some((s) => s !== 'hidden')
     if (name === 'Frames') return framesState !== 'hidden'
     if (name === 'Effects') return effectsState !== 'hidden' || nameStylesState !== 'hidden'
+    if (name === 'Entrance') return customSoundsState !== 'hidden'
     return true
   })
   const activeTab = visibleTabs.some(([name]) => name === tab) ? tab : 'Details'
@@ -387,7 +395,10 @@ export default function Profile({
   useEffect(() => {
     const el = dialog.current!
     el.showModal()
-    return () => el.close()
+    return () => {
+      stopPreviewSound()
+      el.close()
+    }
   }, [])
   function change(updates: Look) {
     setDrafts((prev) => ({ ...prev, [scope]: { ...look, ...updates } }))
@@ -518,7 +529,8 @@ export default function Profile({
               {visibleTabs.map(([name, Icon]) => {
                 const locked =
                   (name === 'Frames' && framesState === 'locked') ||
-                  (name === 'Effects' && effectsState === 'locked' && nameStylesState === 'locked')
+                  (name === 'Effects' && effectsState === 'locked' && nameStylesState === 'locked') ||
+                  (name === 'Entrance' && customSoundsState === 'locked')
                 return (
                   <button key={name} type="button" aria-pressed={activeTab === name} onClick={() => go(name)}>
                     {locked ? <LockKeyhole size={14} /> : <Icon size={15} />}
@@ -607,6 +619,11 @@ export default function Profile({
                 </FeatureGuard>
               )}
               {activeTab === 'Effects' && <EffectOptions user={preview} change={change} />}
+              {activeTab === 'Entrance' && (
+                <FeatureGuard state={customSoundsState} label="Entrance sounds">
+                  <EntranceOptions look={look} change={change} />
+                </FeatureGuard>
+              )}
             </fieldset>
             <input
               ref={file}
