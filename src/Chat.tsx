@@ -12,6 +12,7 @@ import {
   ArrowDown,
   ArrowUp,
   AtSign,
+  Ban,
   Check,
   CircleAlert,
   CornerUpLeft,
@@ -20,6 +21,7 @@ import {
   Hash,
   Image as ImageIcon,
   LoaderCircle,
+  LockKeyhole,
   Paperclip,
   Pencil,
   Phone,
@@ -43,6 +45,9 @@ import { Expressions, Loop, type ExpressionKind } from './Expressions'
 import { saveLarge, sendLarge } from './transfers'
 import type { User } from './model'
 import { moods } from './expressions/catalog.json'
+import { RoleBadge } from './RoleBadge'
+import { useFeature } from './FeatureGate'
+import { featureMessage } from '../server/features.mjs'
 import './chat.css'
 
 const inlineLimit = 8 * 1024 ** 2
@@ -107,6 +112,8 @@ function EmojiPicker({
   onAnimated?: () => void
 }) {
   const reaction = !onAnimated
+  const superState = useFeature('chat.superReactions')
+  const expressionsState = useFeature('chat.expressions')
   const panel = useRef<HTMLDivElement>(null)
   const [superMode, boost] = useState(false)
   useLayoutEffect(() => {
@@ -148,14 +155,41 @@ function EmojiPicker({
   }, [onClose])
   return (
     <div ref={panel} className="dc-picker" role="dialog" aria-label="Choose an emoji">
-      {reaction && (
-        <button className="dc-boost" aria-pressed={superMode} onClick={() => boost(!superMode)}>
-          <Sparkles size={16} /> Super reaction
+      {reaction && superState !== 'hidden' && (
+        <button
+          className="dc-boost"
+          aria-pressed={superMode}
+          disabled={superState !== 'enabled'}
+          title={superState !== 'enabled' ? featureMessage(superState, 'Super reactions') : undefined}
+          onClick={() => boost(!superMode)}
+        >
+          {superState === 'locked' ? (
+            <LockKeyhole size={15} />
+          ) : superState === 'disabled' ? (
+            <Ban size={15} />
+          ) : (
+            <Sparkles size={16} />
+          )}{' '}
+          {superState === 'disabled' ? 'Unavailable' : 'Super reaction'}
         </button>
       )}
-      {onAnimated && (
-        <button className="dc-boost" onClick={onAnimated}>
-          <Sparkles size={16} /> Animated emoji
+      {onAnimated && expressionsState !== 'hidden' && (
+        <button
+          className="dc-boost"
+          disabled={expressionsState !== 'enabled'}
+          title={
+            expressionsState !== 'enabled' ? featureMessage(expressionsState, 'Animated emoji') : undefined
+          }
+          onClick={onAnimated}
+        >
+          {expressionsState === 'locked' ? (
+            <LockKeyhole size={15} />
+          ) : expressionsState === 'disabled' ? (
+            <Ban size={15} />
+          ) : (
+            <Sparkles size={16} />
+          )}{' '}
+          {expressionsState === 'disabled' ? 'Unavailable' : 'Animated emoji'}
         </button>
       )}
       {emojis.map((e) => (
@@ -391,14 +425,17 @@ function Row({
         {!compact && (
           <div className="dc-by">
             {user ? (
-              <button
-                className="dc-author"
-                data-member-id={user.id}
-                onClick={profile}
-                title={'@' + user.username}
-              >
-                <DisplayName user={user} />
-              </button>
+              <>
+                <button
+                  className="dc-author"
+                  data-member-id={user.id}
+                  onClick={profile}
+                  title={'@' + user.username}
+                >
+                  <DisplayName user={user} />
+                </button>
+                <RoleBadge role={user.role} compact />
+              </>
             ) : (
               <b>Former member</b>
             )}
@@ -730,6 +767,9 @@ function Conversation(props: Props) {
   const searchBox = useRef<HTMLInputElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const lastTyped = useRef(0)
+  const tenorState = useFeature('chat.tenor')
+  const expressionsState = useFeature('chat.expressions')
+  const largeFilesState = useFeature('chat.largeFiles')
   const isDM = channel.type === 'dm'
   const canSend = !props.blocked && !sending && !!(text.trim() || file)
   const startReply = useCallback(
@@ -753,6 +793,10 @@ function Conversation(props: Props) {
   }
   function selectFile(next?: File) {
     if (!next || sending || props.blocked) return
+    if (next.size > inlineLimit && largeFilesState !== 'enabled') {
+      setError(featureMessage(largeFilesState, 'Large file uploads (> 8 MB)'))
+      return
+    }
     if (next.size > 1_000_000_000) {
       setError('Choose a file up to 1 GB.')
       return
@@ -813,8 +857,21 @@ function Conversation(props: Props) {
   }
   function toggleLibrary(kind: ExpressionKind) {
     setEmoji(false)
-    if (kind === 'GIFs') openLibrary(library === 'GIFs' || library === 'Tenor' ? undefined : 'Tenor')
-    else openLibrary(library === kind ? undefined : kind)
+    if (kind === 'GIFs') {
+      if (tenorState === 'enabled') {
+        openLibrary(library === 'GIFs' || library === 'Tenor' ? undefined : 'Tenor')
+      } else if (expressionsState === 'enabled') {
+        openLibrary(library === 'GIFs' ? undefined : 'GIFs')
+      } else {
+        setError(featureMessage(tenorState !== 'hidden' ? tenorState : expressionsState, 'GIFs'))
+      }
+      return
+    }
+    if (expressionsState !== 'enabled') {
+      setError(featureMessage(expressionsState, kind))
+      return
+    }
+    openLibrary(library === kind ? undefined : kind)
   }
   const keyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
@@ -1003,7 +1060,9 @@ function Conversation(props: Props) {
                 }}
               />
               <Icon
-                label="Attach a file (up to 1 GB)"
+                label={
+                  largeFilesState === 'enabled' ? 'Attach a file (up to 1 GB)' : 'Attach a file (up to 8 MB)'
+                }
                 disabled={sending}
                 onClick={() => {
                   openLibrary(undefined)
@@ -1031,22 +1090,44 @@ function Conversation(props: Props) {
                 }}
               />
               {text.length > 3800 && <small>{4000 - text.length}</small>}
-              <Icon
-                label="GIFs"
-                active={library === 'GIFs' || library === 'Tenor'}
-                disabled={sending}
-                onClick={() => toggleLibrary('GIFs')}
-              >
-                <span className="dc-gif-label">GIF</span>
-              </Icon>
-              <Icon
-                label="Stickers"
-                active={library === 'Stickers'}
-                disabled={sending}
-                onClick={() => toggleLibrary('Stickers')}
-              >
-                <Sticker />
-              </Icon>
+              {(tenorState !== 'hidden' || expressionsState !== 'hidden') && (
+                <Icon
+                  label={
+                    tenorState !== 'enabled' && expressionsState !== 'enabled'
+                      ? featureMessage(tenorState !== 'hidden' ? tenorState : expressionsState, 'GIFs')
+                      : 'GIFs'
+                  }
+                  active={library === 'GIFs' || library === 'Tenor'}
+                  disabled={sending || (tenorState !== 'enabled' && expressionsState !== 'enabled')}
+                  onClick={() => toggleLibrary('GIFs')}
+                >
+                  {tenorState === 'locked' && expressionsState !== 'enabled' ? (
+                    <LockKeyhole size={15} />
+                  ) : tenorState === 'disabled' && expressionsState !== 'enabled' ? (
+                    <Ban size={15} />
+                  ) : (
+                    <span className="dc-gif-label">GIF</span>
+                  )}
+                </Icon>
+              )}
+              {expressionsState !== 'hidden' && (
+                <Icon
+                  label={
+                    expressionsState !== 'enabled' ? featureMessage(expressionsState, 'Stickers') : 'Stickers'
+                  }
+                  active={library === 'Stickers'}
+                  disabled={sending || expressionsState !== 'enabled'}
+                  onClick={() => toggleLibrary('Stickers')}
+                >
+                  {expressionsState === 'locked' ? (
+                    <LockKeyhole size={16} />
+                  ) : expressionsState === 'disabled' ? (
+                    <Ban size={16} />
+                  ) : (
+                    <Sticker />
+                  )}
+                </Icon>
+              )}
               <Icon
                 label="Emoji"
                 active={emoji}

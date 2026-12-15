@@ -5,6 +5,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { AccessToken } from 'livekit-server-sdk'
 import { customization } from './customization.mjs'
+import { createEntitlements } from './entitlements.mjs'
 import { mkdir, statfs, unlink } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 
@@ -133,7 +134,20 @@ export function createStore(config, events) {
   const get = (sql, ...args) => statement(sql).get(...args)
   const all = (sql, ...args) => statement(sql).all(...args)
   const run = (sql, ...args) => statement(sql).run(...args)
-  const looks = customization({ db, get, all, run, transaction, id, member, random, text, requireValue })
+  const entitlements = createEntitlements({ db, get, all, run, transaction, id, text, requireValue })
+  const looks = customization({
+    db,
+    get,
+    all,
+    run,
+    transaction,
+    id,
+    member,
+    random,
+    text,
+    requireValue,
+    entitlements,
+  })
   const storage = join(dirname(config.DB), 'attachments')
   function transaction(fn) {
     db.exec('BEGIN IMMEDIATE')
@@ -204,6 +218,7 @@ export function createStore(config, events) {
     transaction,
     events,
     looks,
+    entitlements,
     id,
     text,
     random,
@@ -465,6 +480,7 @@ export function createStore(config, events) {
     if (body.file) {
       name = text(body.file.name, 240)
       requireValue(!/[\\/\x00-\x1f:]/.test(name), 'Invalid filename.')
+      if (/^(sticker|emoji)-/i.test(name)) entitlements.enforce(me, 'chat.expressions')
       if (!large) {
         const data = body.file.data
         requireValue(typeof data === 'string' && data.length <= 11184812, 'Attachment exceeds 8 MiB.')
@@ -497,6 +513,7 @@ export function createStore(config, events) {
   const uploading = new Map()
   let uploadingTotal = 0
   async function reserveUpload(uid, cid, size) {
+    entitlements.enforce(uid, 'chat.largeFiles')
     const c = access(uid, cid)
     requireValue(c, 'Conversation unavailable.', 403)
     requireValue(!blockedChannel(c), 'You cannot message this user.', 403)
@@ -556,6 +573,7 @@ export function createStore(config, events) {
           emoji,
         )
         if (!removed.changes) {
+          if (emoji.startsWith('!')) entitlements.enforce(me, 'chat.superReactions')
           requireValue(
             get('SELECT 1 FROM reactions WHERE messageId=? AND emoji=?', mid, emoji) ||
               get('SELECT count(DISTINCT emoji) AS n FROM reactions WHERE messageId=?', mid).n < 20,
@@ -665,14 +683,22 @@ export function createStore(config, events) {
           if (body.name !== undefined) run('UPDATE servers SET name=? WHERE id=?', text(body.name), sid)
           if (body.audioBitrate !== undefined || body.stream !== undefined)
             run('INSERT OR IGNORE INTO server_quality(serverId) VALUES(?)', sid)
-          if (body.audioBitrate !== undefined)
-            run(
-              'UPDATE server_quality SET audioBitrate=? WHERE serverId=?',
-              voiceBitrate(sid, body.audioBitrate),
-              sid,
-            )
-          if (body.stream !== undefined)
-            run('UPDATE server_quality SET stream=? WHERE serverId=?', streamSettings(body.stream), sid)
+          if (body.audioBitrate !== undefined) {
+            const rate = voiceBitrate(sid, body.audioBitrate)
+            if (rate > 96) entitlements.enforce(me, 'audio.highBitrate')
+            run('UPDATE server_quality SET audioBitrate=? WHERE serverId=?', rate, sid)
+          }
+          if (body.stream !== undefined) {
+            const encoded = streamSettings(body.stream)
+            if (body.stream) {
+              if (body.stream.height >= 2160) entitlements.enforce(me, 'stream.uhd4k')
+              else if (body.stream.height >= 1440) entitlements.enforce(me, 'stream.qhd1440')
+              else if (body.stream.height >= 1080) entitlements.enforce(me, 'stream.hd1080')
+              if (body.stream.fps >= 60) entitlements.enforce(me, 'stream.fps60')
+              if (body.stream.mbps > 8) entitlements.enforce(me, 'stream.highBitrate')
+            }
+            run('UPDATE server_quality SET stream=? WHERE serverId=?', encoded, sid)
+          }
           if (body.applyToAll === true)
             run(
               `UPDATE channel_settings SET audioBitrate=0 WHERE channelId IN
@@ -706,7 +732,10 @@ export function createStore(config, events) {
         if (c.type === 'voice') {
           if (body.audioBitrate === undefined)
             rate = get('SELECT audioBitrate FROM channel_settings WHERE channelId=?', c.id)?.audioBitrate ?? 0
-          else rate = body.audioBitrate === 0 ? 0 : voiceBitrate(c.serverId, body.audioBitrate)
+          else {
+            rate = body.audioBitrate === 0 ? 0 : voiceBitrate(c.serverId, body.audioBitrate)
+            if (rate > 96) entitlements.enforce(me, 'audio.highBitrate')
+          }
         }
         transaction(() => {
           run('UPDATE channels SET name=? WHERE id=?', name, c.id)
@@ -952,6 +981,7 @@ export function createStore(config, events) {
   }
   return {
     fleet,
+    entitlements,
     login,
     authenticate,
     api,

@@ -1,8 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { Clock3, Plus, Search, Star, Trash2, X } from 'lucide-react'
+import { Ban, Clock3, LockKeyhole, Plus, Search, Star, Trash2, X } from 'lucide-react'
 import pack from './expressions/catalog.json'
 import sheet from './expressions/stickers.webp'
 import { Tenor } from './Tenor'
+import { FeatureNotice, useFeature } from './FeatureGate'
+import { featureMessage } from '../server/features.mjs'
 
 export type ExpressionKind = 'GIFs' | 'Stickers' | 'Animated emoji'
 type Item = {
@@ -136,6 +138,8 @@ export function Expressions({
   onKind: (kind: ExpressionKind | 'Tenor') => void
 }) {
   const key = 'expressions:' + me + ':'
+  const tenorState = useFeature('chat.tenor')
+  const expressionsState = useFeature('chat.expressions')
   const online = tab === 'Tenor'
   const kind = tab === 'Tenor' ? 'GIFs' : tab
   const [query, search] = useState('')
@@ -296,30 +300,50 @@ export function Expressions({
       aria-label="Expression library"
     >
       <div className="dc-expression-tabs">
-        <button type="button" disabled={busy} aria-pressed={online} onClick={() => onKind('Tenor')}>
-          Tenor
-        </button>
-        {(['GIFs', 'Stickers', 'Animated emoji'] as const).map((tab) => (
+        {tenorState !== 'hidden' && (
           <button
-            key={tab}
-            disabled={busy}
-            aria-pressed={!online && kind === tab}
-            onClick={() => {
-              onKind(tab)
-              select('All')
-              search('')
-              setError('')
-            }}
+            type="button"
+            disabled={busy || tenorState !== 'enabled'}
+            title={tenorState !== 'enabled' ? featureMessage(tenorState, 'Tenor GIFs') : undefined}
+            aria-pressed={online}
+            onClick={() => onKind('Tenor')}
           >
-            {tab === 'GIFs' ? 'My GIFs' : tab}
+            {tenorState === 'locked' && <LockKeyhole size={13} />}
+            {tenorState === 'disabled' && <Ban size={13} />}
+            Tenor
           </button>
-        ))}
+        )}
+        {expressionsState !== 'hidden' &&
+          (['GIFs', 'Stickers', 'Animated emoji'] as const).map((tab) => (
+            <button
+              key={tab}
+              disabled={busy || expressionsState !== 'enabled'}
+              title={expressionsState !== 'enabled' ? featureMessage(expressionsState, tab) : undefined}
+              aria-pressed={!online && kind === tab}
+              onClick={() => {
+                onKind(tab)
+                select('All')
+                search('')
+                setError('')
+              }}
+            >
+              {expressionsState === 'locked' && <LockKeyhole size={13} />}
+              {expressionsState === 'disabled' && <Ban size={13} />}
+              {tab === 'GIFs' ? 'My GIFs' : tab}
+            </button>
+          ))}
         <button title="Close library" aria-label="Close library" onClick={onClose}>
           <X size={16} />
         </button>
       </div>
       {online ? (
-        <Tenor onSave={saveTenor} onSend={onSend} onClose={onClose} onLocal={() => onKind('GIFs')} />
+        tenorState === 'enabled' ? (
+          <Tenor onSave={saveTenor} onSend={onSend} onClose={onClose} onLocal={() => onKind('GIFs')} />
+        ) : (
+          <FeatureNotice state={tenorState} label="Tenor GIFs" />
+        )
+      ) : expressionsState !== 'enabled' ? (
+        <FeatureNotice state={expressionsState} label="Stickers and expressions" />
       ) : (
         <>
           <div className="dc-expression-search">

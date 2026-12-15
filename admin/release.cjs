@@ -1,6 +1,7 @@
 const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto')
+require('./verify-build.cjs').verifyPackaged()
 const { version } = require('./package.json')
 const name = 'LucidAdmin-Setup-' + version + '.exe'
 const dir = path.resolve(__dirname, '../release/admin')

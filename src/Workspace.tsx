@@ -11,6 +11,7 @@ import {
   Hash,
   Headphones,
   HeadphoneOff,
+  LockKeyhole,
   MessageCircle,
   Mic,
   MicOff,
@@ -43,6 +44,9 @@ import { api, ws } from './api'
 import { setInCall } from './callState'
 import { playCue, stopSounds } from './sounds'
 import type { Channel, Panel, Server, State, Status, User } from './model'
+import { FeatureProvider } from './FeatureGate'
+import { RoleBadge } from './RoleBadge'
+import { featureMessage, getFeatureState, isFeatureEnabled } from '../server/features.mjs'
 
 // Servers older than 1.0.7 answer new actions with this message.
 function friendlyError(e: unknown) {
@@ -143,11 +147,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     if (value > 0) previousVolume.current[identity] = value
     mix(identity, value)
   }
-  const appearance = useAppearance()
-  const [started, setStarted] = useState(false)
   const [state, setState] = useState<State>(),
     [error, fail] = useState(''),
     [online, wire] = useState(false)
+  const appearance = useAppearance(state?.features)
+  const [started, setStarted] = useState(false)
   const [serverId, switchServer] = useState<number>(),
     [channelId, switchChannel] = useState<number>()
   const [members, showMembers] = useState(true),
@@ -306,7 +310,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   function send(data: unknown) {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
   }
-  useGames(me?.id, online, send)
+  useGames(me?.id, online && isFeatureEnabled(state?.features, 'app.gameActivity'), send)
   const targets = JSON.stringify(state?.nodes ?? [])
   async function measure() {
     const nodes = latest.current.state?.nodes
@@ -822,794 +826,841 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       )
     )
   }
+  const boostState = getFeatureState(state?.features, 'app.boosts')
+  const screenShareState = getFeatureState(state?.features, 'stream.screenShare')
+  const friendPassState = getFeatureState(state?.features, 'app.friendPasses')
   return (
-    <div
-      className="workspace"
-      onContextMenu={showMenu}
-      onKeyDown={(e) => {
-        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(e)
-      }}
-    >
-      <nav className="rail">
-        <button
-          className={!server ? 'chosen' : ''}
-          title="Friends and direct messages"
-          onClick={() => navigate(0)}
-        >
-          <Users />
-          <Badge n={sum(dms) + st.incoming.length} />
-        </button>
-        <hr />
-        {st.servers.map((s) => (
+    <FeatureProvider features={state?.features}>
+      <div
+        className="workspace"
+        onContextMenu={showMenu}
+        onKeyDown={(e) => {
+          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(e)
+        }}
+      >
+        <nav className="rail">
           <button
-            key={s.id}
-            className={(s === server ? 'chosen' : '') + (s.boosts?.length ? ' boosted' : '')}
-            title={s.name}
-            onClick={() => navigate(s.id)}
+            className={!server ? 'chosen' : ''}
+            title="Friends and direct messages"
+            onClick={() => navigate(0)}
           >
-            {s.name
-              .split(/\s+/)
-              .slice(0, 2)
-              .map((w) => w[0])
-              .join('')
-              .toUpperCase()}
-            <Badge n={sum(s.channels)} />
+            <Users />
+            <Badge n={sum(dms) + st.incoming.length} />
           </button>
-        ))}
-        <button title="Create or join a server" onClick={() => open('new')}>
-          <Plus />
-        </button>
-      </nav>
-      <aside className="sidebar">
-        <SidebarGrip />
-        <div className="sidehead">
-          <b title={server?.name} style={{ flex: 1 }}>
-            {server?.name || 'Messages'}
-          </b>
-          {server && (
+          <hr />
+          {st.servers.map((s) => (
             <button
-              type="button"
-              className="tool"
-              title="Server settings"
-              aria-label="Server settings"
-              onClick={() => {
-                setEditingId(server.id)
-                open('editServer')
-              }}
+              key={s.id}
+              className={(s === server ? 'chosen' : '') + (s.boosts?.length ? ' boosted' : '')}
+              title={s.name}
+              onClick={() => navigate(s.id)}
             >
-              <Settings />
+              {s.name
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((w) => w[0])
+                .join('')
+                .toUpperCase()}
+              <Badge n={sum(s.channels)} />
             </button>
-          )}
-          {server && (
-            <button
-              type="button"
-              className={'tool boost-icon' + (server.boosts?.length ? ' active' : '')}
-              title="Server boosts"
-              onClick={() => open('boost')}
-            >
-              <Gem />
-            </button>
-          )}
-          <button
-            className="tool"
-            title={server ? 'Invite friends' : 'Add a friend'}
-            onClick={() => open(server ? 'invite' : 'friend')}
-          >
-            <UserPlus />
-          </button>
-        </div>
-        <div className="channels">
-          {server ? (
-            <>
-              {(['text', 'voice'] as const).map((type) => (
-                <section key={type}>
-                  <h4>
-                    {type} channels{' '}
-                    {manager && (
-                      <button
-                        className="tool"
-                        title={'Create ' + type + ' channel'}
-                        onClick={() => open('createChannel', type === 'text' ? 1 : 2)}
-                      >
-                        <Plus />
-                      </button>
-                    )}
-                  </h4>
-                  {server.channels
-                    .filter((c) => c.type === type)
-                    .map((c) => (
-                      <div key={c.id}>
-                        <div className="channel-row">
-                          <button
-                            className={
-                              'channel' + ((watch ? call?.channel.id : active?.id) === c.id ? ' current' : '')
-                            }
-                            onClick={() => (type === 'voice' ? join(c) : navigate(server.id, c.id))}
-                            data-channel-id={c.id}
-                            aria-haspopup="dialog"
-                            title={c.topic || c.name}
-                          >
-                            {type === 'voice' ? <Volume2 /> : <Hash />}
-                            <span>{c.name}</span>
-                            <Badge n={counts[c.id]} />
-                          </button>
-                        </div>
-                        {type === 'voice' &&
-                          st.users
-                            .filter((u) => u.voiceId === c.id)
-                            .map((u) => (
-                              <button
-                                key={u.id}
-                                className="speaker"
-                                data-member-id={u.id}
-                                aria-haspopup="dialog"
-                                onClick={() => join(c)}
-                                aria-label={isSpeaking(u) ? u.displayName + ' speaking' : u.displayName}
-                              >
-                                <Avatar
-                                  user={u}
-                                  size={22}
-                                  speaking={call?.channel.id === c.id && isSpeaking(u)}
-                                />
-                                <DisplayName user={u} />
-                                <Clearwave
-                                  indicator
-                                  speaking={call?.channel.id === c.id && isSpeaking(u)}
-                                  muted={isMuted(u)}
-                                />
-                                {u.streaming && <em>LIVE</em>}
-                                {call?.channel.id === c.id && volumes[u.id] === 0 && (
-                                  <VolumeX aria-label="Muted for you" />
-                                )}
-                                {u.deafened && <HeadphoneOff />}
-                              </button>
-                            ))}
-                      </div>
-                    ))}
-                </section>
-              ))}
-            </>
-          ) : (
-            <>
-              <button
-                className={'channel' + (!active && !watch ? ' current' : '')}
-                onClick={() => navigate(0)}
-              >
-                <Users />
-                Friends
-                <Badge n={st.incoming.length} />
-              </button>
-              <h4>Direct messages</h4>
-              {st.dms.map((d) => (
-                <Person
-                  user={user(d.userId)}
-                  speaking={isSpeaking(user(d.userId))}
-                  key={d.channelId}
-                  click={() => navigate(0, d.channelId)}
-                  active={active?.id === d.channelId && !watch}
-                  sub={blocked(d.userId) ? 'Blocked' : undefined}
-                  blocked={blocked(d.userId)}
-                >
-                  {blocked(d.userId) ? (
-                    <Ban size={15} className="blocked-mark" aria-label="Blocked" />
-                  ) : (
-                    <Badge n={counts[d.channelId]} />
-                  )}
-                </Person>
-              ))}
-              {!dms.length && <p>Open a member’s profile to start a conversation.</p>}
-            </>
-          )}
-        </div>
-        <div className="call-card">
-          {call && (
-            <section className="dock">
-              <div>
-                <button className="dock-room" title={liveChannel?.name} onClick={() => focusCall(true)}>
-                  <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
-                  <span>{liveChannel?.name}</span>
-                </button>
-                <span
-                  className="dock-ping"
-                  title={
-                    (call.turn
-                      ? 'Voice and streams relayed via ' + call.turn.host + ' → Iran'
-                      : (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server')) +
-                    ' · Round-trip time'
-                  }
-                >
-                  <Signal aria-hidden="true" />
-                  {status.connected && ping !== null ? ping : '—'} ms
-                </span>
-                <button className="tool danger" title="Leave call" onClick={leave}>
-                  <PhoneOff />
-                </button>
-              </div>
-              <div>
-                {[
-                  ['mute', status.muted ? <MicOff /> : <Mic />],
-                  ['deafen', status.deafened ? <HeadphoneOff /> : <Headphones />],
-                  ['share', <MonitorUp />],
-                ].map(([event, icon], i) => (
-                  <button
-                    key={i}
-                    title={['Toggle microphone', 'Toggle deafen', 'Screen sharing'][i]}
-                    onClick={() => {
-                      if (i === 2) focusCall(true)
-                      window.dispatchEvent(new Event('voice-' + event))
-                    }}
-                  >
-                    {icon}
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-          <div className="self">
-            <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
-            <button
-              className="tool"
-              title="Microphone and speakers"
-              aria-label="Microphone and speakers"
-              onClick={audioSettings}
-            >
-              <Settings2 />
-            </button>
-            <button
-              className="tool"
-              title="Settings"
-              aria-label="Settings"
-              onClick={() => openSettings('account')}
-            >
-              <Settings />
-            </button>
-          </div>
-        </div>
-      </aside>
-      <div className="body">
-        {invitation && invited && invitedServer && (
-          <div className="strip" role="status">
-            {st.users.find((u) => u.id === invitation.userId)?.displayName} invited you to{' '}
-            {invitedServer.name} · {invited.name}
-            <button
-              onClick={() => {
-                inviteTo(undefined)
-                switchServer(invitedServer.id)
-                void join(invited)
-              }}
-            >
-              Join voice
-            </button>
-            <button onClick={() => inviteTo(undefined)}>Dismiss</button>
-          </div>
-        )}
-        {!online && started && <div className="strip">Reconnecting…</div>}
-        {error && (
-          <div className="strip">
-            {error}
-            <button
-              onClick={() => {
-                fail('')
-                refresh()
-              }}
-            >
-              Retry
-            </button>
-          </div>
-        )}
-        {pending && <div className="strip">Joining voice…</div>}
-        {ringing && (
-          <div className="strip">
-            <PhoneCall size={17} />
-            {ringing.name} is calling <button onClick={() => join(ringing)}>Join call</button>
-            <button onClick={() => ignore((a) => [...a, ringing.id])}>Dismiss</button>
-          </div>
-        )}
-        {call && (
-          <Voice
-            micControl={micControl}
-            speakerControl={speakerControl}
-            key={call.token}
-            master={volumes['c' + call.channel.id] ?? 100}
-            toggleMembers={server ? () => showMembers(!members) : undefined}
-            volumes={volumes}
-            onVolume={volumeFor}
-            users={usersForServer(state, callServer)}
-            url={call.url}
-            turn={call.turn}
-            onRouteFailure={
-              call.retried
-                ? undefined
-                : () => {
-                    if (latest.current.call?.token === call.token) void join(call.channel, true, true)
-                  }
-            }
-            token={call.token}
-            channelName={liveChannel?.name ?? call.channel.name}
-            outgoing={call.outgoing}
-            topic={liveChannel?.topic}
-            audioBitrate={liveChannel?.audioBitrate}
-            serverStream={callServer?.quality?.stream}
-            onSpeakers={setSpeakers}
-            onLeave={leave}
-            onStatus={setStatus}
-            onPing={setPing}
-            onReconnect={reconnect}
-            hidden={!watch}
-          />
-        )}
-        {!watch &&
-          (active ? (
-            <Chat
-              key={active.id}
-              channel={active}
-              blocked={
-                activeDM && (blocked(activeDM.userId) ? 'self' : activeDM.readOnly ? 'other' : undefined)
-              }
-              users={st.users}
-              me={self.id}
-              canManage={manager}
-              membersOpen={members}
-              onMembers={() => showMembers(!members)}
-              onInvite={() => open('invite')}
-              onCall={() => join(active)}
-              onTyping={(channelId) => send({ type: 'typing', channelId })}
-            />
-          ) : (
-            <main className="friends">
-              <div className="sidehead">
-                Friends
-                <button className="primary" onClick={() => open('friend')}>
-                  <UserPlus size={16} />
-                  Add a friend
-                </button>
-              </div>
-              {friendList(st.incoming, 'Requests')}
-              {friendList(st.friends, 'Friends')}
-              {friendList(st.outgoing, 'Sent')}
-              {!st.incoming.length && !st.friends.length && !st.outgoing.length && (
-                <section>
-                  <h2>Find your friends</h2>
-                  <p>Add a friend by username or select a member in your server.</p>
-                </section>
-              )}
-            </main>
           ))}
-      </div>
-      {server && members && (
-        <aside className="roster">
-          <div className="sidehead">Members · {server.members.length}</div>
-          {[true, false].map((flag) => {
-            const users = server.members.map((m) => user(m.userId)).filter((u) => u.online === flag)
-            return (
-              users.length > 0 && (
-                <section key={String(flag)}>
-                  <h4>
-                    {flag ? 'Online' : 'Offline'} · {users.length}
-                  </h4>
-                  {users.map((u) => (
-                    <Person
-                      key={u.id}
-                      user={u}
-                      showWave
-                      muted={isMuted(u)}
-                      speaking={isSpeaking(u)}
-                      click={() => personButton(u.id)}
-                    >
-                      {server.boosts?.includes(u.id) && (
-                        <Gem size={14} color="#f0aaff" aria-label="Server booster" />
-                      )}
-                      {role(u.id) === 'owner' ? (
-                        <Crown color="#f9ce81" size={16} />
-                      ) : role(u.id) === 'admin' ? (
-                        <Shield size={16} />
-                      ) : null}
-                    </Person>
-                  ))}
-                </section>
-              )
-            )
-          })}
-        </aside>
-      )}
-      {channelMenu && menuChannel && server && (
-        <ChannelMenu
-          key={menuChannel.id}
-          anchor={channelMenu}
-          channel={menuChannel}
-          server={server}
-          me={self.id}
-          users={st.users.filter((u) => !blocked(u.id))}
-          master={volumes['c' + menuChannel.id] ?? 100}
-          change={(n) => mix('c' + menuChannel.id, n)}
-          close={() => showChannelMenu(undefined)}
-          edit={() => {
-            showChannelMenu(undefined)
-            setEditingId(menuChannel.id)
-            open('editChannel')
-          }}
-        />
-      )}
-      {menu && selected && (!menu.serverId || menuMember) && (
-        <MemberMenu
-          key={selected.id}
-          anchor={menu}
-          user={{ ...selected, ...menuMember?.look }}
-          speaking={isSpeaking(selected)}
-          state={st}
-          role={menuMember?.role}
-          canRemove={
-            !!(
-              server &&
-              menuRoom === server &&
-              manager &&
-              menuMember &&
-              menuMember.role !== 'owner' &&
-              (owner || menuMember.role === 'member')
-            )
-          }
-          blocked={blocked(selected.id)}
-          volume={selected.id !== self.id ? (volumes[selected.id] ?? 100) : undefined}
-          restore={previousVolume.current[selected.id] ?? 100}
-          onVolume={(v) => volumeFor(String(selected.id), v)}
-          close={() => setMenu(undefined)}
-          onOpen={(p) => open(p, selected.id, menuRoom ?? null)}
-          onAction={(name, fields) => {
-            setMenu(undefined)
-            void action(name, fields)
-          }}
-          audioSettings={audioSettings}
-        />
-      )}
-      {settings && (
-        <div
-          className="settings-layer"
-          onKeyDown={(e) => {
-            // Keep Escape away from the call view and other listeners on window. That also skips the
-            // page's own window listener, so apply its rule: close unless another layer is open.
-            if (e.key !== 'Escape') return
-            e.stopPropagation()
-            if (e.defaultPrevented || document.querySelector('dialog[open], .backdrop, .update-confirm'))
-              return
-            e.preventDefault()
-            closeSettings()
-          }}
-        >
-          <SettingsPage
-            key={settings.n}
-            state={state}
-            me={me}
-            appearance={appearance}
-            section={settings.section}
-            onClose={closeSettings}
-            onEditProfile={() => {
-              open('profile')
-              setScope('global')
-              setEditProfile(true)
-            }}
-            onLogout={() => open('logout')}
-            refresh={async () => {
-              await refresh()
-            }}
-          />
-        </div>
-      )}
-      {(panel === 'profile' || panel === 'user') && view && (
-        <Profile
-          key={view.id}
-          user={view}
-          own={view.id === self.id}
-          startEditing={editProfile}
-          serverName={member ? profileRoom?.name : undefined}
-          hasOverride={!!member?.look}
-          scope={profileScope}
-          onScope={setScope}
-          onClose={() => modal(null)}
-          canGrant={st.ownerId === self.id && view.id !== self.id}
-          onGrant={async (vip) => {
-            await api('vip', { userId: view.id, vip })
-            await refresh()
-          }}
-          onSave={async (look) => {
-            await api('profile', {
-              ...look,
-              scope: profileScope,
-              reset: look === null,
-              serverId: profileScope === 'server' ? profileRoom?.id : undefined,
-            })
-            await refresh()
-          }}
-        >
-          {panel === 'profile' ? (
-            <>
-              <button type="button" className="secondary" onClick={() => openSettings('account')}>
-                <Settings size={16} />
-                Settings
+          <button title="Create or join a server" onClick={() => open('new')}>
+            <Plus />
+          </button>
+        </nav>
+        <aside className="sidebar">
+          <SidebarGrip />
+          <div className="sidehead">
+            <b title={server?.name} style={{ flex: 1 }}>
+              {server?.name || 'Messages'}
+            </b>
+            {server && (
+              <button
+                type="button"
+                className="tool"
+                title="Server settings"
+                aria-label="Server settings"
+                onClick={() => {
+                  setEditingId(server.id)
+                  open('editServer')
+                }}
+              >
+                <Settings />
               </button>
-              {st.passUntil && <small>VIP until {new Date(st.passUntil).toLocaleDateString('en-US')}</small>}
-              {st.canShare && (
-                <small className="pass-info">
-                  {3 - (st.passes?.length ?? 0)} of 3 VIP passes available. Open a friend's profile to share
-                  one for 14 days.
-                </small>
-              )}
-            </>
-          ) : (
-            target && (
+            )}
+            {server && boostState !== 'hidden' && (
+              <button
+                type="button"
+                className={'tool boost-icon' + (server.boosts?.length ? ' active' : '')}
+                title={
+                  boostState !== 'enabled' ? featureMessage(boostState, 'Server boosts') : 'Server boosts'
+                }
+                onClick={() => open('boost')}
+              >
+                {boostState === 'locked' ? <LockKeyhole /> : boostState === 'disabled' ? <Ban /> : <Gem />}
+              </button>
+            )}
+            <button
+              className="tool"
+              title={server ? 'Invite friends' : 'Add a friend'}
+              onClick={() => open(server ? 'invite' : 'friend')}
+            >
+              <UserPlus />
+            </button>
+          </div>
+          <div className="channels">
+            {server ? (
               <>
-                {!blocked(target.id) && (
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => action('dm', { userId: target.id })}
+                {(['text', 'voice'] as const).map((type) => (
+                  <section key={type}>
+                    <h4>
+                      {type} channels{' '}
+                      {manager && (
+                        <button
+                          className="tool"
+                          title={'Create ' + type + ' channel'}
+                          onClick={() => open('createChannel', type === 'text' ? 1 : 2)}
+                        >
+                          <Plus />
+                        </button>
+                      )}
+                    </h4>
+                    {server.channels
+                      .filter((c) => c.type === type)
+                      .map((c) => (
+                        <div key={c.id}>
+                          <div className="channel-row">
+                            <button
+                              className={
+                                'channel' +
+                                ((watch ? call?.channel.id : active?.id) === c.id ? ' current' : '')
+                              }
+                              onClick={() => (type === 'voice' ? join(c) : navigate(server.id, c.id))}
+                              data-channel-id={c.id}
+                              aria-haspopup="dialog"
+                              title={c.topic || c.name}
+                            >
+                              {type === 'voice' ? <Volume2 /> : <Hash />}
+                              <span>{c.name}</span>
+                              <Badge n={counts[c.id]} />
+                            </button>
+                          </div>
+                          {type === 'voice' &&
+                            st.users
+                              .filter((u) => u.voiceId === c.id)
+                              .map((u) => (
+                                <button
+                                  key={u.id}
+                                  className="speaker"
+                                  data-member-id={u.id}
+                                  aria-haspopup="dialog"
+                                  onClick={() => join(c)}
+                                  aria-label={isSpeaking(u) ? u.displayName + ' speaking' : u.displayName}
+                                >
+                                  <Avatar
+                                    user={u}
+                                    size={22}
+                                    speaking={call?.channel.id === c.id && isSpeaking(u)}
+                                  />
+                                  <DisplayName user={u} />
+                                  <Clearwave
+                                    indicator
+                                    speaking={call?.channel.id === c.id && isSpeaking(u)}
+                                    muted={isMuted(u)}
+                                  />
+                                  {u.streaming && <em>LIVE</em>}
+                                  {call?.channel.id === c.id && volumes[u.id] === 0 && (
+                                    <VolumeX aria-label="Muted for you" />
+                                  )}
+                                  {u.deafened && <HeadphoneOff />}
+                                </button>
+                              ))}
+                        </div>
+                      ))}
+                  </section>
+                ))}
+              </>
+            ) : (
+              <>
+                <button
+                  className={'channel' + (!active && !watch ? ' current' : '')}
+                  onClick={() => navigate(0)}
+                >
+                  <Users />
+                  Friends
+                  <Badge n={st.incoming.length} />
+                </button>
+                <h4>Direct messages</h4>
+                {st.dms.map((d) => (
+                  <Person
+                    user={user(d.userId)}
+                    speaking={isSpeaking(user(d.userId))}
+                    key={d.channelId}
+                    click={() => navigate(0, d.channelId)}
+                    active={active?.id === d.channelId && !watch}
+                    sub={blocked(d.userId) ? 'Blocked' : undefined}
+                    blocked={blocked(d.userId)}
                   >
-                    Message
+                    {blocked(d.userId) ? (
+                      <Ban size={15} className="blocked-mark" aria-label="Blocked" />
+                    ) : (
+                      <Badge n={counts[d.channelId]} />
+                    )}
+                  </Person>
+                ))}
+                {!dms.length && <p>Open a member’s profile to start a conversation.</p>}
+              </>
+            )}
+          </div>
+          <div className="call-card">
+            {call && (
+              <section className="dock">
+                <div>
+                  <button className="dock-room" title={liveChannel?.name} onClick={() => focusCall(true)}>
+                    <Clearwave indicator speaking={localSpeaking} muted={status.muted} />
+                    <span>{liveChannel?.name}</span>
                   </button>
-                )}
-                {!blocked(target.id) &&
-                  !(st.friends.includes(target.id) || st.outgoing.includes(target.id)) && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => action('friend', { username: target.username })}
-                    >
-                      {st.incoming.includes(target.id) ? 'Accept request' : 'Add friend'}
-                    </button>
-                  )}
-                {[...st.friends, ...st.outgoing, ...st.incoming].includes(target.id) && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => action('unfriend', { userId: target.id })}
-                  >
-                    {st.incoming.includes(target.id)
-                      ? 'Decline'
-                      : st.outgoing.includes(target.id)
-                        ? 'Cancel request'
-                        : 'Remove friend'}
-                  </button>
-                )}
-                {profileRoom === server && owner && role(target.id) && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() =>
-                      action('role', {
-                        serverId: server!.id,
-                        userId: target.id,
-                        role: role(target.id) === 'admin' ? 'member' : 'admin',
-                      })
+                  <span
+                    className="dock-ping"
+                    title={
+                      (call.turn
+                        ? 'Voice and streams relayed via ' + call.turn.host + ' → Iran'
+                        : (state.nodes?.find((n) => n.id === call.nodeId)?.name ?? 'Voice server')) +
+                      ' · Round-trip time'
                     }
                   >
-                    {role(target.id) === 'admin' ? 'Remove admin role' : 'Make admin'}
+                    <Signal aria-hidden="true" />
+                    {status.connected && ping !== null ? ping : '—'} ms
+                  </span>
+                  <button className="tool danger" title="Leave call" onClick={leave}>
+                    <PhoneOff />
                   </button>
+                </div>
+                <div>
+                  {[
+                    ['mute', status.muted ? <MicOff /> : <Mic />, 'Toggle microphone', false],
+                    ['deafen', status.deafened ? <HeadphoneOff /> : <Headphones />, 'Toggle deafen', false],
+                    ...(screenShareState === 'hidden'
+                      ? []
+                      : [
+                          [
+                            'share',
+                            screenShareState === 'locked' ? (
+                              <LockKeyhole />
+                            ) : screenShareState === 'disabled' ? (
+                              <Ban />
+                            ) : (
+                              <MonitorUp />
+                            ),
+                            screenShareState !== 'enabled'
+                              ? featureMessage(screenShareState, 'Screen sharing')
+                              : 'Screen sharing',
+                            screenShareState !== 'enabled' && !status.sharing,
+                          ] as const,
+                        ]),
+                  ].map(([event, icon, title, disabled], i) => (
+                    <button
+                      key={String(event)}
+                      title={String(title)}
+                      disabled={Boolean(disabled)}
+                      onClick={() => {
+                        if (i === 2) focusCall(true)
+                        window.dispatchEvent(new Event('voice-' + event))
+                      }}
+                    >
+                      {icon}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            <div className="self">
+              <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
+              <button
+                className="tool"
+                title="Microphone and speakers"
+                aria-label="Microphone and speakers"
+                onClick={audioSettings}
+              >
+                <Settings2 />
+              </button>
+              <button
+                className="tool"
+                title="Settings"
+                aria-label="Settings"
+                onClick={() => openSettings('account')}
+              >
+                <Settings />
+              </button>
+            </div>
+          </div>
+        </aside>
+        <div className="body">
+          {invitation && invited && invitedServer && (
+            <div className="strip" role="status">
+              {st.users.find((u) => u.id === invitation.userId)?.displayName} invited you to{' '}
+              {invitedServer.name} · {invited.name}
+              <button
+                onClick={() => {
+                  inviteTo(undefined)
+                  switchServer(invitedServer.id)
+                  void join(invited)
+                }}
+              >
+                Join voice
+              </button>
+              <button onClick={() => inviteTo(undefined)}>Dismiss</button>
+            </div>
+          )}
+          {!online && started && <div className="strip">Reconnecting…</div>}
+          {error && (
+            <div className="strip">
+              {error}
+              <button
+                onClick={() => {
+                  fail('')
+                  refresh()
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {pending && <div className="strip">Joining voice…</div>}
+          {ringing && (
+            <div className="strip">
+              <PhoneCall size={17} />
+              {ringing.name} is calling <button onClick={() => join(ringing)}>Join call</button>
+              <button onClick={() => ignore((a) => [...a, ringing.id])}>Dismiss</button>
+            </div>
+          )}
+          {call && (
+            <Voice
+              micControl={micControl}
+              speakerControl={speakerControl}
+              key={call.token}
+              master={volumes['c' + call.channel.id] ?? 100}
+              toggleMembers={server ? () => showMembers(!members) : undefined}
+              volumes={volumes}
+              onVolume={volumeFor}
+              users={usersForServer(state, callServer)}
+              url={call.url}
+              turn={call.turn}
+              onRouteFailure={
+                call.retried
+                  ? undefined
+                  : () => {
+                      if (latest.current.call?.token === call.token) void join(call.channel, true, true)
+                    }
+              }
+              token={call.token}
+              channelName={liveChannel?.name ?? call.channel.name}
+              outgoing={call.outgoing}
+              topic={liveChannel?.topic}
+              audioBitrate={liveChannel?.audioBitrate}
+              serverStream={callServer?.quality?.stream}
+              onSpeakers={setSpeakers}
+              onLeave={leave}
+              onStatus={setStatus}
+              onPing={setPing}
+              onReconnect={reconnect}
+              hidden={!watch}
+            />
+          )}
+          {!watch &&
+            (active ? (
+              <Chat
+                key={active.id}
+                channel={active}
+                blocked={
+                  activeDM && (blocked(activeDM.userId) ? 'self' : activeDM.readOnly ? 'other' : undefined)
+                }
+                users={st.users}
+                me={self.id}
+                canManage={manager}
+                membersOpen={members}
+                onMembers={() => showMembers(!members)}
+                onInvite={() => open('invite')}
+                onCall={() => join(active)}
+                onTyping={(channelId) => send({ type: 'typing', channelId })}
+              />
+            ) : (
+              <main className="friends">
+                <div className="sidehead">
+                  Friends
+                  <button className="primary" onClick={() => open('friend')}>
+                    <UserPlus size={16} />
+                    Add a friend
+                  </button>
+                </div>
+                {friendList(st.incoming, 'Requests')}
+                {friendList(st.friends, 'Friends')}
+                {friendList(st.outgoing, 'Sent')}
+                {!st.incoming.length && !st.friends.length && !st.outgoing.length && (
+                  <section>
+                    <h2>Find your friends</h2>
+                    <p>Add a friend by username or select a member in your server.</p>
+                  </section>
                 )}
-                {profileRoom === server &&
-                  manager &&
-                  role(target.id) &&
-                  (owner || role(target.id) === 'member') && (
+              </main>
+            ))}
+        </div>
+        {server && members && (
+          <aside className="roster">
+            <div className="sidehead">Members · {server.members.length}</div>
+            {[true, false].map((flag) => {
+              const users = server.members.map((m) => user(m.userId)).filter((u) => u.online === flag)
+              return (
+                users.length > 0 && (
+                  <section key={String(flag)}>
+                    <h4>
+                      {flag ? 'Online' : 'Offline'} · {users.length}
+                    </h4>
+                    {users.map((u) => (
+                      <Person
+                        key={u.id}
+                        user={u}
+                        showWave
+                        muted={isMuted(u)}
+                        speaking={isSpeaking(u)}
+                        click={() => personButton(u.id)}
+                      >
+                        <RoleBadge role={u.role} compact />
+                        {server.boosts?.includes(u.id) && (
+                          <Gem size={14} color="#f0aaff" aria-label="Server booster" />
+                        )}
+                        {role(u.id) === 'owner' ? (
+                          <Crown color="#f9ce81" size={16} />
+                        ) : role(u.id) === 'admin' ? (
+                          <Shield size={16} />
+                        ) : null}
+                      </Person>
+                    ))}
+                  </section>
+                )
+              )
+            })}
+          </aside>
+        )}
+        {channelMenu && menuChannel && server && (
+          <ChannelMenu
+            key={menuChannel.id}
+            anchor={channelMenu}
+            channel={menuChannel}
+            server={server}
+            me={self.id}
+            users={st.users.filter((u) => !blocked(u.id))}
+            master={volumes['c' + menuChannel.id] ?? 100}
+            change={(n) => mix('c' + menuChannel.id, n)}
+            close={() => showChannelMenu(undefined)}
+            edit={() => {
+              showChannelMenu(undefined)
+              setEditingId(menuChannel.id)
+              open('editChannel')
+            }}
+          />
+        )}
+        {menu && selected && (!menu.serverId || menuMember) && (
+          <MemberMenu
+            key={selected.id}
+            anchor={menu}
+            user={{ ...selected, ...menuMember?.look }}
+            speaking={isSpeaking(selected)}
+            state={st}
+            role={menuMember?.role}
+            canRemove={
+              !!(
+                server &&
+                menuRoom === server &&
+                manager &&
+                menuMember &&
+                menuMember.role !== 'owner' &&
+                (owner || menuMember.role === 'member')
+              )
+            }
+            blocked={blocked(selected.id)}
+            volume={selected.id !== self.id ? (volumes[selected.id] ?? 100) : undefined}
+            restore={previousVolume.current[selected.id] ?? 100}
+            onVolume={(v) => volumeFor(String(selected.id), v)}
+            close={() => setMenu(undefined)}
+            onOpen={(p) => open(p, selected.id, menuRoom ?? null)}
+            onAction={(name, fields) => {
+              setMenu(undefined)
+              void action(name, fields)
+            }}
+            audioSettings={audioSettings}
+          />
+        )}
+        {settings && (
+          <div
+            className="settings-layer"
+            onKeyDown={(e) => {
+              // Keep Escape away from the call view and other listeners on window. That also skips the
+              // page's own window listener, so apply its rule: close unless another layer is open.
+              if (e.key !== 'Escape') return
+              e.stopPropagation()
+              if (e.defaultPrevented || document.querySelector('dialog[open], .backdrop, .update-confirm'))
+                return
+              e.preventDefault()
+              closeSettings()
+            }}
+          >
+            <SettingsPage
+              key={settings.n}
+              state={state}
+              me={me}
+              appearance={appearance}
+              section={settings.section}
+              onClose={closeSettings}
+              onEditProfile={() => {
+                open('profile')
+                setScope('global')
+                setEditProfile(true)
+              }}
+              onLogout={() => open('logout')}
+              refresh={async () => {
+                await refresh()
+              }}
+            />
+          </div>
+        )}
+        {(panel === 'profile' || panel === 'user') && view && (
+          <Profile
+            key={view.id}
+            user={view}
+            own={view.id === self.id}
+            startEditing={editProfile}
+            serverName={member ? profileRoom?.name : undefined}
+            hasOverride={!!member?.look}
+            scope={profileScope}
+            onScope={setScope}
+            onClose={() => modal(null)}
+            canGrant={st.ownerId === self.id && view.id !== self.id}
+            onGrant={async (vip) => {
+              await api('vip', { userId: view.id, vip })
+              await refresh()
+            }}
+            onSave={async (look) => {
+              await api('profile', {
+                ...look,
+                scope: profileScope,
+                reset: look === null,
+                serverId: profileScope === 'server' ? profileRoom?.id : undefined,
+              })
+              await refresh()
+            }}
+          >
+            {panel === 'profile' ? (
+              <>
+                <button type="button" className="secondary" onClick={() => openSettings('account')}>
+                  <Settings size={16} />
+                  Settings
+                </button>
+                {st.passUntil && (
+                  <small>VIP until {new Date(st.passUntil).toLocaleDateString('en-US')}</small>
+                )}
+                {st.canShare && friendPassState !== 'hidden' && (
+                  <small className="pass-info">
+                    {friendPassState === 'enabled'
+                      ? `${3 - (st.passes?.length ?? 0)} of 3 VIP passes available. Open a friend's profile to share one for 14 days.`
+                      : featureMessage(friendPassState, 'VIP friend passes')}
+                  </small>
+                )}
+              </>
+            ) : (
+              target && (
+                <>
+                  {!blocked(target.id) && (
                     <button
                       type="button"
-                      className="secondary danger"
-                      onClick={() => open('kick', target.id)}
+                      className="primary"
+                      onClick={() => action('dm', { userId: target.id })}
                     >
-                      Remove from server
+                      Message
                     </button>
                   )}
-
-                {st.canShare &&
-                  (st.passes?.some((p) => p.userId === target.id) ||
-                    (st.friends.includes(target.id) && !target.vip)) && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => action('pass', { userId: target.id, revoke: !!target.vip })}
-                    >
-                      <Gem size={15} />
-                      {target.vip ? 'Reclaim pass' : 'Give 14-day VIP pass'}
-                    </button>
-                  )}
-                {blocked(target.id) === true && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => action('block', { userId: target.id, block: false })}
-                  >
-                    <Ban size={15} />
-                    Unblock
-                  </button>
-                )}
-                {blocked(target.id) === false &&
-                  (confirm === 'block' ? (
-                    <div className="block-confirm" role="group" aria-label={'Block ' + target.displayName}>
-                      <p>
-                        Block {target.displayName}? They can’t message you, call you or send you friend
-                        requests, and any friendship between you ends.
-                      </p>
+                  {!blocked(target.id) &&
+                    !(st.friends.includes(target.id) || st.outgoing.includes(target.id)) && (
                       <button
                         type="button"
                         className="secondary"
-                        autoFocus
-                        onClick={() => setConfirm(undefined)}
+                        onClick={() => action('friend', { username: target.username })}
                       >
-                        Cancel
+                        {st.incoming.includes(target.id) ? 'Accept request' : 'Add friend'}
                       </button>
+                    )}
+                  {[...st.friends, ...st.outgoing, ...st.incoming].includes(target.id) && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => action('unfriend', { userId: target.id })}
+                    >
+                      {st.incoming.includes(target.id)
+                        ? 'Decline'
+                        : st.outgoing.includes(target.id)
+                          ? 'Cancel request'
+                          : 'Remove friend'}
+                    </button>
+                  )}
+                  {profileRoom === server && owner && role(target.id) && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() =>
+                        action('role', {
+                          serverId: server!.id,
+                          userId: target.id,
+                          role: role(target.id) === 'admin' ? 'member' : 'admin',
+                        })
+                      }
+                    >
+                      {role(target.id) === 'admin' ? 'Remove admin role' : 'Make admin'}
+                    </button>
+                  )}
+                  {profileRoom === server &&
+                    manager &&
+                    role(target.id) &&
+                    (owner || role(target.id) === 'member') && (
                       <button
                         type="button"
                         className="secondary danger"
-                        onClick={() => action('block', { userId: target.id, block: true })}
+                        onClick={() => open('kick', target.id)}
                       >
+                        Remove from server
+                      </button>
+                    )}
+
+                  {st.canShare &&
+                    friendPassState !== 'hidden' &&
+                    (st.passes?.some((p) => p.userId === target.id) ||
+                      (st.friends.includes(target.id) && !target.vip)) && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={!target.vip && friendPassState !== 'enabled'}
+                        title={
+                          !target.vip && friendPassState !== 'enabled'
+                            ? featureMessage(friendPassState, 'VIP friend passes')
+                            : undefined
+                        }
+                        onClick={() => action('pass', { userId: target.id, revoke: !!target.vip })}
+                      >
+                        {!target.vip && friendPassState === 'locked' ? (
+                          <LockKeyhole size={15} />
+                        ) : !target.vip && friendPassState === 'disabled' ? (
+                          <Ban size={15} />
+                        ) : (
+                          <Gem size={15} />
+                        )}
+                        {target.vip
+                          ? 'Reclaim pass'
+                          : friendPassState === 'disabled'
+                            ? 'Unavailable'
+                            : 'Give 14-day VIP pass'}
+                      </button>
+                    )}
+                  {blocked(target.id) === true && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => action('block', { userId: target.id, block: false })}
+                    >
+                      <Ban size={15} />
+                      Unblock
+                    </button>
+                  )}
+                  {blocked(target.id) === false &&
+                    (confirm === 'block' ? (
+                      <div className="block-confirm" role="group" aria-label={'Block ' + target.displayName}>
+                        <p>
+                          Block {target.displayName}? They can’t message you, call you or send you friend
+                          requests, and any friendship between you ends.
+                        </p>
+                        <button
+                          type="button"
+                          className="secondary"
+                          autoFocus
+                          onClick={() => setConfirm(undefined)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary danger"
+                          onClick={() => action('block', { userId: target.id, block: true })}
+                        >
+                          <Ban size={15} />
+                          Block
+                        </button>
+                      </div>
+                    ) : (
+                      <button type="button" className="secondary danger" onClick={() => setConfirm('block')}>
                         <Ban size={15} />
                         Block
                       </button>
-                    </div>
-                  ) : (
-                    <button type="button" className="secondary danger" onClick={() => setConfirm('block')}>
-                      <Ban size={15} />
-                      Block
-                    </button>
-                  ))}
-                {formError && <p role="alert">{formError}</p>}
-              </>
-            )
-          )}
-        </Profile>
-      )}
-      {panel === 'editServer' && server && server.id === editingId && (
-        <ServerSettings
-          key={server.id}
-          server={server}
-          manager={manager}
-          owner={owner}
-          me={self.id}
-          users={st.users}
-          nodes={state.nodes}
-          pings={pings}
-          refreshPings={() => void measure()}
-          ping={status.connected && callServer?.id === server.id ? ping : null}
-          busy={busy}
-          error={formError}
-          save={(fields) => void action('editServer', fields)}
-          run={(name, fields) => void action(name, fields)}
-          clearError={() => invalid('')}
-          close={() => modal(null)}
-        />
-      )}
-      {panel && panel !== 'profile' && panel !== 'user' && panel !== 'editServer' && (
-        <div
-          className="backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !busy) modal(null)
-          }}
-        >
-          <form
-            className={panel === 'editChannel' ? 'panel ch-editor' : 'panel'}
-            role="dialog"
-            aria-modal
-            aria-label={panelTitle || ''}
-            key={panel}
-            onSubmit={submit}
+                    ))}
+                  {formError && <p role="alert">{formError}</p>}
+                </>
+              )
+            )}
+          </Profile>
+        )}
+        {panel === 'editServer' && server && server.id === editingId && (
+          <ServerSettings
+            key={server.id}
+            server={server}
+            manager={manager}
+            owner={owner}
+            me={self.id}
+            users={st.users}
+            nodes={state.nodes}
+            pings={pings}
+            refreshPings={() => void measure()}
+            ping={status.connected && callServer?.id === server.id ? ping : null}
+            busy={busy}
+            error={formError}
+            save={(fields) => void action('editServer', fields)}
+            run={(name, fields) => void action(name, fields)}
+            clearError={() => invalid('')}
+            close={() => modal(null)}
+          />
+        )}
+        {panel && panel !== 'profile' && panel !== 'user' && panel !== 'editServer' && (
+          <div
+            className="backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !busy) modal(null)
+            }}
           >
-            <div className="panelhead">
-              <h2>{panelTitle}</h2>
-              <button type="button" className="tool" disabled={busy} onClick={() => modal(null)}>
-                <X />
-              </button>
-            </div>
-            <fieldset disabled={busy}>
-              {panel === 'invite' && server && (
-                <>
-                  <p>
-                    Share this code with friends you want in <b>{server.name}</b>. They can use it when they
-                    create an account or join a server.
-                  </p>
-                  <input readOnly value={server.invite} onClick={(e) => e.currentTarget.select()} />
-                  <button className="primary">
-                    {copied ? (
-                      <>
-                        <Check size={18} />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={18} />
-                        Copy invite code
-                      </>
-                    )}
-                  </button>
-                </>
-              )}
-              {panel === 'new' && (
-                <>
-                  <label>
-                    Server name
-                    <input autoFocus name="name" required maxLength={48} placeholder="Friday night" />
-                  </label>
-                  <button className="primary">Create server</button>
-                  <button type="button" className="secondary" onClick={() => open('join')}>
-                    Join with an invite code
-                  </button>
-                </>
-              )}
-              {panel === 'join' && (
-                <>
-                  <label>
-                    Invite code
-                    <input name="invite" required autoFocus />
-                  </label>
-                  <button className="primary">Join server</button>
-                </>
-              )}
-              {panel === 'createChannel' && (
-                <>
-                  <label>
-                    Channel name
-                    <input autoFocus name="name" required maxLength={48} />
-                  </label>
-                  <label>
-                    Channel type
-                    <select name="type" defaultValue={person === 2 ? 'voice' : 'text'}>
-                      <option value="text">Text</option>
-                      <option value="voice">Voice & video</option>
-                    </select>
-                  </label>
-                  <button className="primary">Create channel</button>
-                </>
-              )}
-              {panel === 'editChannel' && edited && server && (
-                <ChannelSettings
-                  edited={edited}
-                  server={server}
-                  me={self.id}
-                  manager={manager}
-                  busy={busy}
-                  confirming={confirm === 'deleteChannel'}
-                  confirmDelete={(value) => {
-                    invalid('')
-                    setConfirm(value ? 'deleteChannel' : undefined)
-                  }}
-                  remove={() => void action('deleteChannel', { channelId: edited.id })}
-                  audioSettings={audioSettings}
-                />
-              )}
-              {panel === 'boost' && server && (
-                <Boosts
-                  server={server}
-                  state={st}
-                  change={async (remove) => {
-                    await api('boost', { serverId: server.id, remove })
-                    await refresh()
-                  }}
-                />
-              )}
-              {panel === 'logout' && (
-                <>
-                  <p>You’ll need your username and password to sign back in.</p>
-                  <button className="primary">Sign out</button>
-                </>
-              )}
-              {panel === 'friend' && (
-                <>
-                  <label>
-                    Username
-                    <input name="username" required autoFocus placeholder="Enter their username" />
-                  </label>
-                  <button className="primary">Send friend request</button>
-                </>
-              )}
-              {panel === 'kick' && (
-                <>
-                  <p>
-                    Remove {target?.displayName} from {server?.name}? The current invite will be replaced.
-                  </p>
-                  <button className="primary">Remove member</button>
-                </>
-              )}
-              {formError && <p role="alert">{formError}</p>}
-            </fieldset>
-          </form>
-        </div>
-      )}
-    </div>
+            <form
+              className={panel === 'editChannel' ? 'panel ch-editor' : 'panel'}
+              role="dialog"
+              aria-modal
+              aria-label={panelTitle || ''}
+              key={panel}
+              onSubmit={submit}
+            >
+              <div className="panelhead">
+                <h2>{panelTitle}</h2>
+                <button type="button" className="tool" disabled={busy} onClick={() => modal(null)}>
+                  <X />
+                </button>
+              </div>
+              <fieldset disabled={busy}>
+                {panel === 'invite' && server && (
+                  <>
+                    <p>
+                      Share this code with friends you want in <b>{server.name}</b>. They can use it when they
+                      create an account or join a server.
+                    </p>
+                    <input readOnly value={server.invite} onClick={(e) => e.currentTarget.select()} />
+                    <button className="primary">
+                      {copied ? (
+                        <>
+                          <Check size={18} />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={18} />
+                          Copy invite code
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
+                {panel === 'new' && (
+                  <>
+                    <label>
+                      Server name
+                      <input autoFocus name="name" required maxLength={48} placeholder="Friday night" />
+                    </label>
+                    <button className="primary">Create server</button>
+                    <button type="button" className="secondary" onClick={() => open('join')}>
+                      Join with an invite code
+                    </button>
+                  </>
+                )}
+                {panel === 'join' && (
+                  <>
+                    <label>
+                      Invite code
+                      <input name="invite" required autoFocus />
+                    </label>
+                    <button className="primary">Join server</button>
+                  </>
+                )}
+                {panel === 'createChannel' && (
+                  <>
+                    <label>
+                      Channel name
+                      <input autoFocus name="name" required maxLength={48} />
+                    </label>
+                    <label>
+                      Channel type
+                      <select name="type" defaultValue={person === 2 ? 'voice' : 'text'}>
+                        <option value="text">Text</option>
+                        <option value="voice">Voice & video</option>
+                      </select>
+                    </label>
+                    <button className="primary">Create channel</button>
+                  </>
+                )}
+                {panel === 'editChannel' && edited && server && (
+                  <ChannelSettings
+                    edited={edited}
+                    server={server}
+                    me={self.id}
+                    manager={manager}
+                    busy={busy}
+                    confirming={confirm === 'deleteChannel'}
+                    confirmDelete={(value) => {
+                      invalid('')
+                      setConfirm(value ? 'deleteChannel' : undefined)
+                    }}
+                    remove={() => void action('deleteChannel', { channelId: edited.id })}
+                    audioSettings={audioSettings}
+                  />
+                )}
+                {panel === 'boost' && server && (
+                  <Boosts
+                    server={server}
+                    state={st}
+                    change={async (remove) => {
+                      await api('boost', { serverId: server.id, remove })
+                      await refresh()
+                    }}
+                  />
+                )}
+                {panel === 'logout' && (
+                  <>
+                    <p>You’ll need your username and password to sign back in.</p>
+                    <button className="primary">Sign out</button>
+                  </>
+                )}
+                {panel === 'friend' && (
+                  <>
+                    <label>
+                      Username
+                      <input name="username" required autoFocus placeholder="Enter their username" />
+                    </label>
+                    <button className="primary">Send friend request</button>
+                  </>
+                )}
+                {panel === 'kick' && (
+                  <>
+                    <p>
+                      Remove {target?.displayName} from {server?.name}? The current invite will be replaced.
+                    </p>
+                    <button className="primary">Remove member</button>
+                  </>
+                )}
+                {formError && <p role="alert">{formError}</p>}
+              </fieldset>
+            </form>
+          </div>
+        )}
+      </div>
+    </FeatureProvider>
   )
 }

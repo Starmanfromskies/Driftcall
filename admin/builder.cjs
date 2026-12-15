@@ -9,6 +9,7 @@ module.exports = {
   directories: { output: '../release/admin' },
   files: [
     'dist/**/*',
+    'node_modules/**/*',
     'main.cjs',
     'preload.cjs',
     'remote.cjs',

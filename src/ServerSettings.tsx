@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   AudioLines,
+  Ban,
   Check,
   Crown,
   DoorOpen,
   Gamepad2,
   Leaf,
+  LockKeyhole,
   MonitorUp,
   ScanLine,
   Settings,
@@ -16,9 +18,11 @@ import {
   X,
 } from 'lucide-react'
 import type { MediaNode, Server, StreamQuality, User } from './model'
-import { StreamQualityFields } from './StreamQualityFields'
+import { StreamQualityFields, streamPresetState } from './StreamQualityFields'
 import { sameStream, streamPresets } from './streamQuality'
 import { localStreamQuality } from './Voice'
+import { FeatureNotice, optionLabel, useFeature, useFeatures } from './FeatureGate'
+import { featureMessage } from '../server/features.mjs'
 import './server-settings.css'
 
 const presets = [
@@ -118,6 +122,8 @@ export default function ServerSettings({
     if (!busy && named) run('deleteServer', { serverId: server.id })
   }
   const [local] = useState(localStreamQuality)
+  const features = useFeatures()
+  const highVoiceState = useFeature('audio.highBitrate')
   const [name, rename] = useState<string>()
   const [region, setRegion] = useState<number>()
   const [rate, setRate] = useState<number>()
@@ -246,14 +252,21 @@ export default function ServerSettings({
                     value={bitrate}
                     onChange={(e) => setRate(Number(e.target.value))}
                   >
-                    {rates.map((n) => (
-                      <option key={n} value={n}>
-                        {n} kbps
-                      </option>
-                    ))}
+                    {rates.map((n) => {
+                      const st = n > 96 ? highVoiceState : 'enabled'
+                      if (st === 'hidden' && n !== bitrate) return null
+                      return (
+                        <option key={n} value={n} disabled={st !== 'enabled' && n !== bitrate}>
+                          {optionLabel(n + ' kbps', st)}
+                        </option>
+                      )
+                    })}
                   </select>
                 </label>
               </div>
+              {highVoiceState !== 'enabled' && highVoiceState !== 'hidden' && (
+                <FeatureNotice state={highVoiceState} label="High voice bitrate (128–256 kbps)" />
+              )}
               <p>
                 {inherited === rooms.length
                   ? 'All voice channels use this bitrate. Changes take effect during calls.'
@@ -279,20 +292,33 @@ export default function ServerSettings({
                 <span>{preset?.title ?? 'Custom'}</span>
               </div>
               <div className="sq-presets" role="group" aria-label="Stream presets">
-                {presets.map(({ title, detail, icon: Icon, value }) => (
-                  <button
-                    type="button"
-                    aria-label={title}
-                    aria-pressed={preset?.title === title}
-                    key={title}
-                    onClick={() => setShare(value)}
-                  >
-                    <Icon size={19} />
-                    {preset?.title === title && <Check className="sq-tick" size={14} />}
-                    <strong>{title}</strong>
-                    <small>{detail}</small>
-                  </button>
-                ))}
+                {presets.map(({ title, detail, icon: Icon, value }) => {
+                  const pst = streamPresetState(features, value)
+                  if (pst === 'hidden') return null
+                  const blocked = pst !== 'enabled'
+                  return (
+                    <button
+                      type="button"
+                      aria-label={title}
+                      aria-pressed={preset?.title === title}
+                      disabled={blocked}
+                      title={blocked ? featureMessage(pst, title) : undefined}
+                      key={title}
+                      onClick={() => setShare(value)}
+                    >
+                      {pst === 'locked' ? (
+                        <LockKeyhole size={19} />
+                      ) : pst === 'disabled' ? (
+                        <Ban size={19} />
+                      ) : (
+                        <Icon size={19} />
+                      )}
+                      {preset?.title === title && <Check className="sq-tick" size={14} />}
+                      <strong>{title}</strong>
+                      <small>{pst === 'disabled' ? 'Unavailable' : detail}</small>
+                    </button>
+                  )
+                })}
               </div>
               <StreamQualityFields value={stream ?? local} change={setShare} />
               <p>

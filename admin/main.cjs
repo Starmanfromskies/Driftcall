@@ -2,12 +2,20 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron')
 const { join } = require('node:path')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
-const remote = require('./remote.cjs')
+const smoke = process.argv.includes('--smoke-test')
+app.setName('Lucid Admin')
+app.setAppUserModelId('app.lucid.admin')
+process.on('uncaughtException', (error) => {
+  const detail = error instanceof Error ? error.stack || error.message : String(error)
+  console.error('Lucid Admin startup failed:', detail)
+  if (!smoke && app.isReady()) dialog.showErrorBox('Lucid Admin failed to start', detail)
+  app.exit(1)
+})
 const root = app.isPackaged ? __dirname : join(__dirname, '..')
 const net = require(join(root, 'desktop/network.cjs'))
 const updates = require(join(root, 'desktop/update.cjs'))
-app.setName('Lucid Admin')
-app.setAppUserModelId('app.lucid.admin')
+let remote
+const loadRemote = () => (remote ??= require('./remote.cjs'))
 let generatedKey
 let win,
   token = '',
@@ -62,7 +70,7 @@ async function verify(host, port, fingerprint) {
   return true
 }
 function progress(value) {
-  if (!win.isDestroyed()) win.webContents.send('status', value)
+  if (win && !win.isDestroyed()) win.webContents.send('status', value)
 }
 async function action(name, b) {
   if (name === 'info') return { version: app.getVersion(), core: net.core.host }
@@ -147,7 +155,14 @@ async function action(name, b) {
     }
     if (privateKey && require('ssh2').utils.parseKey(privateKey, b.password || undefined) instanceof Error)
       throw Error('Check the SSH private key and its passphrase.')
-    const result = await remote.run({ ...b, privateKey }, root, net.core.host, verify, progress, release)
+    const result = await loadRemote().run(
+      { ...b, privateKey },
+      root,
+      net.core.host,
+      verify,
+      progress,
+      release,
+    )
     if (legacy || b.mode === 'upgrade') {
       await logout()
       return { upgraded: true }
@@ -194,7 +209,7 @@ async function action(name, b) {
   } else if (name !== 'refresh') throw Error('Invalid operation.')
   return admin({ op: 'dashboard' })
 }
-if (!app.requestSingleInstanceLock()) app.quit()
+if (!smoke && !app.requestSingleInstanceLock()) app.quit()
 else
   app.whenReady().then(() => {
     net.init(app.getPath('userData'))
@@ -203,6 +218,7 @@ else
       height: 840,
       minWidth: 1060,
       minHeight: 690,
+      show: !smoke,
       autoHideMenuBar: true,
       backgroundColor: '#121417',
       icon: join(root, 'desktop/icon.png'),
@@ -228,9 +244,19 @@ else
         busy = false
       }
     })
+    if (smoke) {
+      loadRemote()
+      win.webContents.once('did-finish-load', () => app.exit(0))
+      win.webContents.once('did-fail-load', (_e, code, desc) => {
+        console.error('Lucid Admin failed to load UI:', code, desc)
+        app.exit(1)
+      })
+    }
     win.loadFile(join(__dirname, 'dist/index.html'))
     app.on('second-instance', () => {
-      win.restore()
+      if (!win || win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      win.show()
       win.focus()
     })
   })

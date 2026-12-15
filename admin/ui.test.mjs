@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
+import { DEFAULT_ROLES } from '../server/features.mjs'
 const executablePath = [
   process.env.DRIFTCALL_BROWSER,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -15,19 +16,42 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.route(/^https?:/, (route) => route.abort())
-  await page.addInitScript(() => {
-    const users = ['Alex', 'Nika', 'Sam', 'Dani', 'Chris', 'Mina'].map((displayName, i) => ({
-      displayName,
-      id: i + 1,
-      username: displayName.toLowerCase(),
-      sessions: i + 1,
-      online: i < 3,
-      status: '',
-      bytes: 4800000,
-      joined: Date.now(),
-      vip: i === 1,
-      voice: i === 1 ? { voiceId: 1 } : null,
+  await page.addInitScript((defaultRoles) => {
+    const roles = structuredClone(defaultRoles).map((r, i) => ({
+      ...r,
+      memberCount: r.id === 'founder' ? 1 : r.id === 'vip' ? 1 : r.id === 'user' ? 4 : 0,
+      updatedAt: Date.now() + i,
     }))
+    const badgeOf = (id) => {
+      const r = roles.find((x) => x.id === id) || roles.find((x) => x.id === 'user')
+      return {
+        id: r.id,
+        name: r.name,
+        badgeStyle: r.badgeStyle,
+        badgeEmoji: r.badgeEmoji,
+        badgeText: r.badgeText,
+        badgePlacement: r.badgePlacement,
+        badgeSize: r.badgeSize,
+      }
+    }
+    const users = ['Alex', 'Nika', 'Sam', 'Dani', 'Chris', 'Mina'].map((displayName, i) => {
+      const roleId = i === 0 ? 'founder' : i === 1 ? 'vip' : 'user'
+      return {
+        displayName,
+        id: i + 1,
+        username: displayName.toLowerCase(),
+        sessions: i + 1,
+        online: i < 3,
+        status: '',
+        bytes: 4800000,
+        joined: Date.now(),
+        vip: i === 1,
+        roleId,
+        role: badgeOf(roleId),
+        featureOverrides: {},
+        voice: i === 1 ? { voiceId: 1 } : null,
+      }
+    })
     const stats = {
       rx: 43e9,
       tx: 58e9,
@@ -57,6 +81,7 @@ try {
         { name: 'Core', id: 0, online: true, stats, updates: true, calls: 1 },
         { id: 1, name: 'Frankfurt', host: 'media.example.org', enabled: 1, online: true, stats, calls: 2 },
       ],
+      roles,
       log: [],
     }
     let report,
@@ -80,10 +105,55 @@ try {
         }
         if (body?.op === 'suspend') users[body.userId - 1].suspended = true
         if (body?.op === 'updates') dashboard.nodes.forEach((n) => (n.updates = n.id === body.nodeId))
-        return dashboard
+        if (body?.op === 'roleCreate') {
+          const created = {
+            id: body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            name: body.name,
+            description: body.description || '',
+            priority: body.priority ?? 20,
+            isDefault: false,
+            badgeStyle: body.badgeStyle || 'titanium-crest',
+            badgeEmoji: body.badgeEmoji || '✨',
+            badgeText: body.badgeText || body.name,
+            badgePlacement: body.badgePlacement || 'profile',
+            badgeSize: body.badgeSize || 'standard',
+            features: body.features || { ...roles[0].features },
+            memberCount: 0,
+            updatedAt: Date.now(),
+          }
+          roles.push(created)
+        }
+        if (body?.op === 'roleUpdate') {
+          const target = roles.find((r) => r.id === body.roleId)
+          if (target) Object.assign(target, body, { updatedAt: Date.now() })
+        }
+        if (body?.op === 'roleDelete') {
+          const idx = roles.findIndex((r) => r.id === body.roleId)
+          if (idx >= 0) roles.splice(idx, 1)
+          for (const u of users)
+            if (u.roleId === body.roleId) {
+              u.roleId = 'user'
+              u.role = badgeOf('user')
+            }
+        }
+        if (body?.op === 'userRole') {
+          const target = users.find((u) => u.id === body.userId)
+          if (target) {
+            target.roleId = body.roleId
+            target.role = badgeOf(body.roleId)
+          }
+        }
+        if (body?.op === 'userFeatureOverride') {
+          const target = users.find((u) => u.id === body.userId)
+          if (target) {
+            if (body.state === 'inherit') delete target.featureOverrides[body.feature]
+            else target.featureOverrides[body.feature] = body.state
+          }
+        }
+        return structuredClone(dashboard)
       },
     }
-  })
+  }, DEFAULT_ROLES)
   await page.goto(pathToFileURL(resolve('dist/index.html')).href)
   const button = (name) => page.getByRole('button', { name, exact: true })
   const shot = async (name) => {
@@ -125,10 +195,33 @@ try {
   await shot('ports')
   await button('Done').click()
   assert.ok(await button('Add server').isEnabled())
+  await button('APP').click()
+  assert.equal(await page.locator('.app-role-list > button').count(), 7)
+  assert.equal(await page.locator('.app-badge-gallery .app-style-card').count(), 20)
+  await page.locator('.app-badge-gallery .app-style-card').nth(4).click()
+  await page
+    .locator('[data-feature-key="stream.uhd4k"]')
+    .getByRole('button', { name: 'Locked', exact: true })
+    .click()
+  await button('Save role').click()
+  await shot('app-roles')
+  await button('New role').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Role name').fill('Partner')
+  await dialog.getByRole('button', { name: 'Create role', exact: true }).click()
+  await page.locator('.app-role-list').getByText('Partner').waitFor()
+  await page.locator('.app-role-list > button').filter({ hasText: 'Partner' }).click()
+  await button('Delete').click()
+  await button('Confirm').click()
+  await page.getByRole('tab', { name: /Per-User Access/ }).click()
+  await page.getByLabel('Assigned role').selectOption('pro')
+  await shot('app-users')
   await button('Activity').click()
   await page.getByText('Recent changes').waitFor()
   assert.deepEqual(errors, [])
-  console.log('Owner sign-in, moderation, server preference, updates and SSH form passed on local fixture.')
+  console.log(
+    'Owner sign-in, moderation, server preference, updates, APP roles/badges and SSH form passed on local fixture.',
+  )
 } finally {
   await browser.close()
 }

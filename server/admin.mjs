@@ -11,6 +11,7 @@ export function administration({
   events,
   looks,
   fleet,
+  entitlements,
   id,
   text,
   random,
@@ -52,8 +53,16 @@ export function administration({
         'SELECT userId,sum(size) bytes FROM large_files JOIN messages ON messageId=messages.id GROUP BY userId',
       ).map((r) => [r.userId, r.bytes]),
     )
-    for (const user of users)
-      Object.assign(user, events.presence(user.id), { bytes: files.get(user.id) ?? 0 })
+    const overrides = entitlements ? entitlements.allUserOverrides() : new Map()
+    for (const user of users) {
+      const role = entitlements ? entitlements.userRole(user.id) : null
+      Object.assign(user, events.presence(user.id), {
+        bytes: files.get(user.id) ?? 0,
+        roleId: role?.id ?? 'user',
+        role: entitlements ? entitlements.roleBadge(role) : null,
+        featureOverrides: overrides.get(user.id) ?? {},
+      })
+    }
     const servers = all(
       "SELECT id,name,invite,(SELECT userId FROM members WHERE serverId=s.id AND role='owner') AS owner FROM servers s ORDER BY id",
     )
@@ -70,6 +79,7 @@ export function administration({
       owner: owner(),
       servers,
       nodes: fleet.report(),
+      roles: entitlements ? entitlements.listRoles() : [],
       log: all('SELECT * FROM admin_log ORDER BY id DESC LIMIT 100'),
     }
   }
@@ -95,8 +105,21 @@ export function administration({
     const user = uid == null ? null : get('SELECT username FROM users WHERE id=?', id(uid))
     if (sid != null) check(server, 'Community not found.')
     if (uid != null) check(user, 'Account not found.')
+    let extraTarget = ''
     if (['nodeAdd', 'nodeToggle', 'nodeRemove', 'nodeRename', 'updates'].includes(op)) {
       fleet.manage(op, b)
+    } else if (op === 'roleCreate') {
+      const created = entitlements.createRole(b)
+      extraTarget = 'Role ' + created.name
+    } else if (op === 'roleUpdate') {
+      const updated = entitlements.updateRole(b)
+      extraTarget = 'Role ' + updated.name
+    } else if (op === 'roleDelete') {
+      const removed = entitlements.deleteRole(b)
+      extraTarget = 'Role ' + removed
+    } else if (op === 'roleRestoreDefaults') {
+      entitlements.restoreDefaultRoles()
+      extraTarget = 'Default roles'
     } else if (op === 'password' || op === 'create') {
       check(
         typeof b.password === 'string' && b.password.length >= 8 && b.password.length <= 256,
@@ -157,10 +180,10 @@ export function administration({
       check(user, 'Choose an account.')
       switch (op) {
         case 'profile':
-          looks.update(uid, { displayName: b.displayName, status: b.status })
+          looks.update(uid, { displayName: b.displayName, status: b.status }, true)
           break
         case 'clearProfile':
-          if (sid) looks.update(uid, { scope: 'server', serverId: sid, reset: true })
+          if (sid) looks.update(uid, { scope: 'server', serverId: sid, reset: true }, true)
           else
             transaction(() => {
               run('DELETE FROM profiles WHERE userId=?', uid)
@@ -169,6 +192,20 @@ export function administration({
           break
         case 'vip':
           looks.grant(owner(), b)
+          break
+        case 'userRole':
+          extraTarget = 'Role ' + entitlements.assignRole(uid, b.roleId)
+          looks.revokeStyle(uid)
+          break
+        case 'userFeatureOverride':
+          entitlements.setUserOverrides(uid, b)
+          extraTarget = b.feature ? 'Feature ' + b.feature : 'Feature overrides'
+          looks.revokeStyle(uid)
+          break
+        case 'userFeatureReset':
+          entitlements.resetUserOverrides(uid)
+          extraTarget = 'Reset overrides'
+          looks.revokeStyle(uid)
           break
         case 'pass':
           check(
@@ -179,7 +216,7 @@ export function administration({
           else run('INSERT OR REPLACE INTO passes VALUES(?,?,?)', owner(), uid, Date.now() + 14 * 86400000)
           break
         case 'boost':
-          looks.boost(uid, b)
+          looks.boost(uid, b, true)
           break
         case 'addMember':
           check(server && !member(uid, sid), 'Already a member.')
@@ -214,6 +251,7 @@ export function administration({
       b.nodeId != null && 'Node ' + b.nodeId,
       op === 'nodeAdd' && b.host,
       op === 'create' && b.username,
+      extraTarget,
     ]
       .filter(Boolean)
       .join(' · ')

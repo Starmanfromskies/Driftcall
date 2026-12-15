@@ -1,0 +1,115 @@
+.fg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.fg-pill.fg-compact {
+  padding: 2px 6px;
+  font-size: 10px;
+}
+.fg-pill.fg-locked {
+  color: #ffd98a;
+  background: #ffd98a18;
+  border: 1px solid #ffd98a42;
+}
+.fg-pill.fg-disabled {
+  color: #ffadb0;
+  background: #ff808518;
+  border: 1px solid #ff808540;
+}
+
+.fg-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  margin: 8px 0;
+}
+.fg-notice svg {
+  flex-shrink: 0;
+}
+.fg-notice.fg-locked {
+  color: #ffe3a8;
+  background: #ffd98a14;
+  border: 1px solid #ffd98a38;
+}
+.fg-notice.fg-disabled {
+  color: #ffb8bb;
+  background: #ff808514;
+  border: 1px solid #ff808538;
+}
+
+.fg-block {
+  position: relative;
+  border-radius: 12px;
+}
+.fg-block > .fg-inert {
+  opacity: 0.42;
+  pointer-events: none;
+  user-select: none;
+  filter: grayscale(0.28);
+}
+.fg-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: inherit;
+  background: #101218c8;
+  backdrop-filter: blur(2px);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+}
+.fg-state-locked > .fg-overlay {
+  color: #ffe2a4;
+  border: 1px solid #ffd98a38;
+}
+.fg-state-disabled > .fg-overlay {
+  color: #ffb4b8;
+  border: 1px solid #ff808538;
+}
+
+.fg-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fg-inline > .fg-inert {
+  opacity: 0.48;
+  pointer-events: none;
+  user-select: none;
+  flex: 1;
+}
+
+.fg-lock-corner {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #171922e6;
+  color: #ffd98a;
+  border: 1px solid #ffd98a55;
+  pointer-events: none;
+}
+.fg-lock-corner.fg-unavailable {
+  color: #ff9fa3;
+  border-color: #ff808555;
+}

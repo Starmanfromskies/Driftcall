@@ -6,14 +6,16 @@ Deploy this server before distributing the 1.0.7 client. Older clients keep work
 
 ```ts
 type Look = Partial<Record<'displayName'|'status'|'bio'|'pronouns'|'avatar'|'banner'|'background'|'accent'|'color'|'nameStyle'|'decoration'|'effect'|'scene',string>>
-type User = Look & {id:number, username:string, displayName:string, status:string, vip:boolean, joined?:number, online:boolean, voiceId:number|null, streaming:boolean, muted:boolean, deafened:boolean}
+type RoleBadge = {id:string, name:string, badgeStyle:string, badgeEmoji:string, badgeText:string, badgePlacement:'hidden'|'profile'|'everywhere', badgeSize:'compact'|'standard'|'prominent'}
+type FeatureState = 'enabled'|'locked'|'disabled'|'hidden'
+type User = Look & {id:number, username:string, displayName:string, status:string, vip:boolean, role?:RoleBadge|null, joined?:number, online:boolean, voiceId:number|null, streaming:boolean, muted:boolean, deafened:boolean}
 type Role = 'owner'|'admin'|'member'
 type StreamQuality = {height:720|1080|1440|2160, fps:30|60, mbps:2|4|6|8|12|16|24|32|48|64, priority:'motion'|'detail'}
 type Quality = {audioBitrate:number, stream:StreamQuality|null}
 type Channel = {id:number, name:string, type:'text'|'voice'|'dm', topic?:string, audioBitrate?:number, usesServerBitrate?:boolean}
 type Server = {id:number,protected?:boolean,name:string,invite:string,quality:Quality,channels:Channel[],members:{userId:number,role:Role,look?:Look}[],boosts:number[]}
 type Message = {id:number,channelId:number,userId:number,text:string,createdAt:number,editedAt:number|null,pinned:boolean,replyTo:number|null,reactions:{emoji:string,userIds:number[]}[],file:{name:string,size:number}|null}
-type State = {me:number,ownerId:number,canShare:boolean,passes:{userId:number,expires:number}[],passUntil?:number,users:User[],servers:Server[],dms:{userId:number,channelId:number,readOnly?:boolean}[],friends:number[],incoming:number[],outgoing:number[],blocked:number[]}
+type State = {me:number,ownerId:number,canShare:boolean,features?:Record<string,FeatureState>,passes:{userId:number,expires:number}[],passUntil?:number,users:User[],servers:Server[],dms:{userId:number,channelId:number,readOnly?:boolean}[],friends:number[],incoming:number[],outgoing:number[],blocked:number[]}
 ```
 
 `blocked` lists the users you blocked, in ascending ID order. Servers older than 1.0.7 omit it, so a client should treat a missing list as no blocking support.
@@ -104,3 +106,13 @@ Client sends {type:"typing",channelId} per typing burst or {type:"voice",channel
 An authenticated WebSocket with `voiceActions: true` in its auth frame can receive targeted voice requests. POST inviteVoice with userId and channelId to invite another online member of the same server. POST moveVoice with the additional source channel ID in from. The target must still be in that source on the same server. Both operations require a voice destination, enforce blocks and are rate limited. The owner can move admins and members. Admins can move members. The move event goes only to the matching active source session. A recipient checks the source again before requesting a fresh voice token. No token is sent to the requester. Invitations require an explicit join.
 
 A game frame contains type game, a title in name and previous elapsed seconds in total. Send an empty name to clear. Presence is scoped to the socket and the normal visible user list. Blocked peers receive no game or lastSeen. The game fields are client-reported. A disconnect removes activity. The additive SQLite user_activity table stores lastSeen in Unix milliseconds. No archive or process list is stored on the server.
+
+## Application roles, badges and feature flags (APP control)
+
+The canonical feature catalog, 7 default roles (`founder`, `co-founder`, `vip`, `pro`, `plus`, `beta-tester`, `user`), and 20 animated badge styles live in [features.mjs](features.mjs) and are persisted by [entitlements.mjs](entitlements.mjs) in `app_roles`, `user_roles`, and `user_feature_overrides`.
+
+- Newly registered accounts without an assigned role resolve to the default `user` role. The first community owner defaults to `founder`, and legacy permanent VIP accounts resolve to `vip`.
+- Each feature resolves to one of four states: `enabled`, `locked`, `disabled`, or `hidden`.
+- `POST /api/state` returns `features` for the current user and public `role` badge display metadata on each user in `users`.
+- `POST /api/admin` adds APP operations: `roleCreate`, `roleUpdate`, `roleDelete` (reassigns affected accounts back to `user`), `roleRestoreDefaults`, `userRole`, `userFeatureOverride`, and `userFeatureReset`. All changes log to `admin_log` and broadcast a live WebSocket `state` refresh.
+- Any API call attempting a `locked`, `disabled`, or `hidden` feature returns HTTP 403 (`"This feature is currently unavailable."` when `disabled`, or `"<Feature> is locked for your role."` when `locked` or `hidden`).

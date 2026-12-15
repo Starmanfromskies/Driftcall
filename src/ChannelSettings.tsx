@@ -1,6 +1,7 @@
 import { Settings2, Trash2, Hash, Volume2 } from 'lucide-react'
 import type { Channel, Server } from './model'
 import { voiceRates } from './ServerSettings'
+import { FeatureNotice, optionLabel, useFeature } from './FeatureGate'
 
 export function ChannelSettings({
   edited,
@@ -24,6 +25,8 @@ export function ChannelSettings({
   audioSettings: () => void
 }) {
   const lastText = edited.type === 'text' && server.channels.filter((c) => c.type === 'text').length < 2
+  const highVoiceState = useFeature('audio.highBitrate')
+  const currentRate = edited.usesServerBitrate ? 0 : edited.audioBitrate || 64
   return (
     <>
       {confirming && (
@@ -81,19 +84,22 @@ export function ChannelSettings({
             <>
               <label>
                 Voice bitrate
-                <select
-                  name="audioBitrate"
-                  disabled={!manager}
-                  defaultValue={edited.usesServerBitrate ? 0 : edited.audioBitrate || 64}
-                >
+                <select name="audioBitrate" disabled={!manager} defaultValue={currentRate}>
                   <option value={0}>Server default · {server.quality?.audioBitrate ?? 64} kbps</option>
-                  {voiceRates(server).map((rate) => (
-                    <option key={rate} value={rate}>
-                      {rate} kbps
-                    </option>
-                  ))}
+                  {voiceRates(server).map((rate) => {
+                    const st = rate > 96 ? highVoiceState : 'enabled'
+                    if (st === 'hidden' && rate !== currentRate) return null
+                    return (
+                      <option key={rate} value={rate} disabled={st !== 'enabled' && rate !== currentRate}>
+                        {optionLabel(rate + ' kbps', st)}
+                      </option>
+                    )
+                  })}
                 </select>
               </label>
+              {highVoiceState !== 'enabled' && highVoiceState !== 'hidden' && (
+                <FeatureNotice state={highVoiceState} label="High voice bitrate (128–256 kbps)" />
+              )}
               <p>Higher bitrates use more data for clearer voice.</p>
             </>
           ) : (

@@ -1,6 +1,7 @@
 import { Activity } from './activity'
 import { useState, useRef, useEffect, type ReactNode, type CSSProperties } from 'react'
 import {
+  Ban,
   CalendarDays,
   Camera,
   Check,
@@ -10,6 +11,7 @@ import {
   Globe2,
   ImagePlus,
   LoaderCircle,
+  LockKeyhole,
   Palette,
   PenLine,
   Sparkles,
@@ -21,6 +23,9 @@ import { Avatar, DisplayName, lightColor, Picture } from './Avatar'
 import { SceneOptions, FrameOptions, EffectOptions } from './ProfileGallery'
 import { uploadPicture } from './pictures'
 import { ProfileBanner, themes } from './ProfileArt'
+import { RoleBadge } from './RoleBadge'
+import { FeatureGuard, FeatureNotice, optionLabel, useFeature } from './FeatureGate'
+import { featureMessage } from '../server/features.mjs'
 import './profile.css'
 
 type Scope = 'global' | 'server'
@@ -51,9 +56,15 @@ const tabs = [
   ['Frames', CircleDashed],
   ['Effects', Sparkles],
 ] as const
-async function readPhoto(file: File) {
+async function readPhoto(
+  file: File,
+  allowGif: boolean,
+  gifState: 'enabled' | 'locked' | 'disabled' | 'hidden',
+) {
   const maxBytes = 8 * 1024 * 1024
   if (file.size > maxBytes) throw Error('Choose an image up to 8 MB.')
+  if (file.type === 'image/gif' && !allowGif)
+    throw Error(featureMessage(gifState, 'Animated GIF profile media'))
   if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type))
     throw Error('Choose a PNG, JPG, WebP or GIF.')
   const src = await new Promise<string>((resolve, reject) => {
@@ -145,10 +156,14 @@ function ProfileCard({
                 title={user.online ? 'Online' : 'Offline'}
               />
             </div>
-            {user.vip && (
-              <span className="pc-vip" title="Special profile effects enabled">
-                <Gem size={14} /> VIP
-              </span>
+            {user.role ? (
+              <RoleBadge role={user.role} />
+            ) : (
+              user.vip && (
+                <span className="pc-vip" title="Special profile effects enabled">
+                  <Gem size={14} /> VIP
+                </span>
+              )
             )}
             {edit && (
               <button className="pc-edit" type="button" onClick={edit}>
@@ -212,62 +227,116 @@ function Artwork({
   change: (updates: Look) => void
   pick: (key: ImageKey) => void
 }) {
+  const avatarState = useFeature('profile.avatar')
+  const bannerState = useFeature('profile.banner')
+  const backgroundState = useFeature('profile.background')
+  const gifState = useFeature('profile.animatedMedia')
+  const scenesState = useFeature('profile.scenes')
+  const colorsState = useFeature('profile.colors')
+  const shotStates: Record<ImageKey, 'enabled' | 'locked' | 'disabled' | 'hidden'> = {
+    avatar: avatarState,
+    banner: bannerState,
+    background: backgroundState,
+  }
+  const visibleShots = shots.filter(([key]) => shotStates[key] !== 'hidden')
   const accent = look.accent || themes[0][1]
   const color = look.color || themes[0][2]
   return (
     <>
-      <h3>Profile images</h3>
-      <div className="pc-image-grid">
-        {shots.map(([key, label, shape]) => (
-          <div className="pc-upload" key={key}>
-            <button type="button" aria-label={'Upload ' + key} onClick={() => pick(key)}>
-              <div>
-                {look[key] ? <Picture picture={look[key]} className="pc-image" /> : <ImagePlus size={19} />}
-              </div>
-              <strong>{label}</strong>
-              <small>{look[key] ? 'Replace' : shape}</small>
-            </button>
-            {look[key] && (
-              <button
-                type="button"
-                aria-label={'Remove ' + key}
-                title={'Remove ' + key}
-                onClick={() => change({ [key]: '' })}
-              >
-                <X size={14} />
-              </button>
-            )}
+      {visibleShots.length > 0 && (
+        <>
+          <h3>Profile images</h3>
+          <div className="pc-image-grid">
+            {visibleShots.map(([key, label, shape]) => {
+              const st = shotStates[key]
+              const blocked = st !== 'enabled'
+              return (
+                <div className="pc-upload" key={key}>
+                  <button
+                    type="button"
+                    aria-label={'Upload ' + key}
+                    disabled={blocked}
+                    title={blocked ? featureMessage(st, label) : undefined}
+                    onClick={() => pick(key)}
+                  >
+                    <div>
+                      {look[key] ? (
+                        <Picture picture={look[key]} className="pc-image" />
+                      ) : st === 'locked' ? (
+                        <LockKeyhole size={19} />
+                      ) : st === 'disabled' ? (
+                        <Ban size={19} />
+                      ) : (
+                        <ImagePlus size={19} />
+                      )}
+                    </div>
+                    <strong>{label}</strong>
+                    <small>
+                      {st === 'locked'
+                        ? 'Locked'
+                        : st === 'disabled'
+                          ? 'Unavailable'
+                          : look[key]
+                            ? 'Replace'
+                            : shape}
+                    </small>
+                  </button>
+                  {look[key] && (
+                    <button
+                      type="button"
+                      aria-label={'Remove ' + key}
+                      title={'Remove ' + key}
+                      onClick={() => change({ [key]: '' })}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
           </div>
-        ))}
-      </div>
-      <p className="pc-help">Use PNG, JPG, WebP or animated GIF, up to 8 MB each.</p>
-      <SceneOptions look={look} change={change} />
-      <h3>Color themes</h3>
-      <div className="pc-palettes">
-        {themes.map(([title, a, c]) => (
-          <button
-            type="button"
-            key={title}
-            aria-label={title}
-            title={title}
-            aria-pressed={a === accent && c === color}
-            onClick={() => change({ accent: a, color: c })}
-            style={{ background: 'linear-gradient(125deg,' + c + ' 49%,' + a + ' 50%)' }}
-          >
-            {a === accent && c === color && <Check size={16} strokeWidth={3} />}
-          </button>
-        ))}
-      </div>
-      <div className="pc-pair">
-        <label>
-          <input type="color" value={accent} onChange={(e) => change({ accent: e.currentTarget.value })} />
-          Accent
-        </label>
-        <label>
-          <input type="color" value={color} onChange={(e) => change({ color: e.currentTarget.value })} />
-          Base
-        </label>
-      </div>
+          {visibleShots.some(([k]) => shotStates[k] === 'disabled') && <FeatureNotice state="disabled" />}
+          <p className="pc-help">
+            {gifState === 'enabled'
+              ? 'Use PNG, JPG, WebP or animated GIF, up to 8 MB each.'
+              : 'Use PNG, JPG or WebP, up to 8 MB each.'}
+          </p>
+          {gifState !== 'enabled' && gifState !== 'hidden' && (
+            <FeatureNotice state={gifState} label="Animated GIF profile media" />
+          )}
+        </>
+      )}
+      <FeatureGuard state={scenesState} label="Animated banner scenes">
+        <SceneOptions look={look} change={change} />
+      </FeatureGuard>
+      <FeatureGuard state={colorsState} label="Profile color themes">
+        <h3>Color themes</h3>
+        <div className="pc-palettes">
+          {themes.map(([title, a, c]) => (
+            <button
+              type="button"
+              key={title}
+              aria-label={title}
+              title={title}
+              aria-pressed={a === accent && c === color}
+              onClick={() => change({ accent: a, color: c })}
+              style={{ background: 'linear-gradient(125deg,' + c + ' 49%,' + a + ' 50%)' }}
+            >
+              {a === accent && c === color && <Check size={16} strokeWidth={3} />}
+            </button>
+          ))}
+        </div>
+        <div className="pc-pair">
+          <label>
+            <input type="color" value={accent} onChange={(e) => change({ accent: e.currentTarget.value })} />
+            Accent
+          </label>
+          <label>
+            <input type="color" value={color} onChange={(e) => change({ color: e.currentTarget.value })} />
+            Base
+          </label>
+        </div>
+      </FeatureGuard>
     </>
   )
 }
@@ -294,6 +363,25 @@ export default function Profile({
   const [drafts, setDrafts] = useState<Partial<Record<Scope, Look>>>({})
   const [edit, editing] = useState(own && !!startEditing)
   const [tab, go] = useState<(typeof tabs)[number][0]>('Details')
+  const avatarState = useFeature('profile.avatar')
+  const gifState = useFeature('profile.animatedMedia')
+  const serverProfileState = useFeature('profile.serverProfiles')
+  const bioState = useFeature('profile.bioAndPronouns')
+  const framesState = useFeature('profile.frames')
+  const effectsState = useFeature('profile.effects')
+  const nameStylesState = useFeature('profile.nameStyles')
+  const bannerState = useFeature('profile.banner')
+  const backgroundState = useFeature('profile.background')
+  const scenesState = useFeature('profile.scenes')
+  const colorsState = useFeature('profile.colors')
+  const visibleTabs = tabs.filter(([name]) => {
+    if (name === 'Artwork')
+      return [avatarState, bannerState, backgroundState, scenesState, colorsState].some((s) => s !== 'hidden')
+    if (name === 'Frames') return framesState !== 'hidden'
+    if (name === 'Effects') return effectsState !== 'hidden' || nameStylesState !== 'hidden'
+    return true
+  })
+  const activeTab = visibleTabs.some(([name]) => name === tab) ? tab : 'Details'
   const look = drafts[scope] ?? presentation(user)
   const preview = { ...user, ...look, displayName: look.displayName?.trim() || user.username }
   useEffect(() => {
@@ -339,24 +427,27 @@ export default function Profile({
     editing(false)
     go('Details')
   }
-  const scopePicker = serverName ? (
-    <label className="pc-scope">
-      <Globe2 size={15} />
-      <select
-        aria-label="Profile scope"
-        disabled={busy}
-        value={scope}
-        onChange={(e) => {
-          warn('')
-          onScope(e.currentTarget.value as Scope)
-        }}
-      >
-        <option value="global">Global profile</option>
-        <option value="server">{serverName}</option>
-      </select>
-      <ChevronDown size={14} />
-    </label>
-  ) : null
+  const scopePicker =
+    serverName && (!edit || serverProfileState !== 'hidden') ? (
+      <label className="pc-scope">
+        <Globe2 size={15} />
+        <select
+          aria-label="Profile scope"
+          disabled={busy}
+          value={scope}
+          onChange={(e) => {
+            warn('')
+            onScope(e.currentTarget.value as Scope)
+          }}
+        >
+          <option value="global">Global profile</option>
+          <option value="server" disabled={edit && serverProfileState !== 'enabled'}>
+            {edit ? optionLabel(serverName, serverProfileState) : serverName}
+          </option>
+        </select>
+        <ChevronDown size={14} />
+      </label>
+    ) : null
   const close = (
     <button className="pc-close" type="button" onClick={onClose} disabled={busy} aria-label="Close profile">
       <X size={18} />
@@ -424,26 +515,45 @@ export default function Profile({
           </aside>
           <div className="pc-settings">
             <nav aria-label="Profile options">
-              {tabs.map(([name, Icon]) => (
-                <button key={name} type="button" aria-pressed={tab === name} onClick={() => go(name)}>
-                  <Icon size={15} />
-                  {name}
-                </button>
-              ))}
+              {visibleTabs.map(([name, Icon]) => {
+                const locked =
+                  (name === 'Frames' && framesState === 'locked') ||
+                  (name === 'Effects' && effectsState === 'locked' && nameStylesState === 'locked')
+                return (
+                  <button key={name} type="button" aria-pressed={activeTab === name} onClick={() => go(name)}>
+                    {locked ? <LockKeyhole size={14} /> : <Icon size={15} />}
+                    {name}
+                  </button>
+                )
+              })}
             </nav>
-            <fieldset disabled={busy} key={scope + tab}>
-              {tab === 'Details' && (
+            <fieldset disabled={busy} key={scope + activeTab}>
+              {activeTab === 'Details' && (
                 <>
                   <div className="pc-details">
-                    <button
-                      className="pc-edit-photo"
-                      type="button"
-                      aria-label="Upload avatar"
-                      onClick={() => pick('avatar')}
-                    >
-                      <Avatar user={preview} size={52} />
-                      <Camera size={19} />
-                    </button>
+                    {avatarState !== 'hidden' && (
+                      <button
+                        className="pc-edit-photo"
+                        type="button"
+                        aria-label="Upload avatar"
+                        disabled={avatarState !== 'enabled'}
+                        title={
+                          avatarState !== 'enabled'
+                            ? featureMessage(avatarState, 'Custom avatar upload')
+                            : undefined
+                        }
+                        onClick={() => pick('avatar')}
+                      >
+                        <Avatar user={preview} size={52} />
+                        {avatarState === 'locked' ? (
+                          <LockKeyhole size={19} />
+                        ) : avatarState === 'disabled' ? (
+                          <Ban size={19} />
+                        ) : (
+                          <Camera size={19} />
+                        )}
+                      </button>
+                    )}
                     <label>
                       Display name
                       <input
@@ -455,53 +565,66 @@ export default function Profile({
                       />
                     </label>
                   </div>
-                  <label>
-                    Pronouns
-                    <input
-                      name="pronouns"
-                      maxLength={40}
-                      placeholder="How should people refer to you?"
-                      value={look.pronouns || ''}
-                      onChange={(e) => change({ pronouns: e.currentTarget.value })}
-                    />
-                  </label>
-                  <label>
-                    Custom status
-                    <input
-                      name="status"
-                      maxLength={100}
-                      placeholder="What are you up to?"
-                      value={look.status || ''}
-                      onChange={(e) => change({ status: e.currentTarget.value })}
-                    />
-                  </label>
-                  <label>
-                    About me
-                    <span className="pc-length">{look.bio?.length || 0} / 320</span>
-                    <textarea
-                      name="bio"
-                      maxLength={320}
-                      placeholder="Tell friends a little about yourself"
-                      value={look.bio || ''}
-                      onChange={(e) => change({ bio: e.currentTarget.value })}
-                    />
-                  </label>
+                  <FeatureGuard state={bioState} label="Bio, pronouns and custom status">
+                    <label>
+                      Pronouns
+                      <input
+                        name="pronouns"
+                        maxLength={40}
+                        placeholder="How should people refer to you?"
+                        value={look.pronouns || ''}
+                        onChange={(e) => change({ pronouns: e.currentTarget.value })}
+                      />
+                    </label>
+                    <label>
+                      Custom status
+                      <input
+                        name="status"
+                        maxLength={100}
+                        placeholder="What are you up to?"
+                        value={look.status || ''}
+                        onChange={(e) => change({ status: e.currentTarget.value })}
+                      />
+                    </label>
+                    <label>
+                      About me
+                      <span className="pc-length">{look.bio?.length || 0} / 320</span>
+                      <textarea
+                        name="bio"
+                        maxLength={320}
+                        placeholder="Tell friends a little about yourself"
+                        value={look.bio || ''}
+                        onChange={(e) => change({ bio: e.currentTarget.value })}
+                      />
+                    </label>
+                  </FeatureGuard>
                 </>
               )}
-              {tab === 'Artwork' && <Artwork look={look} change={change} pick={pick} />}
-              {tab === 'Frames' && <FrameOptions user={preview} change={change} />}
-              {tab === 'Effects' && <EffectOptions user={preview} change={change} />}
+              {activeTab === 'Artwork' && <Artwork look={look} change={change} pick={pick} />}
+              {activeTab === 'Frames' && (
+                <FeatureGuard state={framesState} label="Avatar frames">
+                  <FrameOptions user={preview} change={change} />
+                </FeatureGuard>
+              )}
+              {activeTab === 'Effects' && <EffectOptions user={preview} change={change} />}
             </fieldset>
             <input
               ref={file}
               type="file"
               hidden
-              accept="image/png,image/jpeg,image/gif,image/webp"
+              accept={
+                gifState === 'enabled'
+                  ? 'image/png,image/jpeg,image/gif,image/webp'
+                  : 'image/png,image/jpeg,image/webp'
+              }
               onChange={(e) => {
                 const selected = e.currentTarget.files?.[0]
                 e.currentTarget.value = ''
                 const field = key.current
-                if (selected) void run(async () => change({ [field]: await readPhoto(selected) }))
+                if (selected)
+                  void run(async () =>
+                    change({ [field]: await readPhoto(selected, gifState === 'enabled', gifState) }),
+                  )
               }}
             />
           </div>

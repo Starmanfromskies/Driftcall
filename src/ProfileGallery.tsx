@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { Check, Crown } from 'lucide-react'
+import { Ban, Check, Crown, LockKeyhole } from 'lucide-react'
 import { Avatar, DisplayName } from './Avatar'
 import { frameGroups, frames } from './AvatarFrame'
 import { Horizon, ProfileEffect } from './ProfileArt'
@@ -7,6 +7,8 @@ import { Scene, scenes } from './cosmetics/scenes'
 import { effects } from './cosmetics/effects'
 import { nameStyles } from './cosmetics/names'
 import type { Look, User } from './model'
+import { FeatureGuard, useFeature } from './FeatureGate'
+import { featureMessage } from '../server/features.mjs'
 
 type Options = { user: User; change: (updates: Look) => void }
 type Option = { id: string; label: string; group: string; vip?: boolean }
@@ -100,39 +102,64 @@ const frameOptions = frameGroups.flatMap(({ title, ids }) =>
 )
 
 export function FrameOptions({ user, change }: Options) {
-  const { chips, items } = useCollection('Frame', frameOptions, user.decoration)
+  const vipState = useFeature('profile.vipCosmetics', user.vip ? 'enabled' : 'locked')
+  const visibleFrames = frameOptions.filter((item) => !(item.vip && vipState === 'hidden'))
+  const { chips, items } = useCollection('Frame', visibleFrames, user.decoration)
   return (
     <>
       <CollectionTitle
         label="Avatar frames"
-        count={frames.length}
+        count={visibleFrames.length}
         reset="Remove frame"
         disabled={!user.decoration}
         clear={() => change({ decoration: '' })}
       />
       {chips}
       <div className="pc-frame-grid">
-        {items.map(({ id, label, tone, vip }) => (
-          <button
-            key={id}
-            type="button"
-            style={{ '--pc-swatch': tone } as CSSProperties}
-            aria-label={label}
-            title={vip && !user.vip ? 'VIP frame' : label}
-            aria-pressed={user.decoration === id}
-            disabled={vip && !user.vip}
-            onClick={() => change({ decoration: id })}
-          >
-            <Avatar size={46} user={{ ...user, decoration: id, vip: true }} />
-            {user.decoration === id ? <Check size={13} /> : vip && <Crown size={12} />}
-            {label}
-          </button>
-        ))}
+        {items.map(({ id, label, tone, vip }) => {
+          const blocked = !!vip && vipState !== 'enabled'
+          return (
+            <button
+              key={id}
+              type="button"
+              style={{ '--pc-swatch': tone } as CSSProperties}
+              aria-label={label}
+              title={blocked ? featureMessage(vipState, label) : label}
+              aria-pressed={user.decoration === id}
+              disabled={blocked}
+              onClick={() => change({ decoration: id })}
+            >
+              <Avatar size={46} user={{ ...user, decoration: id, vip: true }} />
+              {user.decoration === id ? (
+                <Check size={13} />
+              ) : blocked ? (
+                vipState === 'disabled' ? (
+                  <Ban size={12} />
+                ) : (
+                  <LockKeyhole size={12} />
+                )
+              ) : (
+                vip && <Crown size={12} />
+              )}
+              {label}
+            </button>
+          )
+        })}
       </div>
       {items.some((item) => item.vip) && (
         <p className="pc-help pc-special">
-          <Crown size={14} />
-          {user.vip ? 'Royal is unlocked with your VIP badge.' : 'The crowned frame is for VIP members.'}
+          {vipState === 'disabled' ? (
+            <Ban size={14} />
+          ) : vipState === 'locked' ? (
+            <LockKeyhole size={14} />
+          ) : (
+            <Crown size={14} />
+          )}
+          {vipState === 'enabled'
+            ? 'Royal is unlocked for your role.'
+            : vipState === 'disabled'
+              ? 'This feature is currently unavailable.'
+              : 'The crowned frame is locked for your role.'}
         </p>
       )}
     </>
@@ -148,59 +175,91 @@ function StyleOptions({
   field: 'effect' | 'nameStyle'
   options: Option[]
 }) {
+  const vipState = useFeature('profile.vipCosmetics', user.vip ? 'enabled' : 'locked')
   const banner = field === 'effect'
+  const visibleOptions = options.filter((item) => !(item.vip && vipState === 'hidden'))
   const value = user[field] || ''
   const label = banner ? 'Banner effects' : 'Display name'
-  const { chips, items } = useCollection(label, options, value)
+  const { chips, items } = useCollection(label, visibleOptions, value)
   return (
     <>
       <CollectionTitle
         label={label}
-        count={options.length - (banner ? 1 : 0)}
+        count={visibleOptions.length - (banner ? 1 : 0)}
         reset={banner ? 'Remove effect' : 'Use Classic'}
         disabled={!value}
         clear={() => change({ [field]: '' })}
       />
       {chips}
       <div className={banner ? 'pc-picks' : 'pc-names'}>
-        {items.map(({ id, label, vip }) => (
-          <button
-            key={id}
-            type="button"
-            aria-label={label}
-            title={vip && !user.vip ? 'VIP only' : label}
-            aria-pressed={value === id}
-            disabled={vip && !user.vip}
-            onClick={() => change({ [field]: id })}
-          >
-            {banner ? (
-              <>
-                <div className="pc-sample">
-                  <Horizon />
-                  <ProfileEffect effect={id} />
-                </div>
-                {label}
-              </>
-            ) : (
-              <DisplayName user={{ ...user, displayName: label, nameStyle: id, vip: true }} />
-            )}
-            {vip && <Crown size={12} />}
-          </button>
-        ))}
+        {items.map(({ id, label, vip }) => {
+          const blocked = !!vip && vipState !== 'enabled'
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-label={label}
+              title={blocked ? featureMessage(vipState, label) : label}
+              aria-pressed={value === id}
+              disabled={blocked}
+              onClick={() => change({ [field]: id })}
+            >
+              {banner ? (
+                <>
+                  <div className="pc-sample">
+                    <Horizon />
+                    <ProfileEffect effect={id} />
+                  </div>
+                  {label}
+                </>
+              ) : (
+                <DisplayName user={{ ...user, displayName: label, nameStyle: id, vip: true }} />
+              )}
+              {blocked ? (
+                vipState === 'disabled' ? (
+                  <Ban size={12} />
+                ) : (
+                  <LockKeyhole size={12} />
+                )
+              ) : (
+                vip && <Crown size={12} />
+              )}
+            </button>
+          )
+        })}
       </div>
     </>
   )
 }
 
 export function EffectOptions(props: Options) {
+  const effectsState = useFeature('profile.effects')
+  const nameStylesState = useFeature('profile.nameStyles')
+  const vipState = useFeature('profile.vipCosmetics', props.user.vip ? 'enabled' : 'locked')
   return (
     <>
-      <StyleOptions {...props} field="effect" options={effects} />
-      <StyleOptions {...props} field="nameStyle" options={nameStyles} />
-      <p className="pc-help pc-special">
-        <Crown size={14} />
-        {props.user.vip ? 'Your VIP effects are unlocked.' : 'Crowned styles are for VIP members.'}
-      </p>
+      <FeatureGuard state={effectsState} label="Banner effects">
+        <StyleOptions {...props} field="effect" options={effects} />
+      </FeatureGuard>
+      <FeatureGuard state={nameStylesState} label="Display name styles">
+        <StyleOptions {...props} field="nameStyle" options={nameStyles} />
+      </FeatureGuard>
+      {vipState !== 'hidden' && (
+        <p className="pc-help pc-special">
+          {vipState === 'disabled' ? (
+            <Ban size={14} />
+          ) : vipState === 'locked' ? (
+            <LockKeyhole size={14} />
+          ) : (
+            <Crown size={14} />
+          )}
+          {vipState === 'enabled'
+            ? 'Your exclusive crown styles are unlocked.'
+            : vipState === 'disabled'
+              ? 'This feature is currently unavailable.'
+              : 'Crowned styles are locked for your role.'}
+        </p>
+      )}
     </>
   )
 }

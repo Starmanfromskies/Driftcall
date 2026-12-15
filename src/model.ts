@@ -1,3 +1,5 @@
+import type { FeatureMap, RoleBadgeInfo } from '../server/features.mjs'
+
 export type Look = {
   bio?: string
   pronouns?: string
@@ -16,6 +18,7 @@ export type Look = {
 }
 export type User = Look & {
   vip?: boolean
+  role?: RoleBadgeInfo | null
   joined?: number
   id: number
   username: string
@@ -58,6 +61,7 @@ export type Server = {
 }
 export type State = {
   nodes?: MediaNode[]
+  features?: FeatureMap
   me: number
   ownerId: number
   canShare: boolean

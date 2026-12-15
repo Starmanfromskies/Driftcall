@@ -52,6 +52,8 @@ import {
   type Preferences,
 } from './preferences'
 import { ProfileBanner, themes as profileThemes } from './ProfileArt'
+import { RoleBadge } from './RoleBadge'
+import { FeatureGuard } from './FeatureGate'
 import { checkForUpdates, installEndsCall, installUpdate, megabytes, useInCall, useUpdates } from './updates'
 import { VoiceSettingsForm } from './VoiceSettings'
 import './settings.css'
@@ -262,7 +264,9 @@ export default function SettingsPage(props: SettingsPageProps) {
           {section === 'profile' && <ProfileSection me={me} onEditProfile={props.onEditProfile} />}
           {section === 'privacy' && (
             <>
-              <GameSettings id={me.id} current={me.game?.name} />
+              <FeatureGuard feature="app.gameActivity" label="Game activity status">
+                <GameSettings id={me.id} current={me.game?.name} />
+              </FeatureGuard>
               <PrivacySection state={state} refresh={props.refresh} />
             </>
           )}
@@ -412,7 +416,10 @@ function AccountSection({
           <b>
             <DisplayName user={me} />
           </b>
-          <small>@{me.username}</small>
+          <small>
+            @{me.username}
+            <RoleBadge role={me.role} compact />
+          </small>
         </div>
         <button type="button" className="st-button" onClick={onEditProfile}>
           <Pencil size={15} />
@@ -606,6 +613,11 @@ function ProfileSection({ me, onEditProfile }: { me: User; onEditProfile: () => 
           <b className="st-profile-name">
             <DisplayName user={me} />
           </b>
+          {me.role && (
+            <div style={{ margin: '4px 0 2px' }}>
+              <RoleBadge role={me.role} />
+            </div>
+          )}
           <small>
             @{me.username}
             {me.pronouns?.trim() ? ' · ' + me.pronouns.trim() : ''}

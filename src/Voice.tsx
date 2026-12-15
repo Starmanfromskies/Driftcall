@@ -12,6 +12,7 @@ import {
   type RemoteVideoTrack,
 } from 'livekit-client'
 import {
+  Ban,
   Camera,
   CameraOff,
   Check,
@@ -19,6 +20,7 @@ import {
   Headphones,
   HeadphoneOff,
   LayoutGrid,
+  LockKeyhole,
   Maximize,
   Mic,
   MicOff,
@@ -45,7 +47,9 @@ import Soundboard from './Soundboard'
 import { setCameraBackground } from './cameraBackground'
 import { Avatar, DisplayName } from './Avatar'
 import type { User, StreamQuality } from './model'
-import { StreamQualityFields } from './StreamQualityFields'
+import { StreamQualityFields, clampStreamQuality, streamPresetState } from './StreamQualityFields'
+import { FeatureBadge, useFeature, useFeatures } from './FeatureGate'
+import { featureMessage } from '../server/features.mjs'
 import { motionController, sameStream, screenEncoding, streamPresets, streamValues } from './streamQuality'
 import {
   talkKey,
@@ -345,9 +349,15 @@ function Picker({
   share: (source: Source, prefs: Preferences, temporary: boolean) => Promise<void>
 }) {
   // Snapshot the initial defaults so a server edit never replaces an open selection.
+  const features = useFeatures()
+  const systemAudioState = useFeature('stream.systemAudio')
   const [serverStream] = useState(initialStream)
-  const [prefs, setPrefs] = useState(() => ({ ...values, ...serverStream }))
-  const matchesServer = !!serverStream && sameStream(serverStream, prefs)
+  const [prefs, setPrefs] = useState(() => ({
+    ...values,
+    ...clampStreamQuality({ ...values, ...serverStream }, features),
+    systemAudio: systemAudioState === 'enabled' ? values.systemAudio : false,
+  }))
+  const matchesServer = !!serverStream && sameStream(clampStreamQuality(serverStream, features), prefs)
   const [sources, setSources] = useState<Source[] | null>(null)
   const [selection, select] = useState<Source>()
   const [windows, showWindows] = useState(true)
@@ -468,21 +478,29 @@ function Picker({
           </div>
         )}
         <div className="vc-segment vc-presets" role="group" aria-label="Stream presets">
-          {Object.entries(streamPresets).map(([name, value]) => (
-            <button
-              key={name}
-              type="button"
-              disabled={pending}
-              aria-pressed={sameStream(value, prefs)}
-              className={sameStream(value, prefs) ? 'active' : ''}
-              onClick={() => setPrefs({ ...prefs, ...value })}
-            >
-              {name}
-              <small>
-                {value.height}p · {value.fps} FPS
-              </small>
-            </button>
-          ))}
+          {Object.entries(streamPresets).map(([name, value]) => {
+            const pst = streamPresetState(features, value)
+            if (pst === 'hidden') return null
+            const blocked = pst !== 'enabled'
+            return (
+              <button
+                key={name}
+                type="button"
+                disabled={pending || blocked}
+                title={blocked ? featureMessage(pst, name) : undefined}
+                aria-pressed={sameStream(value, prefs)}
+                className={sameStream(value, prefs) ? 'active' : ''}
+                onClick={() => setPrefs({ ...prefs, ...value })}
+              >
+                {pst === 'locked' && <LockKeyhole size={12} />}
+                {pst === 'disabled' && <Ban size={12} />}
+                {name}
+                <small>
+                  {value.height}p · {value.fps} FPS
+                </small>
+              </button>
+            )
+          })}
         </div>
         <StreamQualityFields
           disabled={pending}
@@ -492,15 +510,18 @@ function Picker({
         {window.drift.platform === 'linux' ? (
           <p className="vc-help">Screen sharing on Linux sends video only.</p>
         ) : (
-          <label className="vc-check">
-            <input
-              type="checkbox"
-              disabled={pending}
-              checked={prefs.systemAudio}
-              onChange={(e) => setPrefs({ ...prefs, systemAudio: e.target.checked })}
-            />{' '}
-            Share system audio from all apps
-          </label>
+          systemAudioState !== 'hidden' && (
+            <label className="vc-check">
+              <input
+                type="checkbox"
+                disabled={pending || systemAudioState !== 'enabled'}
+                checked={systemAudioState === 'enabled' && prefs.systemAudio}
+                onChange={(e) => setPrefs({ ...prefs, systemAudio: e.target.checked })}
+              />{' '}
+              Share system audio from all apps
+              <FeatureBadge state={systemAudioState} compact />
+            </label>
+          )
         )}
         <p className="vc-help">
           {prefs.systemAudio
@@ -550,6 +571,35 @@ export default function Voice({
   const [rejoining, setRejoining] = useState(false)
   const [, refresh] = useState(0)
   const [prefs, setPrefs] = useState(getPreferences)
+  const features = useFeatures()
+  const screenShareState = useFeature('stream.screenShare')
+  const systemAudioState = useFeature('stream.systemAudio')
+  const cameraState = useFeature('stream.camera')
+  const cameraBgState = useFeature('stream.cameraBackground')
+  const soundboardState = useFeature('audio.soundboard')
+  const noiseAiState = useFeature('audio.noiseAi')
+  const noiseDfn3State = useFeature('audio.noiseDfn3')
+  const enhanceState = useFeature('audio.listeningEnhancement')
+  const sanitizePrefs = useCallback(
+    (p: Preferences): Preferences => {
+      let noiseMode = p.noiseMode
+      if (noiseMode === 'dfn3' && noiseDfn3State !== 'enabled') {
+        noiseMode = noiseAiState === 'enabled' ? 'rnnoise' : 'system'
+      }
+      if ((noiseMode === 'rnnoise' || noiseMode === 'gtcrn') && noiseAiState !== 'enabled') {
+        noiseMode = 'system'
+      }
+      return {
+        ...p,
+        noiseMode,
+        denoise: noiseMode !== 'off',
+        enhancement: enhanceState === 'enabled' ? p.enhancement : 'off',
+        background: cameraBgState === 'enabled' ? p.background : '',
+      }
+    },
+    [noiseAiState, noiseDfn3State, enhanceState, cameraBgState],
+  )
+  const activePrefs = sanitizePrefs(prefs)
   const [muted, setMuted] = micControl
   const [deafened, setDeafened] = speakerControl
   const [pressed, setPressed] = useState(false)
@@ -791,14 +841,14 @@ export default function Voice({
           // before deciding whether this track needs a new processor.
           await settingsJob.current
           if (cancelled) return
-          if (existing.isMuted) await syncMicMode(existing, prefs)
+          if (existing.isMuted) await syncMicMode(existing, activePrefs)
           if (cancelled) return
-          await setInputVolume(existing, prefs.inputVolume, prefs)
+          await setInputVolume(existing, activePrefs.inputVolume, activePrefs)
           if (cancelled) return
           await existing.unmute()
           return
         }
-        const [track] = await local.createTracks({ audio: micOptions(prefs), video: false })
+        const [track] = await local.createTracks({ audio: micOptions(activePrefs), video: false })
         if (!track) throw new Error('No microphone found.')
         if (cancelled || room.state !== ConnectionState.Connected) {
           track.stop()
@@ -806,7 +856,7 @@ export default function Voice({
         }
         pendingMic.current = track as LocalAudioTrack
         try {
-          await setInputVolume(track as LocalAudioTrack, prefs.inputVolume, prefs)
+          await setInputVolume(track as LocalAudioTrack, activePrefs.inputVolume, activePrefs)
           if (cancelled || room.state !== ConnectionState.Connected) {
             track.stop()
             return
@@ -828,13 +878,14 @@ export default function Voice({
     return () => {
       cancelled = true
     }
-  }, [local, room, enabled, connected, prefs.input, prefs.noiseMode, prefs.inputVolume])
+  }, [local, room, enabled, connected, activePrefs.input, activePrefs.noiseMode, activePrefs.inputVolume])
 
   // Apply step: moves the call's live tracks from `old` to `next`. A microphone or camera that
   // is not running yet starts with the saved values instead. Push to talk and speaker volume
   // follow `prefs` directly.
-  async function applyDevices(old: Preferences, next: Preferences) {
+  async function applyDevices(old: Preferences, nextRaw: Preferences) {
     if (!room) return
+    const next = sanitizePrefs(nextRaw)
     const self = room.localParticipant
     const mic = self.getTrackPublication(Track.Source.Microphone)?.audioTrack
     const webcam = self.getTrackPublication(Track.Source.Camera)?.videoTrack
@@ -903,6 +954,10 @@ export default function Voice({
   }, [rejoining])
   async function toggleCamera() {
     if (!local || !room || cameraBusy) return
+    if (!camera && cameraState !== 'enabled') {
+      setProblem(featureMessage(cameraState, 'Camera video'))
+      return
+    }
     setCameraBusy(true)
     try {
       const current = local.getTrackPublication(Track.Source.Camera)?.videoTrack
@@ -917,7 +972,7 @@ export default function Voice({
       if (!track) throw Error('No camera found.')
       try {
         // Start segmentation before publishing so the first frame uses the selected effect.
-        await setCameraBackground(track as LocalVideoTrack, prefs.background)
+        await setCameraBackground(track as LocalVideoTrack, activePrefs.background)
         if (room.state !== ConnectionState.Connected) {
           track.stop()
           return
@@ -933,10 +988,13 @@ export default function Voice({
       setCameraBusy(false)
     }
   }
-  async function share(source: Source, options: Preferences, temporary: boolean) {
+  async function share(source: Source, rawOptions: Preferences, temporary: boolean) {
     if (!room || !local || !connected) throw new Error('Connect to voice before streaming.')
+    if (screenShareState !== 'enabled') throw new Error(featureMessage(screenShareState, 'Screen sharing'))
+    const options = { ...rawOptions, ...clampStreamQuality(rawOptions, features) }
     const { height, fps } = options
-    const systemAudio = window.drift.platform !== 'linux' && options.systemAudio
+    const systemAudio =
+      window.drift.platform !== 'linux' && systemAudioState === 'enabled' && options.systemAudio
     const width = Math.round((height * 16) / 9)
     setShareBusy(true)
     try {
@@ -980,6 +1038,10 @@ export default function Voice({
   const toggleShare = useCallback(async () => {
     if (!local || shareBusy) return
     if (!sharing) {
+      if (screenShareState !== 'enabled') {
+        if (screenShareState !== 'hidden') setProblem(featureMessage(screenShareState, 'Screen sharing'))
+        return
+      }
       if (connected) setPanel('picker')
       return
     }
@@ -991,7 +1053,7 @@ export default function Voice({
     } finally {
       setShareBusy(false)
     }
-  }, [local, shareBusy, sharing, connected])
+  }, [local, shareBusy, sharing, connected, screenShareState])
 
   const toggleMute = useCallback(() => {
     if (deafened) {
@@ -1100,7 +1162,7 @@ export default function Voice({
               <Sound
                 key={pub.trackSid}
                 context={(room!.options.webAudioMix as { audioContext: AudioContext }).audioContext}
-                enhancement={pub.source === Track.Source.Microphone ? prefs.enhancement : 'off'}
+                enhancement={pub.source === Track.Source.Microphone ? activePrefs.enhancement : 'off'}
                 track={pub.audioTrack as RemoteAudioTrack}
                 muted={deafened}
                 volume={
@@ -1158,25 +1220,70 @@ export default function Voice({
         >
           {deafened ? <HeadphoneOff /> : <Headphones />}
         </button>
-        <button
-          title={camera ? 'Turn camera off' : 'Turn camera on'}
-          className={camera ? 'on' : ''}
-          disabled={cameraBusy || (!connected && !camera)}
-          onClick={toggleCamera}
-        >
-          {camera ? <Camera /> : <CameraOff />}
-        </button>
-        <button title="Soundboard" disabled={!connected} onClick={() => setPanel('soundboard')}>
-          <Music2 />
-        </button>
-        <button
-          className={sharing ? 'off' : 'share'}
-          disabled={shareBusy || (!connected && !sharing)}
-          onClick={toggleShare}
-        >
-          {sharing ? <ScreenShareOff /> : <MonitorUp />}
-          {sharing ? 'Stop sharing' : 'Share screen'}
-        </button>
+        {cameraState !== 'hidden' && (
+          <button
+            title={
+              cameraState !== 'enabled'
+                ? featureMessage(cameraState, 'Camera video')
+                : camera
+                  ? 'Turn camera off'
+                  : 'Turn camera on'
+            }
+            className={camera ? 'on' : ''}
+            disabled={cameraBusy || (!connected && !camera) || (!camera && cameraState !== 'enabled')}
+            onClick={toggleCamera}
+          >
+            {cameraState === 'locked' && !camera ? (
+              <LockKeyhole />
+            ) : cameraState === 'disabled' && !camera ? (
+              <Ban />
+            ) : camera ? (
+              <Camera />
+            ) : (
+              <CameraOff />
+            )}
+          </button>
+        )}
+        {soundboardState !== 'hidden' && (
+          <button
+            title={
+              soundboardState !== 'enabled' ? featureMessage(soundboardState, 'Soundboard') : 'Soundboard'
+            }
+            disabled={!connected || soundboardState !== 'enabled'}
+            onClick={() => setPanel('soundboard')}
+          >
+            {soundboardState === 'locked' ? (
+              <LockKeyhole />
+            ) : soundboardState === 'disabled' ? (
+              <Ban />
+            ) : (
+              <Music2 />
+            )}
+          </button>
+        )}
+        {screenShareState !== 'hidden' && (
+          <button
+            className={sharing ? 'off' : 'share'}
+            title={
+              !sharing && screenShareState !== 'enabled'
+                ? featureMessage(screenShareState, 'Screen sharing')
+                : undefined
+            }
+            disabled={shareBusy || (!connected && !sharing) || (!sharing && screenShareState !== 'enabled')}
+            onClick={toggleShare}
+          >
+            {!sharing && screenShareState === 'locked' ? (
+              <LockKeyhole />
+            ) : !sharing && screenShareState === 'disabled' ? (
+              <Ban />
+            ) : sharing ? (
+              <ScreenShareOff />
+            ) : (
+              <MonitorUp />
+            )}
+            {sharing ? 'Stop sharing' : screenShareState === 'disabled' ? 'Unavailable' : 'Share screen'}
+          </button>
+        )}
         <button className="end" title="Leave voice" onClick={onLeave}>
           <PhoneOff />
         </button>

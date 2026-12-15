@@ -218,7 +218,10 @@ export function start(config) {
       const userId = ws.session.userId
       const channelId = event?.channelId
       if (event?.type === 'game') {
-        const name = typeof event.name === 'string' ? event.name.trim().slice(0, 100) : ''
+        const name =
+          store.entitlements.allowed(userId, 'app.gameActivity') && typeof event.name === 'string'
+            ? event.name.trim().slice(0, 100)
+            : ''
         if (name && (/[\x00-\x1f\\/]/.test(name) || (ws.game && Date.now() - ws.game.since < 3000))) return
         if (name === (ws.game?.name ?? '')) return
         ws.game = name

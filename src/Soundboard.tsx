@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AudioLines, Headphones, Music2, Trash2, Upload, X } from 'lucide-react'
 import type { Room } from 'livekit-client'
+import { FeatureGuard, useFeature } from './FeatureGate'
 
 // Each built-in cue sends a single index. User clips are mono PCM samples
 // so the receiving client never needs to open a shared file or URL.
@@ -98,6 +99,9 @@ export default function Soundboard({
   onError: (err: string) => void
 }) {
   const me = room.localParticipant.identity
+  const soundboardState = useFeature('audio.soundboard')
+  const customSoundsState = useFeature('audio.customSounds')
+  const allowEntrance = soundboardState === 'enabled' && customSoundsState === 'enabled'
   const key = 'driftcall.entrance.' + me
   const [entrance, select] = useState(() => localStorage.getItem(key) || '')
   const [sounds, setSounds] = useState(factory)
@@ -195,7 +199,7 @@ export default function Soundboard({
       .then((items) => {
         if (!active) return
         setSounds(items)
-        const sound = items.find((c) => c.id === localStorage.getItem(key))
+        const sound = allowEntrance ? items.find((c) => c.id === localStorage.getItem(key)) : undefined
         if (sound) void share(sound).catch(() => onError('Could not send your entrance sound.'))
       })
       .catch(() => {
@@ -284,27 +288,29 @@ export default function Soundboard({
                 e.target.value = ''
               }}
             />
-            <div className="vc-line">
-              <button className="vc-add-sound" disabled={pending} onClick={() => picker.current?.click()}>
-                <Upload />
-                {pending ? 'Saving…' : 'Add sound'}
-              </button>
-              <span className="vc-help">Uses the first {clipSeconds} seconds of your audio file.</span>
-            </div>
-            <label>
-              Entrance sound
-              <select aria-label="Entrance sound" value={entrance} onChange={(e) => choose(e.target.value)}>
-                <option value="">None</option>
-                {sounds.map((clip) => (
-                  <option key={clip.id} value={clip.id}>
-                    {clip.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="vc-help">
-              Everyone hears this when you join a call from this PC, even when your mic is muted.
-            </p>
+            <FeatureGuard state={customSoundsState} label="Custom soundboard and entrance sounds">
+              <div className="vc-line">
+                <button className="vc-add-sound" disabled={pending} onClick={() => picker.current?.click()}>
+                  <Upload />
+                  {pending ? 'Saving…' : 'Add sound'}
+                </button>
+                <span className="vc-help">Uses the first {clipSeconds} seconds of your audio file.</span>
+              </div>
+              <label>
+                Entrance sound
+                <select aria-label="Entrance sound" value={entrance} onChange={(e) => choose(e.target.value)}>
+                  <option value="">None</option>
+                  {sounds.map((clip) => (
+                    <option key={clip.id} value={clip.id}>
+                      {clip.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="vc-help">
+                Everyone hears this when you join a call from this PC, even when your mic is muted.
+              </p>
+            </FeatureGuard>
             {error && (
               <p role="alert" className="vc-error">
                 {error}

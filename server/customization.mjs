@@ -31,15 +31,30 @@ function publicLook(data, vip) {
   return look
 }
 
-export function customization({ db, get, all, run, transaction, id, member, random, text, requireValue }) {
+export function customization({
+  db,
+  get,
+  all,
+  run,
+  transaction,
+  id,
+  member,
+  random,
+  text,
+  requireValue,
+  entitlements,
+}) {
   db.exec(schema)
   const ownerId = () => get("SELECT userId FROM members WHERE role='owner' ORDER BY serverId LIMIT 1")?.userId
   const permanent = (uid) => uid === ownerId() || !!get('SELECT vip FROM people WHERE userId=?', uid)?.vip
   const vip = (uid) =>
-    permanent(uid) || !!get('SELECT 1 FROM passes WHERE userId=? AND expires>?', uid, Date.now())
+    entitlements
+      ? entitlements.allowed(uid, 'profile.vipCosmetics')
+      : permanent(uid) || !!get('SELECT 1 FROM passes WHERE userId=? AND expires>?', uid, Date.now())
   function decorate(me, state) {
     state.ownerId = ownerId()
     state.passes = all('SELECT userId,expires FROM passes WHERE sender=? AND expires>?', me, Date.now())
+    if (entitlements) state.features = entitlements.featuresFor(me)
     const scopes = new Map()
     for (const server of state.servers) {
       server.boosts = all('SELECT userId FROM boosts WHERE serverId=? ORDER BY id', server.id).map(
@@ -59,8 +74,9 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       const meta = get('SELECT joined FROM people WHERE userId=?', u.id)
       if (meta?.joined) u.joined = meta.joined
       u.vip = vip(u.id)
+      if (entitlements) u.role = entitlements.roleBadge(entitlements.userRole(u.id))
       if (u.id === me) {
-        state.canShare = permanent(me)
+        state.canShare = permanent(me) && (!entitlements || entitlements.allowed(me, 'app.friendPasses'))
         state.passUntil = get(
           'SELECT expires FROM passes WHERE userId=? AND expires>?',
           me,
@@ -79,6 +95,14 @@ export function customization({ db, get, all, run, transaction, id, member, rand
     return state
   }
   function upload(me, body) {
+    if (
+      entitlements &&
+      !entitlements.allowed(me, 'profile.avatar') &&
+      !entitlements.allowed(me, 'profile.banner') &&
+      !entitlements.allowed(me, 'profile.background')
+    ) {
+      entitlements.enforce(me, 'profile.avatar')
+    }
     const data = body.data
     requireValue(typeof data === 'string' && data.length <= 11184850, 'Choose an image up to 8 MiB.')
     const match = /^data:image\/(gif|png|jpeg|webp);base64,/i.exec(data)
@@ -86,6 +110,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
     const encoded = data.slice(match[0].length)
     const bytes = Buffer.from(encoded, 'base64')
     const fmt = match[1].toLowerCase()
+    if (entitlements && fmt === 'gif') entitlements.enforce(me, 'profile.animatedMedia')
     const signature = { gif: '47494638', png: '89504e470d0a1a0a', jpeg: 'ffd8ff', webp: '52494646' }[fmt]
     requireValue(
       bytes.length <= 8388608 &&
@@ -144,7 +169,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
     }
     return get('SELECT data FROM pictures WHERE id=?', key)
   }
-  function update(me, body) {
+  function update(me, body, internal = false) {
     // Older clients sent the current serverId even for a global status edit.
     const sid = body.scope === 'server' ? id(body.serverId) : 0
     if (sid) requireValue(member(me, sid), 'Join this server first.', 403)
@@ -152,10 +177,19 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       run('DELETE FROM profiles WHERE userId=? AND serverId=?', me, sid)
       return
     }
+    if (!internal && entitlements && sid) entitlements.enforce(me, 'profile.serverProfiles')
     const look = publicLook(
       get('SELECT data FROM profiles WHERE userId=? AND serverId=?', me, sid)?.data,
       vip(me),
     )
+    const fieldFeature = {
+      bio: 'profile.bioAndPronouns',
+      pronouns: 'profile.bioAndPronouns',
+      decoration: 'profile.frames',
+      nameStyle: 'profile.nameStyles',
+      effect: 'profile.effects',
+      scene: 'profile.scenes',
+    }
     for (const [k, max] of Object.entries({
       bio: 320,
       pronouns: 40,
@@ -166,25 +200,44 @@ export function customization({ db, get, all, run, transaction, id, member, rand
     })) {
       if (body[k] === undefined) continue
       const value = text(body[k], max, 0)
-      requireValue(premium[k] !== value || vip(me), 'This style needs VIP.', 403)
+      if (!internal && value && value !== (look[k] ?? '')) {
+        if (entitlements) {
+          entitlements.enforce(me, fieldFeature[k])
+          if (premium[k] === value) entitlements.enforce(me, 'profile.vipCosmetics')
+        } else {
+          requireValue(premium[k] !== value || vip(me), 'This style needs VIP.', 403)
+        }
+      }
       look[k] = value
     }
     for (const k of ['accent', 'color'])
       if (body[k] !== undefined) {
         requireValue(typeof body[k] === 'string' && /^(#[0-9a-f]{6})?$/i.test(body[k]), 'Invalid color.')
+        if (!internal && entitlements && body[k] && body[k] !== (look[k] ?? '')) {
+          entitlements.enforce(me, 'profile.colors')
+        }
         look[k] = body[k]
       }
     for (const k of media)
       if (body[k] !== undefined) {
         const key = text(body[k], 32, 0)
-        if (key)
-          requireValue(
-            get('SELECT 1 FROM pictures WHERE id=? AND userId=?', key, me),
-            'Upload your own image first.',
-            403,
-          )
+        if (key) {
+          const pic = get('SELECT data FROM pictures WHERE id=? AND userId=?', key, me)
+          requireValue(pic, 'Upload your own image first.', 403)
+          if (!internal && entitlements && key !== (look[k] ?? '')) {
+            entitlements.enforce(me, 'profile.' + k)
+            if (/^data:image\/gif;/i.test(pic.data || '')) entitlements.enforce(me, 'profile.animatedMedia')
+          }
+        }
         look[k] = key
       }
+    if (!internal && entitlements && body.status != null) {
+      const nextStatus = text(body.status, 100, 0)
+      const currentStatus = sid
+        ? (look.status ?? '')
+        : (get('SELECT status FROM users WHERE id=?', me)?.status ?? '')
+      if (nextStatus && nextStatus !== currentStatus) entitlements.enforce(me, 'profile.bioAndPronouns')
+    }
     transaction(() => {
       if (sid) {
         if (body.displayName != null) look.displayName = text(body.displayName)
@@ -224,6 +277,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
         +body.vip,
       )
       run('DELETE FROM passes WHERE userId=?', uid)
+      if (entitlements) entitlements.syncLegacyVip(uid, body.vip)
       if (!body.vip) {
         revokeStyle(uid)
         const guests = all('SELECT userId FROM passes WHERE sender=?', uid)
@@ -240,6 +294,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       revokeStyle(uid)
       return
     }
+    if (entitlements) entitlements.enforce(me, 'app.friendPasses')
     requireValue(
       get('SELECT 1 FROM friends WHERE a=? AND b=? AND sender IS NULL', Math.min(me, uid), Math.max(me, uid)),
       'Choose a friend.',
@@ -252,7 +307,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
     )
     run('INSERT INTO passes VALUES(?,?,?)', me, uid, Date.now() + 14 * day)
   }
-  function boost(me, body) {
+  function boost(me, body, internal = false) {
     const sid = id(body.serverId)
     requireValue(member(me, sid), 'Join this server first.', 403)
     if (body.remove)
@@ -262,6 +317,7 @@ export function customization({ db, get, all, run, transaction, id, member, rand
         sid,
       )
     else {
+      if (!internal && entitlements) entitlements.enforce(me, 'app.boosts')
       requireValue(
         get('SELECT count(*) n FROM boosts WHERE userId=?', me).n < 2,
         'Move one of your two boosts first.',
@@ -269,5 +325,5 @@ export function customization({ db, get, all, run, transaction, id, member, rand
       run('INSERT INTO boosts(serverId,userId) VALUES(?,?)', sid, me)
     }
   }
-  return { decorate, upload, picture, update, grant, pass, boost }
+  return { decorate, upload, picture, update, grant, pass, boost, revokeStyle }
 }

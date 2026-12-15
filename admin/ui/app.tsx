@@ -1,4 +1,5 @@
 import { Connection } from './Connection'
+import { AppControl, NewRoleModal } from './AppControl'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, type FormEvent } from 'react'
 import {
@@ -20,8 +21,17 @@ import {
   Check,
   LockKeyhole,
   ChevronRight,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { Clearwave } from '../../src/Clearwave'
+import { RoleBadge } from '../../src/RoleBadge'
+import {
+  DEFAULT_ROLE_ID,
+  type AppRole,
+  type FeatureKey,
+  type FeatureState,
+  type RoleBadgeInfo,
+} from '../../server/features.mjs'
 import '@fontsource-variable/inter/index.css'
 import './app.css'
 type Data = Record<string, unknown>
@@ -43,6 +53,9 @@ type Account = {
   passUntil?: number
   bytes: number
   voice?: { voiceId: number }
+  roleId?: string
+  role?: RoleBadgeInfo | null
+  featureOverrides?: Partial<Record<FeatureKey, FeatureState>>
 }
 type Group = {
   id: number
@@ -82,11 +95,12 @@ type Dashboard = {
   users: Account[]
   servers: Group[]
   nodes: Machine[]
+  roles?: AppRole[]
   log: { id: number; at: number; actor: number; operation: string; target: string }[]
 }
 const bridge = window.panel
-const pages = ['Accounts', 'Communities', 'Servers', 'Activity']
-const icons = [Users, Layers, Server, History]
+const pages = ['Accounts', 'Communities', 'Servers', 'APP', 'Activity']
+const icons = [Users, Layers, Server, SlidersHorizontal, History]
 const bytes = (v: number) =>
   v == null ? '—' : v >= 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB'
 const date = (v: number) =>
@@ -158,6 +172,7 @@ function App() {
     [update, offer] = useState<{ version: string; size: number }>(),
     [notice, tell] = useState('')
   const [confirm, ask] = useState<{ title: string; body: Data; name: string }>()
+  const [appFocusUser, setAppFocusUser] = useState<number>()
   async function run(name: string, body?: Data, background = false) {
     if (busy) return
     if (!background) {
@@ -214,6 +229,7 @@ function App() {
   function reset(index: number) {
     go(index)
     pick(0)
+    setAppFocusUser(undefined)
     search('')
     show('All')
     fail('')
@@ -253,7 +269,8 @@ function App() {
   )
   const users = data?.users ?? [],
     groups = data?.servers ?? [],
-    nodes = data?.nodes ?? []
+    nodes = data?.nodes ?? [],
+    roles = data?.roles ?? []
   const name = (id: number) => users.find((u) => u.id === id)?.username ?? '#' + id
   const vip = (u: Account) => !!u.vip || u.id === data?.owner
   const list = users.filter(
@@ -294,6 +311,7 @@ function App() {
               @{u.username} · ID {uid}
             </small>
           </div>
+          {u.role && <RoleBadge role={u.role} compact forceShow />}
           {me && <em>Owner</em>}
         </div>
         <div className="facts">
@@ -323,6 +341,37 @@ function App() {
         </form>
         <h3>Access & benefits</h3>
         {u.passUntil && <p>VIP pass until {date(u.passUntil)}</p>}
+        {roles.length > 0 && (
+          <div className="row app-inline-role">
+            <label>
+              App role
+              <select
+                aria-label="Account role"
+                disabled={!!busy}
+                value={u.roleId ?? DEFAULT_ROLE_ID}
+                onChange={(e) => change('userRole', { ...user, roleId: e.target.value })}
+              >
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.badgeEmoji ? r.badgeEmoji + ' ' : ''}
+                    {r.name}
+                    {r.isDefault ? ' (Default)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setAppFocusUser(uid)
+                go(3)
+              }}
+            >
+              <SlidersHorizontal />
+              Manage APP features
+            </button>
+          </div>
+        )}
         <div className="row">
           {!me && (
             <button
@@ -768,7 +817,11 @@ function App() {
                         <b>{a.displayName}</b>
                         <small>@{a.username}</small>
                       </div>
-                      {(vip(a) || a.passUntil) && <em>VIP</em>}
+                      {a.role && a.role.badgePlacement !== 'hidden' ? (
+                        <RoleBadge role={a.role} compact forceShow />
+                      ) : (
+                        (vip(a) || a.passUntil) && <em>VIP</em>
+                      )}
                       <span className={a.online ? 'good' : ''}>
                         {a.suspended ? 'Suspended' : a.online ? '● Online' : 'Offline'}
                       </span>
@@ -803,6 +856,16 @@ function App() {
               </>
             )}
             {page === 3 && (
+              <AppControl
+                roles={roles}
+                users={users}
+                busy={busy}
+                initialUserId={appFocusUser}
+                onAction={(op, b, title) => change(op, b, title)}
+                onOpenNewRole={() => add('New role')}
+              />
+            )}
+            {page === 4 && (
               <section className="log">
                 <h2>Recent changes</h2>
                 {data.log.map((r) => (
@@ -821,7 +884,12 @@ function App() {
       )}
       {overlay && (
         <div className="overlay">
-          <section role="dialog" aria-modal="true" key={modal} className={ssh ? 'ssh' : ''}>
+          <section
+            role="dialog"
+            aria-modal="true"
+            key={modal}
+            className={ssh ? 'ssh' : modal === 'New role' ? 'app-modal' : ''}
+          >
             {ssh ? (
               <Connection
                 boot={upgrade}
@@ -864,6 +932,16 @@ function App() {
                     Confirm
                   </button>
                 </div>
+              </>
+            ) : modal === 'New role' ? (
+              <>
+                <NewRoleModal
+                  roles={roles}
+                  busy={busy}
+                  onCancel={() => open('')}
+                  onCreate={(payload) => change('roleCreate', payload)}
+                />
+                {status}
               </>
             ) : (
               <form

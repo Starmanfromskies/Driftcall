@@ -538,6 +538,44 @@ try {
   )
   assert.deepEqual([scoped.serverId, scoped.scene, scoped.scope], [1, 'circuit', 'server'])
   console.log('VIP locks and separate global and server drafts passed')
+
+  // Verify animated role badges and 4-state (enabled/locked/disabled/hidden) APP feature gates
+  await page.evaluate(() => {
+    window.__harness.state.users[0].role = {
+      id: 'founder',
+      name: 'Founder',
+      badgeStyle: 'royal-crown',
+      badgeEmoji: '👑',
+      badgeText: 'Founder',
+      badgePlacement: 'everywhere',
+      badgeSize: 'prominent',
+    }
+    window.__harness.state.features = {
+      'profile.scenes': 'locked',
+      'profile.colors': 'disabled',
+      'profile.frames': 'hidden',
+      'stream.uhd4k': 'locked',
+      'stream.qhd1440': 'disabled',
+      'stream.fps60': 'hidden',
+    }
+    window.__harness.emit({ type: 'state' })
+  })
+  await $('.pc-view .rb-badge[data-style="royal-crown"]').waitFor()
+  await button('Edit profile').click()
+  assert.equal(await editor.getByRole('button', { name: 'Frames', exact: true }).count(), 0)
+  await choose('Artwork')
+  await editor.getByText('This feature is currently unavailable.').waitFor()
+  await editor.locator('.fg-state-locked').waitFor()
+  await choose('Cancel')
+  await button('Close profile').click()
+  await button('Server settings').click()
+  const resSelect = $('.sq-dialog select').nth(2)
+  assert.match(await resSelect.innerText(), /🔒 4K · 2160p/)
+  assert.match(await resSelect.innerText(), /1440p \(Currently unavailable\)/)
+  const fpsSelect = $('.sq-dialog select').nth(3)
+  assert.doesNotMatch(await fpsSelect.innerText(), /60 FPS/)
+  await page.keyboard.press('Escape')
+  console.log('Animated role badges and 4-state APP feature gates passed')
   await page.goto(url)
   await $('.dc-row').first().waitFor()
   await page.evaluate(async () => {

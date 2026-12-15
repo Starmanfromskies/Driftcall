@@ -2,6 +2,8 @@ import { useState, useEffect, type CSSProperties } from 'react'
 import { Check, Gem, RotateCcw } from 'lucide-react'
 import { lightColor } from './Avatar'
 import type { Server, State } from './model'
+import { isFeatureEnabled, type FeatureMap } from '../server/features.mjs'
+import { FeatureGuard, useFeature } from './FeatureGate'
 import './appearance.css'
 import { iconImage, trayIcons } from './wave'
 const themes = [
@@ -34,7 +36,7 @@ const icons = ['Clearwave', 'Lagoon', 'Violet', 'Glacier', 'Ember', 'Rose']
 const endColor = (i: number) => themes[i ? 1 + (i % 5) : 0][1]
 const images = icons.map((_, i) => (i ? iconImage(themes[i][1], 128, undefined, endColor(i)) : ''))
 const defaultIcon = new URL('../desktop/icon.png', import.meta.url).href
-export function useAppearance() {
+export function useAppearance(features?: Partial<FeatureMap>) {
   const [custom, setCustom] = useState<string>(() =>
     /^#[\da-f]{6},#[\da-f]{6}$/i.test(localStorage.tint || '') ? localStorage.tint : '',
   )
@@ -44,22 +46,28 @@ export function useAppearance() {
   const [icon, selectIcon] = useState(() =>
     icons[Number(localStorage.icon)] ? Number(localStorage.icon) : 0,
   )
+  const allowThemes = isFeatureEnabled(features, 'app.themes')
+  const allowCustom = isFeatureEnabled(features, 'app.customColors')
+  const allowIcon = isFeatureEnabled(features, 'app.customIcon')
   useEffect(() => {
     localStorage.theme = String(theme)
     const root = document.documentElement
     localStorage.tint = custom
-    const [accent, tone] = custom.split(',')
-    root.style.setProperty('--green', custom ? lightColor(accent) : themes[theme][1])
+    const activeTheme = allowThemes ? theme : 0
+    const activeCustom = allowCustom ? custom : ''
+    const [accent, tone] = activeCustom.split(',')
+    root.style.setProperty('--green', activeCustom ? lightColor(accent) : themes[activeTheme][1])
     root.style.setProperty(
       '--tone',
-      custom ? 'color-mix(in srgb,' + tone + ' 40%,#070811)' : themes[theme][2],
+      activeCustom ? 'color-mix(in srgb,' + tone + ' 40%,#070811)' : themes[activeTheme][2],
     )
-    root.toggleAttribute('data-tinted', !!theme || !!custom)
-  }, [theme, custom])
+    root.toggleAttribute('data-tinted', !!activeTheme || !!activeCustom)
+  }, [theme, custom, allowThemes, allowCustom])
   useEffect(() => {
     localStorage.icon = String(icon)
-    void window.drift.icon(images[icon], trayIcons(themes[icon][1], endColor(icon)))
-  }, [icon])
+    const activeIcon = allowIcon ? icon : 0
+    void window.drift.icon(images[activeIcon], trayIcons(themes[activeIcon][1], endColor(activeIcon)))
+  }, [icon, allowIcon])
   return { theme, selectTheme, icon, selectIcon, custom, setCustom }
 }
 // The full appearance section of the settings page, with a live preview of the
@@ -112,87 +120,95 @@ export function AppearancePage({
           </div>
         </div>
       </div>
-      <section className="ap-block" aria-labelledby="ap-theme-title">
-        <header>
-          <h3 id="ap-theme-title">Color theme</h3>
-          <span>{custom ? 'Custom colors' : themes[theme][0]}</span>
-        </header>
-        <div className="ap-themes" role="group" aria-label="Color themes">
-          {themes.map(([name, accent, base], n) => {
-            const chosen = !custom && n === theme
-            return (
-              <button
-                type="button"
-                className="ap-theme"
-                aria-pressed={chosen}
-                key={name}
-                onClick={() => {
-                  setCustom('')
-                  selectTheme(n)
-                }}
-                style={{ '--ap-accent': accent, '--ap-base': base } as CSSProperties}
-              >
-                <span className="ap-mini" aria-hidden>
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span className="ap-name">
-                  {name}
-                  {chosen && <Check size={13} strokeWidth={3} />}
-                </span>
+      <FeatureGuard feature="app.themes" label="App color themes">
+        <section className="ap-block" aria-labelledby="ap-theme-title">
+          <header>
+            <h3 id="ap-theme-title">Color theme</h3>
+            <span>{custom ? 'Custom colors' : themes[theme][0]}</span>
+          </header>
+          <div className="ap-themes" role="group" aria-label="Color themes">
+            {themes.map(([name, accent, base], n) => {
+              const chosen = !custom && n === theme
+              return (
+                <button
+                  type="button"
+                  className="ap-theme"
+                  aria-pressed={chosen}
+                  key={name}
+                  onClick={() => {
+                    setCustom('')
+                    selectTheme(n)
+                  }}
+                  style={{ '--ap-accent': accent, '--ap-base': base } as CSSProperties}
+                >
+                  <span className="ap-mini" aria-hidden>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="ap-name">
+                    {name}
+                    {chosen && <Check size={13} strokeWidth={3} />}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      </FeatureGuard>
+      <FeatureGuard feature="app.customColors" label="Custom app colors">
+        <section className="ap-block" aria-labelledby="ap-custom-title">
+          <header>
+            <h3 id="ap-custom-title">Custom colors</h3>
+            {custom && (
+              <button type="button" className="ap-reset" onClick={() => setCustom('')}>
+                <RotateCcw size={13} />
+                Use {themes[theme][0]} colors
               </button>
-            )
-          })}
-        </div>
-      </section>
-      <section className="ap-block" aria-labelledby="ap-custom-title">
-        <header>
-          <h3 id="ap-custom-title">Custom colors</h3>
-          {custom && (
-            <button type="button" className="ap-reset" onClick={() => setCustom('')}>
-              <RotateCcw size={13} />
-              Use {themes[theme][0]} colors
-            </button>
-          )}
-        </header>
-        <p>Choose your own accent and background tint. Dark accents are lightened so text stays readable.</p>
-        <div className="ap-colors">
-          {['Accent', 'Background tint'].map((name, i) => (
-            <label key={name}>
-              <input
-                type="color"
-                value={colors[i]}
-                onChange={(e) => setCustom(colors.map((v, n) => (n === i ? e.target.value : v)).join(','))}
-              />
-              <span>
-                <b>{name}</b>
-                <small>{colors[i].toUpperCase()}</small>
-              </span>
-            </label>
-          ))}
-        </div>
-      </section>
-      <section className="ap-block" aria-labelledby="ap-icon-title">
-        <header>
-          <h3 id="ap-icon-title">Window and tray icon</h3>
-          <span>{icons[icon]}</span>
-        </header>
-        <div className="ap-icons" role="group" aria-label="Window and tray icons">
-          {icons.map((name, n) => (
-            <button
-              key={name}
-              type="button"
-              className="ap-icon"
-              aria-pressed={icon === n}
-              onClick={() => selectIcon(n)}
-            >
-              <img src={images[n] || defaultIcon} alt="" />
-              <span>{name}</span>
-            </button>
-          ))}
-        </div>
-      </section>
+            )}
+          </header>
+          <p>
+            Choose your own accent and background tint. Dark accents are lightened so text stays readable.
+          </p>
+          <div className="ap-colors">
+            {['Accent', 'Background tint'].map((name, i) => (
+              <label key={name}>
+                <input
+                  type="color"
+                  value={colors[i]}
+                  onChange={(e) => setCustom(colors.map((v, n) => (n === i ? e.target.value : v)).join(','))}
+                />
+                <span>
+                  <b>{name}</b>
+                  <small>{colors[i].toUpperCase()}</small>
+                </span>
+              </label>
+            ))}
+          </div>
+        </section>
+      </FeatureGuard>
+      <FeatureGuard feature="app.customIcon" label="Custom window and tray icon">
+        <section className="ap-block" aria-labelledby="ap-icon-title">
+          <header>
+            <h3 id="ap-icon-title">Window and tray icon</h3>
+            <span>{icons[icon]}</span>
+          </header>
+          <div className="ap-icons" role="group" aria-label="Window and tray icons">
+            {icons.map((name, n) => (
+              <button
+                key={name}
+                type="button"
+                className="ap-icon"
+                aria-pressed={icon === n}
+                onClick={() => selectIcon(n)}
+              >
+                <img src={images[n] || defaultIcon} alt="" />
+                <span>{name}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      </FeatureGuard>
     </div>
   )
 }
@@ -205,6 +221,7 @@ export function Boosts({
   state: State
   change: (remove: boolean) => Promise<void>
 }) {
+  const boostState = useFeature('app.boosts')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const total = server.boosts?.length || 0
@@ -244,9 +261,11 @@ export function Boosts({
           </div>
         ))}
       {!!free && (
-        <button type="button" className="primary" disabled={busy} onClick={() => adjust(false)}>
-          Boost this server
-        </button>
+        <FeatureGuard state={boostState} label="Server boosts">
+          <button type="button" className="primary" disabled={busy} onClick={() => adjust(false)}>
+            Boost this server
+          </button>
+        </FeatureGuard>
       )}
       {!!mine(server) && (
         <button type="button" className="secondary" disabled={busy} onClick={() => adjust(true)}>

@@ -1120,4 +1120,93 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
       }
     },
   )
+  await t.test(
+    'APP roles, 20 badge styles, custom role CRUD, per-user overrides and 4-state feature enforcement',
+    async () => {
+      const panel = call((await anon('adminLogin', { username: 'ada', password })).token)
+      const admin = (op, b = {}, status = 200) => panel('admin', { op, ...b }, status)
+      const dash = await admin('dashboard')
+      const defaultNames = dash.roles.map((r) => r.name)
+      for (const expected of ['Founder', 'Co-Founder', 'VIP', 'Pro', 'Plus', 'Beta-Tester', 'User']) {
+        assert.ok(defaultNames.includes(expected), 'Missing role ' + expected)
+      }
+      assert.equal(dash.users.find((u) => u.id === a).roleId, 'founder')
+      assert.equal(dash.users.find((u) => u.id === k).roleId, 'user')
+
+      // Create custom role with specific animated badge and mixed enabled/locked/disabled/hidden states
+      await admin('roleCreate', {
+        name: 'Sponsor',
+        description: 'Custom supporter role',
+        priority: 85,
+        badgeStyle: 'plasma-wave',
+        badgeEmoji: '☄️',
+        badgeText: 'Sponsor',
+        badgePlacement: 'everywhere',
+        badgeSize: 'prominent',
+        features: {
+          'profile.scenes': 'disabled',
+          'profile.vipCosmetics': 'locked',
+          'chat.superReactions': 'hidden',
+          'chat.largeFiles': 'disabled',
+          'stream.uhd4k': 'locked',
+        },
+      })
+      const withSponsor = await admin('dashboard')
+      const sponsor = withSponsor.roles.find((r) => r.name === 'Sponsor')
+      assert.ok(sponsor)
+      assert.equal(sponsor.badgeStyle, 'plasma-wave')
+
+      // Assign Kai to Sponsor and verify client state reflects badge + features
+      const kaiFreshToken = (await anon('login', { username: 'kai', password })).token
+      const kaiFresh = call(kaiFreshToken)
+      await admin('userRole', { userId: k, roleId: sponsor.id })
+      const kaiState = await kaiFresh('state')
+      assert.equal(kaiState.users.find((u) => u.id === k).role.badgeStyle, 'plasma-wave')
+      assert.equal(kaiState.users.find((u) => u.id === k).role.badgePlacement, 'everywhere')
+      assert.equal(kaiState.features['profile.scenes'], 'disabled')
+      assert.equal(kaiState.features['profile.vipCosmetics'], 'locked')
+      assert.equal(kaiState.features['chat.superReactions'], 'hidden')
+
+      // Disabled feature returns exact unavailable message
+      const sceneRes = await kaiFresh('profile', { scene: 'aurora' }, 403)
+      assert.equal(sceneRes.error, 'This feature is currently unavailable.')
+      // Locked feature returns 403
+      await kaiFresh('profile', { decoration: 'royal' }, 403)
+      // Hidden feature returns 403 on super reaction
+      const textChannel = kaiState.servers[0]?.channels.find((c) => c.type === 'text')
+      let targetChanId = textChannel?.id
+      if (!targetChanId) {
+        const srv = (await ada('state')).servers[0]
+        await admin('addMember', { serverId: srv.id, userId: k })
+        targetChanId = srv.channels.find((c) => c.type === 'text').id
+      }
+      const { message: msg } = await kaiFresh('send', { channelId: targetChanId, text: 'feature test' })
+      await kaiFresh('react', { messageId: msg.id, emoji: '!🔥' }, 403)
+      // Disabled large upload rejected before storing
+      const bigRes = await upload(Buffer.alloc(8 * 1024 * 1024 + 1), kaiFreshToken, 403, {
+        channelId: targetChanId,
+        name: 'big.bin',
+        text: '',
+      })
+      assert.equal(bigRes.error, 'This feature is currently unavailable.')
+
+      // Per-user override unlocks scenes specifically for Kai while keeping role disabled
+      await admin('userFeatureOverride', { userId: k, feature: 'profile.scenes', state: 'enabled' })
+      await kaiFresh('profile', { scene: 'aurora' })
+      assert.equal((await kaiFresh('state')).users.find((u) => u.id === k).scene, 'aurora')
+
+      // Reset overrides -> scenes becomes disabled again
+      await admin('userFeatureReset', { userId: k })
+      await kaiFresh('profile', { scene: 'harbor' }, 403)
+
+      // Deleting default 'user' role is refused
+      await admin('roleDelete', { roleId: 'user' }, 400)
+
+      // Deleting custom 'Sponsor' role automatically returns Kai to 'user'
+      await admin('roleDelete', { roleId: sponsor.id })
+      const afterDelete = await admin('dashboard')
+      assert.ok(!afterDelete.roles.some((r) => r.id === sponsor.id))
+      assert.equal(afterDelete.users.find((u) => u.id === k).roleId, 'user')
+    },
+  )
 })

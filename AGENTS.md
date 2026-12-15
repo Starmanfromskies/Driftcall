@@ -24,8 +24,26 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Messages, attachments and GIFs | [src/Chat.tsx](src/Chat.tsx), [src/useMessageHistory.ts](src/useMessageHistory.ts), [src/transfers.ts](src/transfers.ts), [src/Expressions.tsx](src/Expressions.tsx), [src/expressions](src/expressions), [src/Tenor.tsx](src/Tenor.tsx), [desktop/tenor.cjs](desktop/tenor.cjs) |
 | Electron, tray and capture sources | [desktop/main.cjs](desktop/main.cjs), [desktop/tray.cjs](desktop/tray.cjs), [desktop/preload.cjs](desktop/preload.cjs), [src/env.d.ts](src/env.d.ts) |
 | Clearwave and speaking indicators | [src/Clearwave.tsx](src/Clearwave.tsx), [src/wave.ts](src/wave.ts), [src/Appearance.tsx](src/Appearance.tsx), [tests/tray.test.mjs](tests/tray.test.mjs) |
-| Owner panel and call routing | [admin](admin/package.json), [owner commands](server/admin.mjs), [routing](server/fleet.mjs), [media gateway](server/node.mjs), [node discovery](desktop/network.cjs), [operations](ops/README.md#lucid-admin-and-call-servers) |
+| Owner panel and call routing | [admin](admin/package.json), [APP control](admin/ui/AppControl.tsx), [owner commands](server/admin.mjs), [feature registry](server/features.mjs), [entitlements](server/entitlements.mjs), [role badges](src/RoleBadge.tsx), [feature gates](src/FeatureGate.tsx), [routing](server/fleet.mjs), [media gateway](server/node.mjs), [node discovery](desktop/network.cjs), [operations](ops/README.md#lucid-admin-and-call-servers) |
 | Installer and in-app updates | [desktop/update.cjs](desktop/update.cjs), [build/installer.nsh](build/installer.nsh), [ops/delta.cjs](ops/delta.cjs), [ops/Update.cs](ops/Update.cs), [ops/release.cjs](ops/release.cjs), [ops/publish.cjs](ops/publish.cjs), [ops/verify-update.cjs](ops/verify-update.cjs) |
+
+## Mandatory Lucid Admin Synchronization (APP Feature Registry)
+
+Every coding agent and developer adding, renaming, or changing **any** user-facing, paid, or configurable feature in Lucid (desktop, web, or server) **MUST** keep it synchronized with **Lucid Admin's APP section** (`admin/ui/AppControl.tsx`):
+
+1. **Register the feature in the single source of truth**: Add its canonical key, group, label, description, and default state for normal `User` accounts in [server/features.mjs](server/features.mjs) and update its TypeScript union in [server/features.d.mts](server/features.d.mts). Do not hardcode ad-hoc `if (user.vip)` feature checks.
+2. **Enforce server-side**: Guard every new server action, upload, WebSocket frame, or option with `entitlements.enforce(userId, '<feature.key>')` or `entitlements.allowed(userId, '<feature.key>')` in [server/entitlements.mjs](server/entitlements.mjs), [server/store.mjs](server/store.mjs), [server/customization.mjs](server/customization.mjs), or [server/index.mjs](server/index.mjs).
+3. **Gate client UI for all 4 states**: Use `useFeature('<feature.key>')`, `<FeatureGuard>`, `<FeatureNotice>`, and `optionLabel` from [src/FeatureGate.tsx](src/FeatureGate.tsx) so the feature honors every Lucid Admin state:
+   - `enabled`: visible and fully usable.
+   - `locked`: visible with a lock icon (`LockKeyhole`) and blocked from use.
+   - `disabled`: shows `"This feature is currently unavailable."` and blocks use.
+   - `hidden`: completely omitted from the UI.
+   Also clamp saved local preferences at runtime so previously cached values cannot bypass a newly revoked feature.
+4. **Keep Lucid Admin packaging and upgrades synchronized**:
+   - Lucid Admin's APP tab reads `FEATURES`, `FEATURE_GROUPS`, `BADGE_STYLES` (20 animated role badges), and `DEFAULT_ROLES` (`Founder`, `Co-Founder`, `VIP`, `Pro`, `Plus`, `Beta-Tester`, `User`) directly from [server/features.mjs](server/features.mjs).
+   - If you add any new `server/*.mjs` module, add it to the SSH deploy list in [admin/remote.cjs](admin/remote.cjs) and to [admin/verify-build.cjs](admin/verify-build.cjs) so **Upgrade core** and packaged Lucid Admin builds stay complete.
+   - Always run `npm.cmd --prefix admin run typecheck`, `npm.cmd --prefix admin test`, `npm.cmd --prefix admin run test:ui`, and `node admin/verify-build.cjs` (after building Admin) so missing runtime dependencies (such as `ssh2` transitive deps `asn1`, `bcrypt-pbkdf`, `safer-buffer`, `tweetnacl`) can never prevent `Lucid Admin.exe` from opening.
+5. **Verify sync via tests**: Run `npm.cmd test` (includes [tests/features.test.mjs](tests/features.test.mjs) and [server/api.test.mjs](server/api.test.mjs)) and `npm.cmd run test:ui` before considering any feature complete.
 
 ## Working from this folder
 

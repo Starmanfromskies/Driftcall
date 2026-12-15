@@ -3,6 +3,7 @@ import { MonitorUp, RotateCcw, X } from 'lucide-react'
 import { DeviceTests } from './DeviceTests'
 import { pictureBackground } from './cameraBackground'
 import { keyName, talkKey, subscribePreferences, type Preferences } from './preferences'
+import { FeatureGuard, FeatureNotice, optionLabel, useFeature } from './FeatureGate'
 
 const formFields = [
   'input',
@@ -48,6 +49,19 @@ export function VoiceSettingsForm({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const revision = useRef(0)
+  const noiseAiState = useFeature('audio.noiseAi')
+  const noiseDfn3State = useFeature('audio.noiseDfn3')
+  const enhanceState = useFeature('audio.listeningEnhancement')
+  const cameraBgState = useFeature('stream.cameraBackground')
+  const effectiveNoise =
+    prefs.noiseMode === 'dfn3' && noiseDfn3State !== 'enabled'
+      ? noiseAiState === 'enabled'
+        ? 'rnnoise'
+        : 'system'
+      : (prefs.noiseMode === 'rnnoise' || prefs.noiseMode === 'gtcrn') && noiseAiState !== 'enabled'
+        ? 'system'
+        : prefs.noiseMode
+  const effectiveEnhancement = enhanceState === 'enabled' ? prefs.enhancement : 'off'
   const image = customImage(prefs.background) || custom
   const dirty = !sameForm(prefs, saved)
   const load = useCallback(async () => {
@@ -159,30 +173,58 @@ export function VoiceSettingsForm({
         <label>
           Noise cancellation
           <select
-            value={prefs.noiseMode}
+            value={effectiveNoise}
             onChange={(e) =>
               setPrefs({ ...prefs, noiseMode: e.target.value, denoise: e.target.value !== 'off' })
             }
           >
             <option value="off">Off · Original</option>
             <option value="system">System · Low CPU</option>
-            <option value="rnnoise">RNNoise · Balanced</option>
-            <option value="gtcrn">GTCRN · Neural isolation</option>
-            <option value="dfn3">DeepFilterNet 3 · Full band</option>
+            {noiseAiState !== 'hidden' && (
+              <option value="rnnoise" disabled={noiseAiState !== 'enabled'}>
+                {optionLabel('RNNoise · Balanced', noiseAiState)}
+              </option>
+            )}
+            {noiseAiState !== 'hidden' && (
+              <option value="gtcrn" disabled={noiseAiState !== 'enabled'}>
+                {optionLabel('GTCRN · Neural isolation', noiseAiState)}
+              </option>
+            )}
+            {noiseDfn3State !== 'hidden' && (
+              <option value="dfn3" disabled={noiseDfn3State !== 'enabled'}>
+                {optionLabel('DeepFilterNet 3 · Full band', noiseDfn3State)}
+              </option>
+            )}
           </select>
         </label>
-        <label>
-          Listening enhancement
-          <select
-            value={prefs.enhancement}
-            onChange={(e) => setPrefs({ ...prefs, enhancement: e.target.value })}
-          >
-            <option value="off">Off · Original</option>
-            <option value="clarity">Clarity · Speech EQ</option>
-            <option value="studio">Studio · 4× oversampling</option>
-          </select>
-        </label>
+        {enhanceState !== 'hidden' && (
+          <label>
+            Listening enhancement
+            <select
+              value={effectiveEnhancement}
+              disabled={enhanceState !== 'enabled'}
+              onChange={(e) => setPrefs({ ...prefs, enhancement: e.target.value })}
+            >
+              <option value="off">Off · Original</option>
+              <option value="clarity" disabled={enhanceState !== 'enabled'}>
+                {optionLabel('Clarity · Speech EQ', enhanceState)}
+              </option>
+              <option value="studio" disabled={enhanceState !== 'enabled'}>
+                {optionLabel('Studio · 4× oversampling', enhanceState)}
+              </option>
+            </select>
+          </label>
+        )}
       </div>
+      {(noiseAiState === 'locked' || noiseAiState === 'disabled') && (
+        <FeatureNotice state={noiseAiState} label="AI noise suppression" />
+      )}
+      {(noiseDfn3State === 'locked' || noiseDfn3State === 'disabled') && (
+        <FeatureNotice state={noiseDfn3State} label="DeepFilterNet 3" />
+      )}
+      {(enhanceState === 'locked' || enhanceState === 'disabled') && (
+        <FeatureNotice state={enhanceState} label="Listening enhancement" />
+      )}
       <p className="vc-help">
         Noise cancellation filters your mic. Listening enhancement only affects other voices on this device.
       </p>
@@ -192,8 +234,8 @@ export function VoiceSettingsForm({
       <DeviceTests
         input={prefs.input}
         output={prefs.output}
-        noiseMode={prefs.noiseMode}
-        enhancement={prefs.enhancement}
+        noiseMode={effectiveNoise}
+        enhancement={effectiveEnhancement}
         inputVolume={prefs.inputVolume}
         outputVolume={prefs.outputVolume}
         refresh={load}
@@ -203,31 +245,40 @@ export function VoiceSettingsForm({
   const video = (
     <div className="vc-device-grid">
       {menu('camera', 'videoinput', 'Camera')}
-      <label>
-        Camera background
-        <div className="vc-camera-options">
-          <select
-            aria-label="Camera background"
-            value={prefs.background ? (prefs.background === 'blur' ? 'blur' : 'picture') : ''}
-            onChange={(e) => {
-              if (e.target.value === 'picture' && !image) imagePicker.current?.click()
-              else setPrefs({ ...prefs, background: e.target.value === 'picture' ? image : e.target.value })
-            }}
-          >
-            <option value="">None</option>
-            <option value="blur">Blur</option>
-            <option value="picture">{image ? 'My image' : 'Choose image…'}</option>
-          </select>
-          <button
-            title="Choose background image"
-            type="button"
-            disabled={pending}
-            onClick={() => imagePicker.current?.click()}
-          >
-            {image ? <img alt="Custom background" src={image} /> : <MonitorUp />}
-          </button>
-        </div>
-      </label>
+      <FeatureGuard state={cameraBgState} label="Camera blur and virtual backgrounds">
+        <label>
+          Camera background
+          <div className="vc-camera-options">
+            <select
+              aria-label="Camera background"
+              disabled={cameraBgState !== 'enabled'}
+              value={
+                cameraBgState === 'enabled' && prefs.background
+                  ? prefs.background === 'blur'
+                    ? 'blur'
+                    : 'picture'
+                  : ''
+              }
+              onChange={(e) => {
+                if (e.target.value === 'picture' && !image) imagePicker.current?.click()
+                else setPrefs({ ...prefs, background: e.target.value === 'picture' ? image : e.target.value })
+              }}
+            >
+              <option value="">None</option>
+              <option value="blur">Blur</option>
+              <option value="picture">{image ? 'My image' : 'Choose image…'}</option>
+            </select>
+            <button
+              title="Choose background image"
+              type="button"
+              disabled={pending || cameraBgState !== 'enabled'}
+              onClick={() => imagePicker.current?.click()}
+            >
+              {image ? <img alt="Custom background" src={image} /> : <MonitorUp />}
+            </button>
+          </div>
+        </label>
+      </FeatureGuard>
     </div>
   )
   const picker = (

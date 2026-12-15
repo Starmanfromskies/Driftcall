@@ -1,0 +1,475 @@
+/* 20 animated premium role badges shared by Lucid Desktop and Lucid Admin. */
+.rb-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 760;
+  letter-spacing: 0.045em;
+  line-height: 1.1;
+  color: var(--rb-text, #f8fafc);
+  border: 1px solid color-mix(in srgb, var(--rb-primary, #cbd5e1) 46%, transparent);
+  background: linear-gradient(
+    130deg,
+    color-mix(in srgb, var(--rb-secondary, #1e293b) 88%, #0b0c12),
+    color-mix(in srgb, var(--rb-primary, #cbd5e1) 24%, #11131a)
+  );
+  box-shadow:
+    0 2px 10px color-mix(in srgb, var(--rb-secondary, #000) 48%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--rb-primary, #fff) 32%, transparent);
+  overflow: hidden;
+  isolation: isolate;
+  white-space: nowrap;
+  user-select: none;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.rb-badge[data-size='compact'] {
+  padding: 2px 7px;
+  gap: 4px;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.rb-badge[data-size='prominent'] {
+  padding: 6px 13px;
+  gap: 7px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  box-shadow:
+    0 4px 18px color-mix(in srgb, var(--rb-primary, #fff) 24%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--rb-primary, #fff) 45%, transparent);
+}
+
+.rb-emoji {
+  position: relative;
+  z-index: 1;
+  font-size: 1.12em;
+  line-height: 1;
+  filter: drop-shadow(0 1px 3px #00000066);
+}
+
+.rb-label {
+  position: relative;
+  z-index: 1;
+  text-shadow: 0 1px 3px #00000070;
+}
+
+.rb-sheen {
+  position: absolute;
+  inset: -40% -60%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.6;
+}
+
+/* 1. Royal Crown — imperial liquid gold sweep + halo glow */
+.rb-badge[data-style='royal-crown'] {
+  background: linear-gradient(115deg, #2d1d09 12%, #684410 46%, #b8821d 54%, #3c260a 86%);
+  background-size: 240% 100%;
+  border-color: #ffd86b88;
+  animation:
+    rb-gold-sweep 4.4s ease-in-out infinite,
+    rb-royal-glow 3.4s ease-in-out infinite;
+}
+.rb-badge[data-style='royal-crown'] .rb-emoji {
+  animation: rb-crown-float 2.8s ease-in-out infinite;
+}
+
+/* 2. Liquid Gold — diagonal metallic sheen across rich obsidian */
+.rb-badge[data-style='liquid-gold'] {
+  background: linear-gradient(125deg, #201711 20%, #5a3c1a 50%, #241913 80%);
+  border-color: #f6c85f70;
+}
+.rb-badge[data-style='liquid-gold'] .rb-sheen {
+  background: linear-gradient(108deg, transparent 36%, #ffe8a38c 50%, transparent 64%);
+  animation: rb-glint-slide 3.2s ease-in-out infinite;
+}
+
+/* 3. Hologram Prism — iridescent rainbow spectrum shift */
+.rb-badge[data-style='hologram-prism'] {
+  background: linear-gradient(115deg, #1b2442, #3e286b, #174c5f, #4c235c, #1b2442);
+  background-size: 320% 100%;
+  border-color: #90f2ff80;
+  animation: rb-prism-flow 4.8s linear infinite;
+}
+.rb-badge[data-style='hologram-prism'] .rb-sheen {
+  background: linear-gradient(120deg, transparent 32%, #ffffff66 50%, transparent 68%);
+  animation: rb-glint-slide 3.6s linear infinite;
+}
+
+/* 4. Nebula Crest — deep cosmic aurora drift */
+.rb-badge[data-style='nebula-crest'] {
+  background: linear-gradient(130deg, #161233, #3c2378, #1d3566, #2d1857);
+  background-size: 280% 280%;
+  border-color: #a78bfa85;
+  animation: rb-nebula-drift 6.5s ease-in-out infinite;
+}
+.rb-badge[data-style='nebula-crest'] .rb-sheen {
+  background:
+    radial-gradient(circle at 25% 50%, #c4b5fd66, transparent 42%),
+    radial-gradient(circle at 75% 50%, #60a5fa55, transparent 45%);
+  animation: rb-aura-breathe 3.8s ease-in-out infinite;
+}
+
+/* 5. Emerald Spark — luminous crystal emerald specular pulse */
+.rb-badge[data-style='emerald-spark'] {
+  background: linear-gradient(120deg, #062a20, #0d5940, #073226);
+  border-color: #4ade8078;
+  animation: rb-emerald-pulse 3.2s ease-in-out infinite;
+}
+.rb-badge[data-style='emerald-spark'] .rb-sheen {
+  background: linear-gradient(115deg, transparent 38%, #86efac80 50%, transparent 62%);
+  animation: rb-glint-slide 2.9s ease-in-out infinite;
+}
+
+/* 6. Cyber Pulse — neon cyan scanline beam */
+.rb-badge[data-style='cyber-pulse'] {
+  background: linear-gradient(135deg, #05222d, #0a3c4e, #051e28);
+  border-color: #22d3ee88;
+  box-shadow:
+    0 0 12px #22d3ee30,
+    inset 0 0 8px #22d3ee22;
+}
+.rb-badge[data-style='cyber-pulse'] .rb-sheen {
+  inset: 0;
+  background: linear-gradient(90deg, transparent, #22d3ee6b 48%, #e0f2fe99 50%, #22d3ee6b 52%, transparent);
+  animation: rb-cyber-scan 2.6s linear infinite;
+}
+
+/* 7. Obsidian Foil — smoked black onyx with razor silver flash */
+.rb-badge[data-style='obsidian-foil'] {
+  background: linear-gradient(135deg, #0c0d11, #262730, #101116);
+  border-color: #e4e4e755;
+}
+.rb-badge[data-style='obsidian-foil'] .rb-sheen {
+  background: linear-gradient(100deg, transparent 43%, #ffffff75 50%, transparent 57%);
+  animation: rb-glint-slide 3.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 8. Crimson Ember — volcanic ruby-amber heat breathing glow */
+.rb-badge[data-style='crimson-ember'] {
+  background: linear-gradient(125deg, #320b12, #7a1b24, #49130f);
+  background-size: 200% 200%;
+  border-color: #fb718588;
+  animation: rb-ember-heat 3.1s ease-in-out infinite;
+}
+.rb-badge[data-style='crimson-ember'] .rb-emoji {
+  animation: rb-flame-bob 1.9s ease-in-out infinite;
+}
+
+/* 9. Frost Crystal — glacial diamond-ice shimmer */
+.rb-badge[data-style='frost-crystal'] {
+  background: linear-gradient(130deg, #0b293f, #1a547a, #0e3550);
+  border-color: #7dd3fc8a;
+  animation: rb-frost-shimmer 4.2s ease-in-out infinite;
+}
+.rb-badge[data-style='frost-crystal'] .rb-sheen {
+  background: linear-gradient(112deg, transparent 34%, #e0f2fe90 48%, #7dd3fc70 53%, transparent 66%);
+  animation: rb-glint-slide 3.4s ease-in-out infinite;
+}
+
+/* 10. Sakura Bloom — rose-blossom silk gradient drift */
+.rb-badge[data-style='sakura-bloom'] {
+  background: linear-gradient(120deg, #3f1330, #7c2458, #4b1d45, #3f1330);
+  background-size: 260% 100%;
+  border-color: #f9a8d480;
+  animation: rb-silk-drift 5.2s ease-in-out infinite;
+}
+.rb-badge[data-style='sakura-bloom'] .rb-emoji {
+  animation: rb-gentle-sway 3.2s ease-in-out infinite;
+}
+
+/* 11. Solar Flare — warm champagne corona flare pulse */
+.rb-badge[data-style='solar-flare'] {
+  background: linear-gradient(120deg, #3f1f08, #8c4810, #b46914, #492309);
+  background-size: 240% 100%;
+  border-color: #fbbf2490;
+  animation:
+    rb-gold-sweep 4s ease-in-out infinite,
+    rb-solar-pulse 2.8s ease-in-out infinite;
+}
+
+/* 12. Amethyst Aura — velvet violet-orchid hypnotic glow */
+.rb-badge[data-style='amethyst-aura'] {
+  background: linear-gradient(130deg, #220e40, #592599, #2b124d);
+  border-color: #c084fc85;
+  animation: rb-amethyst-glow 3.5s ease-in-out infinite;
+}
+.rb-badge[data-style='amethyst-aura'] .rb-sheen {
+  background: radial-gradient(circle at 50% 50%, #e9d5ff55, transparent 60%);
+  animation: rb-aura-breathe 3s ease-in-out infinite;
+}
+
+/* 13. Diamond Facet — crisp platinum double-flash */
+.rb-badge[data-style='diamond-facet'] {
+  background: linear-gradient(135deg, #15253a, #2c4a6b, #172a42);
+  border-color: #e0f2fe96;
+}
+.rb-badge[data-style='diamond-facet'] .rb-sheen {
+  background: linear-gradient(
+    105deg,
+    transparent 32%,
+    #ffffff88 43%,
+    transparent 48%,
+    #bae6fd80 54%,
+    transparent 64%
+  );
+  animation: rb-glint-slide 3s ease-in-out infinite;
+}
+
+/* 14. Velvet Ribbon — royal burgundy and antique gold satin */
+.rb-badge[data-style='velvet-ribbon'] {
+  background: linear-gradient(115deg, #360717, #6d1230, #552319, #360717);
+  background-size: 260% 100%;
+  border-color: #fda4af75;
+  animation: rb-silk-drift 5.5s ease-in-out infinite;
+}
+
+/* 15. Plasma Wave — electric magenta-to-cyan kinetic flow */
+.rb-badge[data-style='plasma-wave'] {
+  background: linear-gradient(115deg, #3b0d4c, #7e1c73, #174a7a, #3b0d4c);
+  background-size: 300% 100%;
+  border-color: #f472b688;
+  animation: rb-prism-flow 3.6s linear infinite;
+}
+
+/* 16. Starlight Halo — midnight navy with golden twinkle sheen */
+.rb-badge[data-style='starlight-halo'] {
+  background: linear-gradient(130deg, #0d1839, #1f3370, #111f48);
+  border-color: #fde04785;
+  animation: rb-star-twinkle 3.4s ease-in-out infinite;
+}
+.rb-badge[data-style='starlight-halo'] .rb-sheen {
+  background: linear-gradient(118deg, transparent 40%, #fef08a80 50%, transparent 60%);
+  animation: rb-glint-slide 4.1s ease-in-out infinite;
+}
+
+/* 17. Titanium Crest — brushed aerospace steel sheen */
+.rb-badge[data-style='titanium-crest'] {
+  background: linear-gradient(130deg, #1b222f, #354155, #1e2634);
+  border-color: #cbd5e166;
+}
+.rb-badge[data-style='titanium-crest'] .rb-sheen {
+  background: linear-gradient(108deg, transparent 40%, #f1f5f955 50%, transparent 60%);
+  animation: rb-glint-slide 4.6s ease-in-out infinite;
+}
+
+/* 18. Aurora Veil — northern lights teal-emerald-violet wave */
+.rb-badge[data-style='aurora-veil'] {
+  background: linear-gradient(115deg, #0c3534, #146a5f, #343378, #0f5250, #0c3534);
+  background-size: 320% 100%;
+  border-color: #5eead488;
+  animation: rb-prism-flow 5.6s ease-in-out infinite;
+}
+
+/* 19. Sunset Mirage — peach-coral-violet twilight silk */
+.rb-badge[data-style='sunset-mirage'] {
+  background: linear-gradient(120deg, #4b1d12, #99392a, #5c275e, #4b1d12);
+  background-size: 280% 100%;
+  border-color: #fdba7488;
+  animation: rb-silk-drift 4.8s ease-in-out infinite;
+}
+
+/* 20. Mint Phantom — Lucid signature lime-mint luminous sweep */
+.rb-badge[data-style='mint-phantom'] {
+  background: linear-gradient(125deg, #14260f, #2d5119, #152b14);
+  border-color: #b5f36990;
+  animation: rb-mint-pulse 3s ease-in-out infinite;
+}
+.rb-badge[data-style='mint-phantom'] .rb-sheen {
+  background: linear-gradient(112deg, transparent 36%, #d9f99d7a 50%, transparent 64%);
+  animation: rb-glint-slide 2.8s ease-in-out infinite;
+}
+
+@keyframes rb-gold-sweep {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+@keyframes rb-royal-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 2px 12px #ffd86b2a,
+      inset 0 1px 0 #fff2c240;
+  }
+  50% {
+    box-shadow:
+      0 2px 18px #ffd86b5c,
+      inset 0 1px 0 #fff2c268;
+  }
+}
+@keyframes rb-crown-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-1.5px) rotate(3deg);
+  }
+}
+@keyframes rb-glint-slide {
+  0% {
+    transform: translateX(-85%);
+  }
+  55%,
+  100% {
+    transform: translateX(85%);
+  }
+}
+@keyframes rb-prism-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 300% 50%;
+  }
+}
+@keyframes rb-nebula-drift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+@keyframes rb-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.08);
+  }
+}
+@keyframes rb-emerald-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 2px 10px #4ade8024,
+      inset 0 1px 0 #86efac33;
+  }
+  50% {
+    box-shadow:
+      0 2px 16px #4ade8054,
+      inset 0 1px 0 #86efac5c;
+  }
+}
+@keyframes rb-cyber-scan {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(110%);
+  }
+}
+@keyframes rb-ember-heat {
+  0%,
+  100% {
+    box-shadow: 0 2px 10px #fb71852e;
+    background-position: 0% 50%;
+  }
+  50% {
+    box-shadow: 0 2px 18px #f9731660;
+    background-position: 100% 50%;
+  }
+}
+@keyframes rb-flame-bob {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+@keyframes rb-frost-shimmer {
+  0%,
+  100% {
+    box-shadow: 0 2px 10px #7dd3fc2a;
+  }
+  50% {
+    box-shadow: 0 2px 16px #bae6fd58;
+  }
+}
+@keyframes rb-silk-drift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+@keyframes rb-gentle-sway {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes rb-solar-pulse {
+  0%,
+  100% {
+    box-shadow: 0 2px 10px #fbbf2433;
+  }
+  50% {
+    box-shadow: 0 2px 20px #fbbf2468;
+  }
+}
+@keyframes rb-amethyst-glow {
+  0%,
+  100% {
+    box-shadow: 0 2px 10px #c084fc2e;
+  }
+  50% {
+    box-shadow: 0 2px 18px #c084fc60;
+  }
+}
+@keyframes rb-star-twinkle {
+  0%,
+  100% {
+    box-shadow: 0 2px 10px #fde04724;
+  }
+  50% {
+    box-shadow: 0 2px 16px #fde0475c;
+  }
+}
+@keyframes rb-mint-pulse {
+  0%,
+  100% {
+    box-shadow: 0 2px 10px #b5f36928;
+  }
+  50% {
+    box-shadow: 0 2px 18px #b5f36958;
+  }
+}
+
+/* Pause animations offscreen/inactive and completely remove under reduced motion */
+:root[data-inactive] .rb-badge,
+:root[data-inactive] .rb-badge *,
+:root[data-art-paused] .rb-badge,
+:root[data-art-paused] .rb-badge * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-badge,
+  .rb-badge * {
+    animation: none !important;
+  }
+}
