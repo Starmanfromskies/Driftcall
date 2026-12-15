@@ -246,6 +246,7 @@ else
     })
     if (smoke) {
       loadRemote()
+      require('./publish.cjs')
       win.webContents.once('did-finish-load', () => app.exit(0))
       win.webContents.once('did-fail-load', (_e, code, desc) => {
         console.error('Lucid Admin failed to load UI:', code, desc)

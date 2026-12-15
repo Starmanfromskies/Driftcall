@@ -12,9 +12,8 @@ trap 'rm -rf -- "$work"' EXIT
 printf '%s' "$verifier" | base64 -d > "$work/publisher.pub"
 printf '%s' "$receiver" | base64 -d > "$work/receive-release.cjs"
 runtime/bin/node --check "$work/receive-release.cjs"
-for name in publisher.pub receive-release.cjs; do
-  if [ -e "$name" ]; then cmp "$work/$name" "$name"; else install -m 0644 "$work/$name" "$name"; fi
-done
+if [ -e publisher.pub ]; then cmp "$work/publisher.pub" publisher.pub; else install -m 0644 "$work/publisher.pub" publisher.pub; fi
+install -m 0644 "$work/receive-release.cjs" receive-release.cjs
 if ! id driftcall-deploy >/dev/null 2>&1; then
   useradd --create-home --user-group --shell /bin/bash driftcall-deploy
 fi

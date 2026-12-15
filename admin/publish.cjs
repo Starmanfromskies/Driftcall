@@ -2,7 +2,10 @@ const { readFileSync, createReadStream, existsSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const { createHash } = require('node:crypto')
 const { pipeline } = require('node:stream/promises')
-const linuxUpdater = require('../desktop/linux-update.cjs')
+const linuxUpdaterPath = existsSync(join(__dirname, 'desktop/linux-update.cjs'))
+  ? join(__dirname, 'desktop/linux-update.cjs')
+  : join(__dirname, '../desktop/linux-update.cjs')
+const linuxUpdater = require(linuxUpdaterPath)
 
 // Verify locally before opening SSH. Only fixed release names enter the remote command.
 function prepare(path, updates) {

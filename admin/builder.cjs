@@ -29,6 +29,7 @@ module.exports = {
         'transport.cjs',
         'seeds.json',
         'update.cjs',
+        'linux-update.cjs',
         'icon.png',
       ],
     },
