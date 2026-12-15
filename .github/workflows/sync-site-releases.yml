@@ -1,0 +1,44 @@
+name: Sync Website Releases
+
+on:
+  release:
+    types: [published, edited, released, deleted]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */6 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-site-releases
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Sync site release metadata from GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ops/sync-site.cjs
+      - name: Commit and push updated site files if changed
+        run: |
+          if git diff --quiet -- site/releases.json site/index.html site/app.js; then
+            echo "Site is already up to date."
+            exit 0
+          fi
+          VERSION=$(node -p "require('./site/releases.json').latest_tag")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/releases.json site/index.html site/app.js
+          git commit -m "Sync site downloads to ${VERSION}"
+          git push origin HEAD:main

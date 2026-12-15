@@ -1,46 +1,51 @@
 (() => {
   const REPO = 'Starmanfromskies/Lucid'
-  const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=6`
+  const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=20`
+  const STATIC_FEED = './releases.json'
   const STORAGE_KEY = 'lucid.site.lang'
+  const CACHE_KEY = 'lucid.site.releases.v1'
 
-  // Latest verified release snapshot so downloads work instantly even without GitHub API access.
+  // Latest verified release snapshot (automatically refreshed by ops/sync-site.cjs on every release).
+  // AUTO-FALLBACK-START
   const FALLBACK_RELEASES = [
     {
-      tag_name: 'v1.0.25',
-      assets: [
+      "tag_name": "v1.0.29",
+      "published_at": "2026-12-15T03:56:09Z",
+      "assets": [
         {
-          name: 'Lucid-Setup-1.0.25.exe',
-          size: 146420417,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.25/Lucid-Setup-1.0.25.exe`,
+          "name": "Lucid-1.0.29-linux-amd64.deb",
+          "size": 131615864,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.29/Lucid-1.0.29-linux-amd64.deb"
         },
         {
-          name: 'Lucid-Update-1.0.25.exe',
-          size: 24088064,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.25/Lucid-Update-1.0.25.exe`,
-        },
-      ],
-    },
-    {
-      tag_name: 'v1.0.22',
-      assets: [
-        {
-          name: 'Lucid-1.0.22-linux-amd64.deb',
-          size: 127181728,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.22/Lucid-1.0.22-linux-amd64.deb`,
+          "name": "Lucid-1.0.29-linux-SHA256SUMS.txt",
+          "size": 196,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.29/Lucid-1.0.29-linux-SHA256SUMS.txt"
         },
         {
-          name: 'Lucid-1.0.22-linux-x86_64.AppImage',
-          size: 154688238,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.22/Lucid-1.0.22-linux-x86_64.AppImage`,
+          "name": "Lucid-1.0.29-linux-update.json",
+          "size": 541,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.29/Lucid-1.0.29-linux-update.json"
         },
         {
-          name: 'Lucid-1.0.22-linux-SHA256SUMS.txt',
-          size: 196,
-          browser_download_url: `https://github.com/${REPO}/releases/download/v1.0.22/Lucid-1.0.22-linux-SHA256SUMS.txt`,
+          "name": "Lucid-1.0.29-linux-x86_64.AppImage",
+          "size": 159144817,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.29/Lucid-1.0.29-linux-x86_64.AppImage"
         },
-      ],
-    },
+        {
+          "name": "Lucid-Setup-1.0.29.exe",
+          "size": 150823207,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.29/Lucid-Setup-1.0.29.exe"
+        },
+        {
+          "name": "Lucid-Update-1.0.29.exe",
+          "size": 28449280,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.29/Lucid-Update-1.0.29.exe"
+        }
+      ]
+    }
   ]
+  // AUTO-FALLBACK-END
 
   const I18N = {
     fa: {
@@ -247,7 +252,68 @@
 
   let lang = detectInitialLang()
   let currentMode = 'dfn3'
-  let releases = FALLBACK_RELEASES
+  function parseVersion(tag) {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(tag || '').trim())
+    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+  }
+
+  function compareVersions(a, b) {
+    const va = parseVersion(a)
+    const vb = parseVersion(b)
+    if (!va && !vb) return 0
+    if (!va) return -1
+    if (!vb) return 1
+    for (let i = 0; i < 3; i++) {
+      if (va[i] !== vb[i]) return va[i] - vb[i]
+    }
+    return 0
+  }
+
+  function normalizeReleases(rawList) {
+    return (Array.isArray(rawList) ? rawList : [])
+      .filter((r) => r && !r.draft && !r.prerelease && parseVersion(r.tag_name) && Array.isArray(r.assets))
+      .map((r) => ({
+        tag_name: r.tag_name,
+        published_at: r.published_at || '',
+        assets: r.assets.filter(
+          (a) =>
+            a &&
+            typeof a.name === 'string' &&
+            typeof a.browser_download_url === 'string' &&
+            a.browser_download_url.startsWith(`https://github.com/${REPO}/releases/download/`),
+        ),
+      }))
+      .filter((r) => r.assets.length > 0)
+      .sort((a, b) => compareVersions(b.tag_name, a.tag_name))
+  }
+
+  function mergeReleases(currentList, incomingList) {
+    const byTag = new Map()
+    for (const rel of normalizeReleases(currentList)) byTag.set(rel.tag_name, rel)
+    for (const rel of normalizeReleases(incomingList)) {
+      const existing = byTag.get(rel.tag_name)
+      if (!existing || rel.assets.length >= existing.assets.length) byTag.set(rel.tag_name, rel)
+    }
+    return Array.from(byTag.values()).sort((a, b) => compareVersions(b.tag_name, a.tag_name))
+  }
+
+  function loadCachedReleases() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null')
+      if (raw && Array.isArray(raw.releases) && Date.now() - Number(raw.at || 0) < 24 * 60 * 60 * 1000) {
+        return raw.releases
+      }
+    } catch {}
+    return []
+  }
+
+  function saveCachedReleases(list) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), releases: list.slice(0, 6) }))
+    } catch {}
+  }
+
+  let releases = mergeReleases(FALLBACK_RELEASES, loadCachedReleases())
   const isLinux = /linux/i.test(navigator.userAgent || '') && !/android/i.test(navigator.userAgent || '')
 
   function detectInitialLang() {
@@ -311,7 +377,12 @@
     const { winRelease, winSetup, winUpdate, linuxRelease, linuxDeb, linuxAppImage, linuxSums } =
       findLatestForPlatform(releases)
     const dict = I18N[lang]
-    const topTag = releases[0]?.tag_name || 'v1.0.25'
+    const topTag =
+      winRelease && linuxRelease
+        ? compareVersions(winRelease.tag_name, linuxRelease.tag_name) >= 0
+          ? winRelease.tag_name
+          : linuxRelease.tag_name
+        : winRelease?.tag_name || linuxRelease?.tag_name || releases[0]?.tag_name || 'v1.0.29'
     const topVersion = topTag.replace(/^v/, '')
 
     const navVer = document.getElementById('nav-version')
@@ -467,19 +538,28 @@
 
   applyLanguage(lang)
 
+  function acceptReleases(incoming, persist) {
+    const clean = normalizeReleases(incoming)
+    if (!clean.length) return
+    releases = mergeReleases(releases, clean)
+    if (persist) saveCachedReleases(releases)
+    applyReleases()
+  }
+
+  // Tier 1: Same-origin static feed synced automatically by GitHub Actions (zero rate limits)
+  fetch(STATIC_FEED, { cache: 'no-cache' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (data && Array.isArray(data.releases)) acceptReleases(data.releases, false)
+    })
+    .catch(() => {})
+
+  // Tier 2: Live GitHub Releases API (picks up newly published releases instantly)
   fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
     .then((res) => {
       if (!res.ok) throw new Error('HTTP ' + res.status)
       return res.json()
     })
-    .then((data) => {
-      const clean = Array.isArray(data)
-        ? data.filter((r) => !r.draft && !r.prerelease && Array.isArray(r.assets) && r.assets.length)
-        : []
-      if (clean.length) {
-        releases = clean
-        applyReleases()
-      }
-    })
+    .then((data) => acceptReleases(data, true))
     .catch(() => {})
 })()

@@ -19,6 +19,7 @@
     "build:linux": "node node_modules/electron/install.js && npm run typecheck && vite build && electron-builder --linux AppImage deb --x64 --publish never",
     "sign:linux": "node ops/sign-linux.cjs",
     "publish:linux": "node ops/publisher.cjs linux",
+    "sync:site": "node ops/sync-site.cjs",
     "release:windows": "npm run build && node ops/release.cjs",
     "publish:admin": "node ops/publisher.cjs admin",
     "publish:windows": "node ops/publish.cjs"
