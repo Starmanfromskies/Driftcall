@@ -187,9 +187,17 @@ async function start() {
       return done(-2)
     }
   })
+  const popouts = new Set()
+  const isPopoutContents = (contents) => {
+    for (const child of popouts) {
+      if (!child.isDestroyed() && child.webContents === contents) return true
+    }
+    return false
+  }
   const allowed = (contents, permission) =>
-    contents === win?.webContents &&
-    ['media', 'display-capture', 'speaker-selection', 'fullscreen'].includes(permission)
+    (contents === win?.webContents &&
+      ['media', 'display-capture', 'speaker-selection', 'fullscreen'].includes(permission)) ||
+    (isPopoutContents(contents) && permission === 'fullscreen')
   ses.setPermissionCheckHandler(allowed)
   ses.setPermissionRequestHandler((contents, permission, done) => done(allowed(contents, permission)))
   ses.setDisplayMediaRequestHandler((req, done) => {
@@ -230,7 +238,45 @@ async function start() {
   })
 
   brandWindow(win, identity, () => currentIcon)
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName === 'lucid-stream-popout' && (url === '' || url === 'about:blank')) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          title: 'Lucid — Stream',
+          width: 1080,
+          height: 640,
+          minWidth: 420,
+          minHeight: 260,
+          autoHideMenuBar: true,
+          resizable: true,
+          backgroundColor: '#090a0d',
+          icon: currentIcon,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            backgroundThrottling: false,
+          },
+        },
+      }
+    }
+    return { action: 'deny' }
+  })
+  win.webContents.on('did-create-window', (child) => {
+    popouts.add(child)
+    child.setMenuBarVisibility(false)
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    child.webContents.on('will-navigate', (e) => e.preventDefault())
+    brandWindow(child, identity, () => currentIcon)
+    child.once('closed', () => popouts.delete(child))
+  })
+  app.on('before-quit', () => {
+    for (const child of popouts) {
+      if (!child.isDestroyed()) child.destroy()
+    }
+    popouts.clear()
+  })
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   require('./tenor.cjs')(win)
   tray = new Tray(path.join(__dirname, 'icon.png'))
@@ -426,6 +472,7 @@ async function start() {
     } else fs.rmSync(sessionFile, { force: true })
   })
   handle('copy', (text) => clipboard.writeText(text))
+  handle('paste', () => clipboard.readText())
   function refreshTrayArt() {
     if (!trayArt || !tray || tray.isDestroyed()) return
     const { frames, muted, idle, menu } = trayArt

@@ -2,15 +2,84 @@ import { getPreferences, subscribePreferences } from './preferences'
 import { renderCue, sampleRate, type Cue } from './cues'
 
 const key = 'lucid.sounds'
+const mixKey = 'lucid.soundMix'
+
+export type SoundCategory = 'entrance' | 'soundboard' | 'call' | 'notifications'
+export type SoundMix = Record<SoundCategory, number>
+export const defaultSoundMix: SoundMix = {
+  entrance: 100,
+  soundboard: 100,
+  call: 100,
+  notifications: 100,
+}
+
+const soundListeners = new Set<() => void>()
+function notifySoundListeners() {
+  for (const listener of soundListeners) listener()
+}
+export function subscribeSoundSettings(listener: () => void) {
+  soundListeners.add(listener)
+  return () => {
+    soundListeners.delete(listener)
+  }
+}
+
+function clampPercent(value: unknown, fallback: number) {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : fallback
+}
+
 export function soundVolume() {
-  const saved = Number(localStorage.getItem(key) ?? 65)
-  return Number.isFinite(saved) ? Math.min(100, Math.max(0, saved)) : 65
+  const raw = localStorage.getItem(key)
+  return raw === null ? 65 : clampPercent(raw, 65)
 }
 export function setSoundVolume(volume: number) {
-  localStorage.setItem(key, String(volume))
-  if (!volume) stopSounds()
+  const clamped = clampPercent(volume, 65)
+  localStorage.setItem(key, String(clamped))
+  if (!clamped) stopSounds()
   else if (mix) mix.gain.setTargetAtTime(level(), mix.context.currentTime, 0.02)
+  notifySoundListeners()
 }
+
+export function soundMix(): SoundMix {
+  try {
+    const saved = JSON.parse(localStorage.getItem(mixKey) || '{}')
+    return {
+      entrance: clampPercent(saved.entrance ?? defaultSoundMix.entrance, defaultSoundMix.entrance),
+      soundboard: clampPercent(saved.soundboard ?? defaultSoundMix.soundboard, defaultSoundMix.soundboard),
+      call: clampPercent(saved.call ?? defaultSoundMix.call, defaultSoundMix.call),
+      notifications: clampPercent(
+        saved.notifications ?? defaultSoundMix.notifications,
+        defaultSoundMix.notifications,
+      ),
+    }
+  } catch {
+    return { ...defaultSoundMix }
+  }
+}
+
+export function soundCategoryVolume(category: SoundCategory) {
+  return soundMix()[category]
+}
+
+export function setSoundCategoryVolume(category: SoundCategory, volume: number) {
+  const next = { ...soundMix(), [category]: clampPercent(volume, 100) }
+  localStorage.setItem(mixKey, JSON.stringify(next))
+  notifySoundListeners()
+}
+
+export function cueCategory(cue: Cue): SoundCategory {
+  return cue === 'message' || cue === 'member' || cue === 'friend' ? 'notifications' : 'call'
+}
+
+export function entranceSoundGain(userVolume = 100) {
+  return (soundVolume() / 100) * (soundCategoryVolume('entrance') / 100) * (userVolume / 100)
+}
+
+export function soundboardSoundScale() {
+  return soundCategoryVolume('soundboard') / 100
+}
+
 function level() {
   return (soundVolume() * getPreferences().outputVolume) / 10000
 }
@@ -58,8 +127,10 @@ subscribePreferences((next, old) => {
 // Local playback only. Nothing here is published to the room or the soundboard.
 export function playCue(cue: Cue, mode: 'once' | 'ring' | 'preview' = 'once') {
   const now = performance.now()
+  const categoryGain = soundCategoryVolume(cueCategory(cue)) / 100
   if (
     !level() ||
+    !categoryGain ||
     (mode === 'once' && now - (recent.get(cue) ?? -Infinity) < (cue === 'message' ? 1400 : 160))
   )
     return
@@ -85,6 +156,7 @@ export function playCue(cue: Cue, mode: 'once' | 'ring' | 'preview' = 'once') {
     source.buffer = buffer
     source.loop = loop
     const gain = ctx.createGain()
+    gain.gain.value = categoryGain
     source.connect(gain).connect(bus)
     source.onended = () => {
       cancel = undefined

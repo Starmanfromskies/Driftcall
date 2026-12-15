@@ -12,15 +12,18 @@ import {
   type RemoteVideoTrack,
 } from 'livekit-client'
 import {
+  ArrowLeftToLine,
   Ban,
   Camera,
   CameraOff,
   Check,
   CircleAlert,
+  ExternalLink,
   Headphones,
   HeadphoneOff,
   LayoutGrid,
   LockKeyhole,
+  LogOut,
   Maximize,
   Mic,
   MicOff,
@@ -29,10 +32,14 @@ import {
   Music2,
   PanelTop,
   PhoneOff,
+  PictureInPicture2,
   Pin,
+  Play,
   ScreenShareOff,
   Signal,
+  SlidersHorizontal,
   Volume2,
+  VolumeX,
   Users,
   X,
 } from 'lucide-react'
@@ -43,6 +50,7 @@ import { enhance } from './enhance'
 import { keyName, micOptions, setInputVolume, setMicBitrate, syncMicMode } from './microphone'
 import { VoiceSettingsForm } from './VoiceSettings'
 import Soundboard from './Soundboard'
+import { StreamPopout } from './StreamPopout'
 import { setCameraBackground } from './cameraBackground'
 import { Avatar, DisplayName } from './Avatar'
 import type { User, StreamQuality } from './model'
@@ -227,6 +235,18 @@ const Tile = memo(function Tile({
   onPin,
   volume,
   onVolume,
+  joined = true,
+  poppedOut = false,
+  streamVolume = 100,
+  streamMuted = false,
+  onJoinStream,
+  onLeaveStream,
+  onStreamVolume,
+  onToggleStreamMute,
+  onPopout,
+  onFocusPopout,
+  onReturnFromPopout,
+  popoutState = 'enabled',
 }: {
   person: Participant
   user?: User
@@ -237,12 +257,25 @@ const Tile = memo(function Tile({
   onPin?: () => void
   volume: number
   onVolume: (value: number) => void
+  joined?: boolean
+  poppedOut?: boolean
+  streamVolume?: number
+  streamMuted?: boolean
+  onJoinStream?: () => void
+  onLeaveStream?: () => void
+  onStreamVolume?: (value: number) => void
+  onToggleStreamMute?: () => void
+  onPopout?: () => void
+  onFocusPopout?: () => void
+  onReturnFromPopout?: () => void
+  popoutState?: 'enabled' | 'locked' | 'disabled' | 'hidden'
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [mix, setMix] = useState(false)
   const media = person.getTrackPublication(screen ? Track.Source.ScreenShare : Track.Source.Camera)
   const video = media?.videoTrack
   const name = user?.displayName || person.name || person.identity
+  const watchingStream = !screen || local || joined
   const profile = () => {
     if (user) {
       if (document.fullscreenElement) void document.exitFullscreen()
@@ -251,18 +284,87 @@ const Tile = memo(function Tile({
   }
   const hue = Array.from(person.identity).reduce((a, b) => (a * 31 + b.charCodeAt(0)) % 360, 20)
   const full = () => {
+    if (!watchingStream || poppedOut) return
     if (document.fullscreenElement) void document.exitFullscreen()
     else void ref.current?.requestFullscreen()
   }
+  const effectiveStreamMuted = streamMuted || streamVolume === 0
   return (
     <div
       ref={ref}
-      className={'vc-tile' + (person.isSpeaking && !screen ? ' speaking' : '')}
+      className={
+        'vc-tile' +
+        (person.isSpeaking && !screen ? ' speaking' : '') +
+        (screen && !watchingStream ? ' vc-stream-unjoined' : '')
+      }
       data-member-id={user?.id}
+      data-stream-id={screen ? person.identity : undefined}
       onDoubleClick={full}
       onMouseLeave={() => setMix(false)}
     >
-      {video && !media?.isMuted ? (
+      {screen && !watchingStream ? (
+        <div className="vc-stream-card">
+          {user ? (
+            <Avatar user={user} size={compact ? 38 : 64} />
+          ) : (
+            <div
+              className="vc-avatar"
+              style={{
+                width: compact ? 38 : 64,
+                fontSize: compact ? 16 : 24,
+                background: 'hsl(' + hue + ' 38% 30%)',
+                color: 'hsl(' + hue + ' 96% 87%)',
+              }}
+            >
+              {Array.from(name)[0]?.toUpperCase()}
+            </div>
+          )}
+          <div className="vc-stream-card-text">
+            <span className="vc-live">LIVE</span>
+            <strong>{name} is streaming</strong>
+            {!compact && <small>Join to watch the screen and control stream audio separately.</small>}
+          </div>
+          <button
+            type="button"
+            className="vc-stream-join"
+            onClick={(e) => {
+              e.stopPropagation()
+              onJoinStream?.()
+            }}
+          >
+            <Play size={15} fill="currentColor" />
+            Watch stream
+          </button>
+        </div>
+      ) : screen && poppedOut ? (
+        <div className="vc-stream-card">
+          <PictureInPicture2 size={compact ? 22 : 32} className="vc-stream-pop-icon" />
+          <div className="vc-stream-card-text">
+            <strong>Opened in another window</strong>
+            {!compact && <small>{name} · Screen</small>}
+          </div>
+          <div className="vc-stream-card-actions">
+            {onFocusPopout && (
+              <button type="button" className="vc-stream-btn" onClick={onFocusPopout}>
+                <ExternalLink size={14} />
+                Focus window
+              </button>
+            )}
+            {onReturnFromPopout && (
+              <button type="button" className="vc-stream-join" onClick={onReturnFromPopout}>
+                <ArrowLeftToLine size={14} />
+                Return to stage
+              </button>
+            )}
+            {!local && onLeaveStream && (
+              <button type="button" className="vc-stream-btn danger" onClick={onLeaveStream}>
+                <LogOut size={14} />
+                Leave stream
+              </button>
+            )}
+          </div>
+        </div>
+      ) : video && !media?.isMuted ? (
         <Video track={video} local={local} screen={screen} />
       ) : screen ? (
         <span className="vc-help">Waiting for stream…</span>
@@ -312,34 +414,121 @@ const Tile = memo(function Tile({
           {screen ? ' · Screen' : ''}
         </span>
       </div>
-      <div className="vc-tile-tools" onDoubleClick={(e) => e.stopPropagation()}>
-        {!local && (
-          <button title="Adjust participant volume" onClick={() => setMix(!mix)}>
-            <Volume2 />
+      {watchingStream && !poppedOut && (
+        <div className="vc-tile-tools" onDoubleClick={(e) => e.stopPropagation()}>
+          {!local && screen && (
+            <>
+              <button
+                type="button"
+                className={effectiveStreamMuted ? 'vc-tool-muted' : undefined}
+                title={effectiveStreamMuted ? 'Unmute stream audio' : 'Mute stream audio'}
+                aria-label={effectiveStreamMuted ? 'Unmute stream audio' : 'Mute stream audio'}
+                aria-pressed={effectiveStreamMuted}
+                onClick={onToggleStreamMute}
+              >
+                {effectiveStreamMuted ? <VolumeX /> : <Volume2 />}
+              </button>
+              <button
+                type="button"
+                title="Adjust stream volume"
+                aria-label="Adjust stream volume"
+                aria-expanded={mix}
+                onClick={() => setMix(!mix)}
+              >
+                <SlidersHorizontal />
+              </button>
+            </>
+          )}
+          {!local && !screen && (
+            <button title="Adjust participant volume" onClick={() => setMix(!mix)}>
+              <Volume2 />
+            </button>
+          )}
+          {screen && popoutState !== 'hidden' && onPopout && (
+            <button
+              type="button"
+              disabled={popoutState !== 'enabled'}
+              title={
+                popoutState !== 'enabled'
+                  ? featureMessage(popoutState, 'Pop-out stream window')
+                  : 'Open in another window'
+              }
+              aria-label="Open in another window"
+              onClick={onPopout}
+            >
+              {popoutState === 'locked' ? (
+                <LockKeyhole />
+              ) : popoutState === 'disabled' ? (
+                <Ban />
+              ) : (
+                <PictureInPicture2 />
+              )}
+            </button>
+          )}
+          {onPin && (
+            <button title={focused ? 'Back to grid' : 'Focus'} onClick={onPin}>
+              {focused ? <LayoutGrid /> : <Pin />}
+            </button>
+          )}
+          <button title="Toggle full screen" onClick={full}>
+            <Maximize />
           </button>
-        )}
-        {onPin && (
-          <button title={focused ? 'Back to grid' : 'Focus'} onClick={onPin}>
-            {focused ? <LayoutGrid /> : <Pin />}
-          </button>
-        )}
-        <button title="Toggle full screen" onClick={full}>
-          <Maximize />
-        </button>
-      </div>
-      {mix && (
-        <label className="vc-mix">
-          <Volume2 size={15} />
-          <input
-            type="range"
-            min="0"
-            max="200"
-            value={volume}
-            onChange={(e) => onVolume(Number(e.currentTarget.value))}
-            aria-label="Participant volume"
-          />
-          {volume}%
-        </label>
+          {!local && screen && onLeaveStream && (
+            <button
+              type="button"
+              className="vc-tool-danger"
+              title="Leave stream"
+              aria-label="Leave stream"
+              onClick={onLeaveStream}
+            >
+              <LogOut />
+            </button>
+          )}
+        </div>
+      )}
+      {mix && !local && (
+        <div className="vc-mix" onDoubleClick={(e) => e.stopPropagation()}>
+          {screen ? (
+            <>
+              <button
+                type="button"
+                className={'vc-mix-mute' + (effectiveStreamMuted ? ' muted' : '')}
+                title={effectiveStreamMuted ? 'Unmute stream audio' : 'Mute stream audio'}
+                aria-label={effectiveStreamMuted ? 'Unmute stream audio' : 'Mute stream audio'}
+                onClick={onToggleStreamMute}
+              >
+                {effectiveStreamMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              </button>
+              <span className="vc-mix-label">Stream</span>
+              <input
+                type="range"
+                min="0"
+                max="200"
+                value={streamMuted ? 0 : streamVolume}
+                onChange={(e) => {
+                  const next = Number(e.currentTarget.value)
+                  if (streamMuted && next > 0) onToggleStreamMute?.()
+                  onStreamVolume?.(next)
+                }}
+                aria-label="Stream volume"
+              />
+              <span>{streamMuted ? 0 : streamVolume}%</span>
+            </>
+          ) : (
+            <label className="vc-mix-inner">
+              <Volume2 size={15} />
+              <input
+                type="range"
+                min="0"
+                max="200"
+                value={volume}
+                onChange={(e) => onVolume(Number(e.currentTarget.value))}
+                aria-label="Participant volume"
+              />
+              <span>{volume}%</span>
+            </label>
+          )}
+        </div>
       )}
     </div>
   )
@@ -577,10 +766,11 @@ export default function Voice({
   const [connection, setConnection] = useState(ConnectionState.Connecting)
   const [attempt, retry] = useState(0)
   const [rejoining, setRejoining] = useState(false)
-  const [, refresh] = useState(0)
+  const [refreshTick, refresh] = useState(0)
   const [prefs, setPrefs] = useState(getPreferences)
   const features = useFeatures()
   const screenShareState = useFeature('stream.screenShare')
+  const popoutState = useFeature('stream.popout')
   const systemAudioState = useFeature('stream.systemAudio')
   const cameraState = useFeature('stream.camera')
   const cameraBgState = useFeature('stream.cameraBackground')
@@ -588,6 +778,12 @@ export default function Voice({
   const noiseAiState = useFeature('audio.noiseAi')
   const noiseDfn3State = useFeature('audio.noiseDfn3')
   const enhanceState = useFeature('audio.listeningEnhancement')
+  const [watchedStreams, setWatchedStreams] = useState<string[]>([])
+  const [mutedStreams, setMutedStreams] = useState<string[]>([])
+  const [popoutId, setPopoutId] = useState<string | null>(null)
+  const watchedRef = useRef<string[]>(watchedStreams)
+  watchedRef.current = watchedStreams
+  const popoutFocusRef = useRef<(() => void) | null>(null)
   const sanitizePrefs = useCallback(
     (p: Preferences): Preferences => {
       let noiseMode = p.noiseMode
@@ -712,24 +908,40 @@ export default function Voice({
     setRejoining(false)
     setPanel(null)
     setFocus(undefined)
+    setWatchedStreams([])
+    setMutedStreams([])
+    setPopoutId(null)
     const update = () => {
       if (!disposed) refresh((count) => count + 1)
     }
     const playback = () => {
       if (!disposed) setPlayBlocked(!client.canPlaybackAudio)
     }
+    const syncRemoteScreen = (pub: unknown, participant: Participant) => {
+      const p = pub as { source?: Track.Source; setSubscribed?: (s: boolean) => void }
+      if (
+        (p.source === Track.Source.ScreenShare || p.source === Track.Source.ScreenShareAudio) &&
+        typeof p.setSubscribed === 'function'
+      ) {
+        p.setSubscribed(watchedRef.current.includes(participant.identity))
+      }
+      update()
+    }
     client
       .on(RoomEvent.ConnectionStateChanged, (state) => {
         if (disposed) return
         setConnection(state)
-        if (state === ConnectionState.Disconnected) setPanel(null)
+        if (state === ConnectionState.Disconnected) {
+          setPanel(null)
+          setPopoutId(null)
+        }
       })
       .on(RoomEvent.ParticipantConnected, update)
       .on(RoomEvent.ParticipantDisconnected, update)
       .on(RoomEvent.ParticipantNameChanged, update)
       .on(RoomEvent.TrackSubscribed, update)
       .on(RoomEvent.TrackUnsubscribed, update)
-      .on(RoomEvent.TrackPublished, update)
+      .on(RoomEvent.TrackPublished, syncRemoteScreen)
       .on(RoomEvent.TrackUnpublished, update)
       .on(RoomEvent.LocalTrackPublished, update)
       .on(RoomEvent.LocalTrackUnpublished, update)
@@ -1143,6 +1355,70 @@ export default function Voice({
   }, [toggleMute, toggleDeafen, toggleShare, hidden, shareBusy, panel])
 
   const userById = useMemo(() => new Map(users.map((u) => [String(u.id), u])), [users])
+  const activeStreamList = useMemo(() => (streams ? streams.split(',') : []), [streams])
+  useEffect(() => {
+    const active = new Set(activeStreamList)
+    setWatchedStreams((prev) => {
+      const next = prev.filter((id) => active.has(id))
+      return next.length === prev.length ? prev : next
+    })
+    setMutedStreams((prev) => {
+      const next = prev.filter((id) => active.has(id))
+      return next.length === prev.length ? prev : next
+    })
+    setPopoutId((prev) => {
+      if (!prev) return null
+      if (prev === local?.identity) return sharing ? prev : null
+      return active.has(prev) ? prev : null
+    })
+  }, [activeStreamList, local?.identity, sharing])
+
+  const setStreamSubscription = useCallback(
+    (identity: string, subscribed: boolean) => {
+      const remote = room?.remoteParticipants.get(identity)
+      if (!remote) return
+      for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+        const pub = remote.getTrackPublication(source) as
+          { isSubscribed?: boolean; setSubscribed?: (s: boolean) => void } | undefined
+        if (pub && typeof pub.setSubscribed === 'function' && pub.isSubscribed !== subscribed) {
+          pub.setSubscribed(subscribed)
+        }
+      }
+    },
+    [room],
+  )
+
+  useEffect(() => {
+    if (!room || !connected) return
+    const watched = new Set(watchedStreams)
+    for (const p of room.remoteParticipants.values()) {
+      setStreamSubscription(p.identity, watched.has(p.identity))
+    }
+  }, [room, connected, watchedStreams, streams, refreshTick, setStreamSubscription])
+
+  const joinStream = useCallback(
+    (person: Participant) => {
+      setWatchedStreams((prev) => (prev.includes(person.identity) ? prev : [...prev, person.identity]))
+      setStreamSubscription(person.identity, true)
+      setFocus(person.sid + '-screen')
+    },
+    [setStreamSubscription],
+  )
+  const leaveStream = useCallback(
+    (person: Participant) => {
+      setWatchedStreams((prev) => prev.filter((id) => id !== person.identity))
+      setStreamSubscription(person.identity, false)
+      setPopoutId((prev) => (prev === person.identity ? null : prev))
+      setFocus((prev) => (prev === person.sid + '-screen' ? '' : prev))
+    },
+    [setStreamSubscription],
+  )
+  const toggleStreamMute = useCallback((identity: string) => {
+    setMutedStreams((prev) =>
+      prev.includes(identity) ? prev.filter((id) => id !== identity) : [...prev, identity],
+    )
+  }, [])
+
   const people = local ? [local, ...remotes] : []
   const tiles = [
     ...people
@@ -1150,10 +1426,31 @@ export default function Voice({
       .map((person) => ({ person, screen: true, id: person.sid + '-screen' })),
     ...people.map((person) => ({ person, screen: false, id: person.sid })),
   ]
-  const focus = selectedTile ?? tiles.find((t) => t.screen && t.person !== local)?.id
+  const focus =
+    selectedTile ??
+    tiles.find(
+      (t) =>
+        t.screen &&
+        t.person !== local &&
+        watchedStreams.includes(t.person.identity) &&
+        popoutId !== t.person.identity,
+    )?.id
   const focused = tiles.length > 1 && tiles.some((t) => t.id === focus)
   if (focused) tiles.sort((a, b) => Number(b.id === focus) - Number(a.id === focus))
   const cols = tiles.length === 1 ? 1 : tiles.length <= 4 ? 2 : tiles.length <= 9 ? 3 : 4
+  const popoutPerson =
+    popoutId && popoutState === 'enabled'
+      ? people.find(
+          (p) =>
+            p.identity === popoutId &&
+            p.isScreenShareEnabled &&
+            (p === local || watchedStreams.includes(p.identity)),
+        )
+      : undefined
+  const popoutMedia = popoutPerson?.getTrackPublication(Track.Source.ScreenShare)
+  const popoutVideo = popoutMedia && !popoutMedia.isMuted ? popoutMedia.videoTrack : undefined
+  const popoutUser = popoutPerson ? userById.get(popoutPerson.identity) : undefined
+  const popoutName = popoutPerson ? popoutUser?.displayName || popoutPerson.name || popoutPerson.identity : ''
   const disconnected = connection === ConnectionState.Disconnected
   const connecting = connection === ConnectionState.Connecting
   const label = connected
@@ -1208,23 +1505,27 @@ export default function Voice({
         </div>
       )}
       {remotes.map((p) =>
-        Array.from(p.audioTrackPublications.values()).map(
-          (pub) =>
-            pub.audioTrack && (
-              <Sound
-                key={pub.trackSid}
-                context={(room!.options.webAudioMix as { audioContext: AudioContext }).audioContext}
-                enhancement={pub.source === Track.Source.Microphone ? activePrefs.enhancement : 'off'}
-                track={pub.audioTrack as RemoteAudioTrack}
-                muted={deafened}
-                volume={
-                  (Math.min(200, ((volumes[p.identity] ?? 100) * master) / 100) * prefs.outputVolume) / 100
-                }
-                output={prefs.output}
-                blocked={setProblem}
-              />
-            ),
-        ),
+        Array.from(p.audioTrackPublications.values()).map((pub) => {
+          if (!pub.audioTrack) return null
+          const isStreamAudio = pub.source === Track.Source.ScreenShareAudio
+          if (isStreamAudio && !watchedStreams.includes(p.identity)) return null
+          const streamMuted = isStreamAudio && mutedStreams.includes(p.identity)
+          const rawVolume = isStreamAudio
+            ? (volumes['s:' + p.identity] ?? 100)
+            : Math.min(200, ((volumes[p.identity] ?? 100) * master) / 100)
+          return (
+            <Sound
+              key={pub.trackSid}
+              context={(room!.options.webAudioMix as { audioContext: AudioContext }).audioContext}
+              enhancement={pub.source === Track.Source.Microphone ? activePrefs.enhancement : 'off'}
+              track={pub.audioTrack as RemoteAudioTrack}
+              muted={deafened || streamMuted}
+              volume={(rawVolume * prefs.outputVolume) / 100}
+              output={prefs.output}
+              blocked={setProblem}
+            />
+          )
+        }),
       )}
       {disconnected || connecting ? (
         <div className="vc-center">
@@ -1253,6 +1554,34 @@ export default function Voice({
               onPin={tiles.length > 1 ? () => setFocus(t.id === focus ? '' : t.id) : undefined}
               volume={volumes[t.person.identity] ?? 100}
               onVolume={(value) => onVolume(t.person.identity, value)}
+              joined={!t.screen || t.person === local || watchedStreams.includes(t.person.identity)}
+              poppedOut={t.screen && popoutPerson?.identity === t.person.identity}
+              streamVolume={volumes['s:' + t.person.identity] ?? 100}
+              streamMuted={mutedStreams.includes(t.person.identity)}
+              onJoinStream={t.screen && t.person !== local ? () => joinStream(t.person) : undefined}
+              onLeaveStream={t.screen && t.person !== local ? () => leaveStream(t.person) : undefined}
+              onStreamVolume={
+                t.screen && t.person !== local
+                  ? (value) => onVolume('s:' + t.person.identity, value)
+                  : undefined
+              }
+              onToggleStreamMute={
+                t.screen && t.person !== local ? () => toggleStreamMute(t.person.identity) : undefined
+              }
+              onPopout={
+                t.screen
+                  ? () => {
+                      if (popoutState !== 'enabled') {
+                        setProblem(featureMessage(popoutState, 'Pop-out stream window'))
+                        return
+                      }
+                      setPopoutId(t.person.identity)
+                    }
+                  : undefined
+              }
+              onFocusPopout={() => popoutFocusRef.current?.()}
+              onReturnFromPopout={() => setPopoutId(null)}
+              popoutState={popoutState}
             />
           ))}
         </div>
@@ -1368,6 +1697,21 @@ export default function Voice({
           open={panel === 'soundboard' && !hidden}
           close={() => setPanel(null)}
           onError={setProblem}
+        />
+      )}
+      {popoutPerson && (
+        <StreamPopout
+          name={popoutName}
+          local={popoutPerson === local}
+          track={popoutVideo}
+          streamVolume={volumes['s:' + popoutPerson.identity] ?? 100}
+          streamMuted={mutedStreams.includes(popoutPerson.identity)}
+          onStreamVolume={(value) => onVolume('s:' + popoutPerson.identity, value)}
+          onToggleStreamMute={() => toggleStreamMute(popoutPerson.identity)}
+          onReturn={() => setPopoutId(null)}
+          onLeave={popoutPerson !== local ? () => leaveStream(popoutPerson) : undefined}
+          onError={setProblem}
+          focusRef={popoutFocusRef}
         />
       )}
     </section>

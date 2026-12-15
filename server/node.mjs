@@ -116,7 +116,8 @@ export function startNode(config) {
               .writeHead(ready || connected ? 200 : 503)
               .end(JSON.stringify({ ok: ready, relay: connected, turn: connected && !!turn }))
           if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
-          const update = /^\/updates\/((?:admin-)?latest\.json|[A-Za-z0-9._-]+\.exe)$/.exec(path)
+          const update =
+            /^\/updates\/((?:admin-|linux-)?latest\.json|[A-Za-z0-9._-]+\.(?:exe|AppImage|deb))$/.exec(path)
           if (update) return await serveUpdate(req, res, config.UPDATES, update[1])
         }
       } catch {

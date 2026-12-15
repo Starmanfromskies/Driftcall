@@ -356,7 +356,8 @@ export function start(config) {
         if (req.method === 'GET' || req.method === 'HEAD') {
           if (path === '/health') return json(res, { ok: true })
           if (path === '/routes') return json(res, directory())
-          const update = /^\/updates\/((?:admin-)?latest\.json|[A-Za-z0-9._-]+\.exe)$/.exec(path)
+          const update =
+            /^\/updates\/((?:admin-|linux-)?latest\.json|[A-Za-z0-9._-]+\.(?:exe|AppImage|deb))$/.exec(path)
           if (update) return await serveUpdate(req, res, config.UPDATES, update[1])
           if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
         }

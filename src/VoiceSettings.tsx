@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { MonitorUp, RotateCcw, X } from 'lucide-react'
+import { MonitorUp, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { DeviceTests } from './DeviceTests'
 import { MicThreshold } from './MicThreshold'
 import { pictureBackground } from './cameraBackground'
 import { keyName, talkKey, subscribePreferences, type Preferences } from './preferences'
 import { FeatureGuard, FeatureNotice, optionLabel, useFeature } from './FeatureGate'
+import {
+  entranceSoundGain,
+  playCue,
+  setSoundCategoryVolume,
+  setSoundVolume,
+  soundMix,
+  soundVolume,
+  subscribeSoundSettings,
+  type SoundCategory,
+} from './sounds'
+import { builtinSounds } from './soundLibrary'
+import { playBuiltinSound, stopPreviewSound } from './soundPlayer'
 
 const formFields = [
   'input',
@@ -51,7 +63,31 @@ export function VoiceSettingsForm({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [testAnalyser, setTestAnalyser] = useState<AnalyserNode | null>(null)
+  const [masterSound, setMasterSound] = useState(soundVolume)
+  const [mix, setMix] = useState(soundMix)
+  const lastNonZero = useRef<Record<'master' | SoundCategory, number>>({
+    master: Math.max(10, soundVolume() || 65),
+    entrance: Math.max(10, soundMix().entrance || 100),
+    soundboard: Math.max(10, soundMix().soundboard || 100),
+    call: Math.max(10, soundMix().call || 100),
+    notifications: Math.max(10, soundMix().notifications || 100),
+  })
+  const previewCancel = useRef<(() => void) | undefined>(undefined)
   const revision = useRef(0)
+  useEffect(() => {
+    const sync = () => {
+      setMasterSound(soundVolume())
+      setMix(soundMix())
+    }
+    return subscribeSoundSettings(sync)
+  }, [])
+  useEffect(
+    () => () => {
+      previewCancel.current?.()
+      stopPreviewSound()
+    },
+    [],
+  )
   const noiseAiState = useFeature('audio.noiseAi')
   const noiseDfn3State = useFeature('audio.noiseDfn3')
   const enhanceState = useFeature('audio.listeningEnhancement')
@@ -333,6 +369,129 @@ export function VoiceSettingsForm({
       </p>
     </>
   )
+  const soundRows: {
+    id: 'master' | SoundCategory
+    title: string
+    detail: string
+    value: number
+    set: (n: number) => void
+    preview: () => void
+  }[] = [
+    {
+      id: 'master',
+      title: 'Master app sounds',
+      detail: 'Overall volume for cues, entrance sounds and alerts.',
+      value: masterSound,
+      set: (n) => {
+        if (n > 0) lastNonZero.current.master = n
+        setSoundVolume(n)
+      },
+      preview: () => {
+        previewCancel.current?.()
+        previewCancel.current = playCue('join', 'preview')
+      },
+    },
+    {
+      id: 'entrance',
+      title: 'Entrance sounds',
+      detail: 'Sounds played when members join your server or voice room.',
+      value: mix.entrance,
+      set: (n) => {
+        if (n > 0) lastNonZero.current.entrance = n
+        setSoundCategoryVolume('entrance', n)
+      },
+      preview: () => {
+        const sample = builtinSounds[0]
+        if (sample) void playBuiltinSound(sample.id, entranceSoundGain(100)).catch(() => {})
+      },
+    },
+    {
+      id: 'soundboard',
+      title: 'Soundboard clips',
+      detail: 'Built-in and custom clips played during voice calls.',
+      value: mix.soundboard,
+      set: (n) => {
+        if (n > 0) lastNonZero.current.soundboard = n
+        setSoundCategoryVolume('soundboard', n)
+      },
+      preview: () => {
+        const sample = builtinSounds[1] ?? builtinSounds[0]
+        if (sample) void playBuiltinSound(sample.id, mix.soundboard / 100).catch(() => {})
+      },
+    },
+    {
+      id: 'call',
+      title: 'Call & voice cues',
+      detail: 'Join, leave, mute, deafen, camera, stream and ringing cues.',
+      value: mix.call,
+      set: (n) => {
+        if (n > 0) lastNonZero.current.call = n
+        setSoundCategoryVolume('call', n)
+      },
+      preview: () => {
+        previewCancel.current?.()
+        previewCancel.current = playCue('join', 'preview')
+      },
+    },
+    {
+      id: 'notifications',
+      title: 'Messages & alerts',
+      detail: 'Incoming message, friend request and new member sounds.',
+      value: mix.notifications,
+      set: (n) => {
+        if (n > 0) lastNonZero.current.notifications = n
+        setSoundCategoryVolume('notifications', n)
+      },
+      preview: () => {
+        previewCancel.current?.()
+        previewCancel.current = playCue('message', 'preview')
+      },
+    },
+  ]
+  const appSounds = (
+    <div className="vc-sound-mixer" aria-label="App and feature sound volumes">
+      {soundRows.map((row) => {
+        const muted = row.value === 0
+        const disabledPreview = muted || (row.id !== 'soundboard' && row.id !== 'master' && masterSound === 0)
+        return (
+          <div className="vc-sound-row" key={row.id}>
+            <div className="vc-sound-row-label">
+              <b>{row.title}</b>
+              <small>{row.detail}</small>
+            </div>
+            <button
+              type="button"
+              className={muted ? 'muted' : undefined}
+              title={muted ? 'Unmute ' + row.title : 'Mute ' + row.title}
+              aria-label={(muted ? 'Unmute ' : 'Mute ') + row.title}
+              aria-pressed={muted}
+              onClick={() => row.set(muted ? lastNonZero.current[row.id] || 65 : 0)}
+            >
+              {muted ? <VolumeX /> : <Volume2 />}
+            </button>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={row.value}
+              aria-label={row.title + ' volume'}
+              onChange={(e) => row.set(Number(e.currentTarget.value))}
+            />
+            <output>{row.value}%</output>
+            <button
+              type="button"
+              title={'Preview ' + row.title}
+              aria-label={'Preview ' + row.title}
+              disabled={disabledPreview}
+              onClick={row.preview}
+            >
+              <Play fill="currentColor" />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
   const errorLine = error && <p className="vc-error">{error}</p>
   if (embedded)
     return (
@@ -341,6 +500,10 @@ export function VoiceSettingsForm({
           <div className="vc-group">
             <h3>Microphone and speakers</h3>
             {audio}
+          </div>
+          <div className="vc-group">
+            <h3>App &amp; feature sounds</h3>
+            {appSounds}
           </div>
           <div className="vc-group">
             <h3>Camera</h3>
@@ -387,6 +550,10 @@ export function VoiceSettingsForm({
           </button>
         </div>
         {audio}
+        <div className="vc-group">
+          <h3>App &amp; feature sounds</h3>
+          {appSounds}
+        </div>
         {video}
         {picker}
         {talk}

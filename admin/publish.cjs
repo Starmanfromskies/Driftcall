@@ -2,18 +2,36 @@ const { readFileSync, createReadStream, existsSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const { createHash } = require('node:crypto')
 const { pipeline } = require('node:stream/promises')
+const linuxUpdater = require('../desktop/linux-update.cjs')
 
 // Verify locally before opening SSH. Only fixed release names enter the remote command.
 function prepare(path, updates) {
   const filename = basename(path),
-    admin = filename === 'admin-latest.json'
-  if (!admin && filename !== 'latest.json') throw Error('Choose latest.json or admin-latest.json.')
+    admin = filename === 'admin-latest.json',
+    linux = filename === 'linux-latest.json'
+  if (!admin && !linux && filename !== 'latest.json')
+    throw Error('Choose latest.json, admin-latest.json or linux-latest.json.')
   const manifest = readFileSync(path)
   const info = JSON.parse(manifest)
+  const dir = dirname(path)
+  if (linux) {
+    const parent = dirname(dir)
+    const files = linuxUpdater.formats.map((format) => {
+      const checked = linuxUpdater.validateManifest(info, '0.0.0', format)
+      const direct = join(dir, checked.file)
+      const fallback = join(parent, checked.file)
+      const file = existsSync(direct) ? direct : fallback
+      const bytes = readFileSync(file)
+      const hash = createHash('sha256').update(bytes).digest('hex')
+      if (hash !== checked.sha256 || bytes.length !== checked.size)
+        throw Error('Linux package does not match the signed manifest.')
+      return { file, name: checked.file, hash, length: bytes.length }
+    })
+    return { files, filename, manifest }
+  }
   if (!updates.verify(info, '0.0.0', admin)) throw Error('Invalid release.')
   const asset = (admin ? 'LucidAdmin' : 'Driftcall') + '-Setup-' + info.version + '.exe'
   const full = (admin ? 'LucidAdmin-Full-' : 'Driftcall-Full-') + info.version + '.exe'
-  const dir = dirname(path)
   const names = [asset]
   if (existsSync(join(dir, full))) names.push(full)
   const files = names.map((name) => {

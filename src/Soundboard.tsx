@@ -4,6 +4,7 @@ import type { Room } from 'livekit-client'
 import { FeatureGuard, useFeature } from './FeatureGate'
 import { builtinSounds, findBuiltinSound, soundGenres, type SoundGenre } from './soundLibrary'
 import { getBuiltinAudioBuffer, shouldPlayEntrance } from './soundPlayer'
+import { soundboardSoundScale, subscribeSoundSettings } from './sounds'
 
 // Each built-in sound sends a single byte index (0..255). User clips are mono PCM samples
 // so the receiving client never needs to open a shared file or URL.
@@ -123,7 +124,10 @@ export default function Soundboard({
   const volume = (id: string) =>
     mix.current.deafened
       ? 0
-      : Math.min(2, (mix.current.outputVolume * (mix.current.volumes[id] ?? 100)) / 10000)
+      : Math.min(
+          2,
+          ((mix.current.outputVolume * (mix.current.volumes[id] ?? 100)) / 10000) * soundboardSoundScale(),
+        )
 
   function closeAudio() {
     const engine = audioRef.current
@@ -141,9 +145,13 @@ export default function Soundboard({
   }
 
   useEffect(() => {
-    audioRef.current.active.forEach(({ gain }, id) => {
-      gain.gain.value = volume(id)
-    })
+    const sync = () => {
+      audioRef.current.active.forEach(({ gain }, id) => {
+        gain.gain.value = volume(id)
+      })
+    }
+    sync()
+    return subscribeSoundSettings(sync)
   }, [output.outputVolume, output.volumes, output.deafened])
 
   useEffect(() => () => closeAudio(), [room, output.output])

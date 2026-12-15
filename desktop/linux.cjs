@@ -79,15 +79,14 @@ function newerRelease(releases, current) {
   return null
 }
 
-async function check(version) {
+async function checkGitHub(version, format) {
   const response = await fetch('https://api.github.com/repos/Starmanfromskies/Lucid/releases?per_page=20', {
     headers: { 'User-Agent': 'Lucid-Desktop' },
     signal: AbortSignal.timeout(12000),
   })
   if (!response.ok) throw Error('Could not check Linux releases.')
   const releases = await response.json()
-  const format = updater.formats[process.env.APPIMAGE ? 0 : 1]
-  return newerRelease(
+  const found = newerRelease(
     releases.map((r) => ({
       ...r,
       assets: r.assets.some((a) => a.name === updater.name(r.tag_name.slice(1), 'update.json'))
@@ -96,6 +95,26 @@ async function check(version) {
     })),
     version,
   )
+  return found ? { ...found, source: 'github' } : null
+}
+
+async function check(version) {
+  const format = updater.formats[process.env.APPIMAGE ? 0 : 1]
+  let hostChecked = false
+  let hostError
+  try {
+    const hosted = await updater.checkHost(version, format)
+    hostChecked = true
+    if (hosted) return hosted
+  } catch (e) {
+    hostError = e
+  }
+  try {
+    return await checkGitHub(version, format)
+  } catch (e) {
+    if (hostChecked) return null
+    throw hostError || e
+  }
 }
 
 function canSaveSession(storage) {

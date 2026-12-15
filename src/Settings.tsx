@@ -39,7 +39,7 @@ import {
 } from 'lucide-react'
 import { api } from './api'
 import { cueNames, type Cue } from './cues'
-import { playCue, setSoundVolume, soundVolume } from './sounds'
+import { playCue, setSoundVolume, soundVolume, subscribeSoundSettings } from './sounds'
 import { Avatar, DisplayName, lightColor } from './Avatar'
 import { AppearancePage, type useAppearance } from './Appearance'
 import type { State, User } from './model'
@@ -742,6 +742,7 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
   const [preview, selectPreview] = useState<Cue>('join')
   const cancel = useRef<(() => void) | undefined>(undefined)
   useEffect(() => () => cancel.current?.(), [])
+  useEffect(() => subscribeSoundSettings(rerender), [])
   const volume = soundVolume()
   const key = (channelId: number) => 'silent:' + me.id + ':' + channelId
   const muted = (channelId: number) => localStorage.getItem(key(channelId)) === 'true'

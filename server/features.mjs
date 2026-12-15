@@ -190,6 +190,13 @@ export const FEATURES = [
     description: 'Use real-time background blur or custom virtual camera images.',
     defaultUserState: 'enabled',
   },
+  {
+    key: 'stream.popout',
+    group: 'stream',
+    label: 'Pop-out Stream Window',
+    description: 'Open a live stream in its own resizable window separate from the stage.',
+    defaultUserState: 'enabled',
+  },
 
   // Voice & Audio
   {

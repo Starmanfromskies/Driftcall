@@ -25,6 +25,35 @@ test('Linux updater binds version, architecture, size and digest to publisher si
     assert.equal(await readFile(dest, 'utf8'), 'new')
   }
 })
+test('Signed Linux host manifest validates version, format, and Ed25519 signatures', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const items = updater.formats.map((format) => {
+    const file = updater.name('1.0.29', format)
+    const item = { file, size: 128, sha256: createHash('sha256').update(file).digest('hex') }
+    item.signature = sign(null, updater.payload(item), privateKey).toString('base64')
+    return item
+  })
+  const manifest = { version: '1.0.29', items }
+  for (const format of updater.formats) {
+    const ok = updater.validateManifest(manifest, '1.0.28', format, publicKey)
+    assert.equal(ok?.version, '1.0.29')
+    assert.equal(ok?.source, 'host')
+    assert.equal(ok?.file, updater.name('1.0.29', format))
+    assert.equal(updater.validateManifest(manifest, '1.0.29', format, publicKey), null)
+    assert.equal(updater.validateManifest(manifest, '1.0.30', format, publicKey), null)
+    assert.throws(() =>
+      updater.validateManifest({ version: '1.0.29', items: [] }, '1.0.28', format, publicKey),
+    )
+    assert.throws(() =>
+      updater.validateManifest(
+        { version: '1.0.29', items: items.map((x) => ({ ...x, size: x.size + 1 })) },
+        '1.0.28',
+        format,
+        publicKey,
+      ),
+    )
+  }
+})
 test('AppImage replacement preserves path and rolls back if restart cannot be scheduled', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'lucid-install-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

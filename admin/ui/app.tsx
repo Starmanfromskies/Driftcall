@@ -858,11 +858,16 @@ function App() {
             {page === 3 && (
               <AppControl
                 roles={roles}
+                supported={Array.isArray(data?.roles)}
                 users={users}
                 busy={busy}
                 initialUserId={appFocusUser}
                 onAction={(op, b, title) => change(op, b, title)}
                 onOpenNewRole={() => add('New role')}
+                onUpgradeCore={() => {
+                  go(2)
+                  add('Upgrade')
+                }}
               />
             )}
             {page === 4 && (

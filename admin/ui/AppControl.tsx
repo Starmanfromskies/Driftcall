@@ -43,11 +43,13 @@ export type AppAccount = {
 
 type Props = {
   roles: AppRole[]
+  supported?: boolean
   users: AppAccount[]
   busy: string
   initialUserId?: number
   onAction: (op: string, body: Record<string, unknown>, confirmTitle?: string) => void
   onOpenNewRole: () => void
+  onUpgradeCore?: () => void
 }
 
 const stateMeta: { id: FeatureState; label: string; hint: string; icon: typeof Check }[] = [
@@ -240,7 +242,16 @@ export function NewRoleModal({
   )
 }
 
-export function AppControl({ roles, users, busy, initialUserId, onAction, onOpenNewRole }: Props) {
+export function AppControl({
+  roles,
+  supported = true,
+  users,
+  busy,
+  initialUserId,
+  onAction,
+  onOpenNewRole,
+  onUpgradeCore,
+}: Props) {
   const [subtab, setSubtab] = useState<'roles' | 'members'>(initialUserId ? 'members' : 'roles')
   const [selectedRoleId, setSelectedRoleId] = useState<string>(roles[0]?.id ?? DEFAULT_ROLE_ID)
   const [selectedUserId, setSelectedUserId] = useState<number>(initialUserId ?? users[0]?.id ?? 0)
@@ -355,6 +366,27 @@ export function AppControl({ roles, users, busy, initialUserId, onAction, onOpen
   }
 
   const missingDefaults = roles.length < 7
+
+  if (!supported) {
+    return (
+      <div className="app-control">
+        <div className="empty" style={{ padding: '40px 24px', textAlign: 'center', maxWidth: 560, margin: '24px auto' }}>
+          <h2 style={{ marginBottom: 8 }}>Core server upgrade required</h2>
+          <p style={{ marginBottom: 16 }}>
+            Your connected Lucid core server is still running an older backend without APP roles and
+            feature controls. Run <b>Servers → Upgrade core</b> first to initialize the default roles
+            (Founder, Co-Founder, VIP, Pro, Plus, Beta-Tester, User) and enable role &amp; feature
+            management.
+          </p>
+          {onUpgradeCore && (
+            <button type="button" className="primary" onClick={onUpgradeCore}>
+              Open Upgrade core
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="app-control">

@@ -60,27 +60,38 @@ function setup() {
   fs.writeFileSync(path.join(__dirname, '../release/register-publisher.sh'), pre + '\n' + script)
 }
 function envelope(release, key) {
+  const linux = release.filename === 'linux-latest.json'
   const admin = release.filename === 'admin-latest.json'
-  const fallback = release.files[1]
+  const fallback = !linux ? release.files[1] : undefined
   const header = Buffer.from(
-    JSON.stringify({
-      admin,
-      manifest: JSON.parse(release.manifest),
-      full: fallback && { size: fallback.length, sha256: fallback.hash },
-    }),
+    JSON.stringify(
+      linux
+        ? {
+            channel: 'linux',
+            manifest: JSON.parse(release.manifest),
+          }
+        : {
+            admin,
+            manifest: JSON.parse(release.manifest),
+            full: fallback && { size: fallback.length, sha256: fallback.hash },
+          },
+    ),
   )
   const length = Buffer.alloc(4)
   length.writeUInt32BE(header.length)
   const signature = crypto.sign(null, Buffer.concat([Buffer.from('lucid-publish-v1\n'), header]), key)
   return Buffer.concat([length, signature, header])
 }
-async function publish(admin) {
+async function publish(target) {
+  const mode = target === true ? 'admin' : target === false ? 'client' : target
+  const admin = mode === 'admin'
+  const linux = mode === 'linux'
   const { Client } = require('../admin/node_modules/ssh2')
   const saved = JSON.parse(fs.readFileSync(profile))
   const file = path.join(
     __dirname,
     '../release',
-    admin ? 'admin/updates/admin-latest.json' : 'updates/latest.json',
+    admin ? 'admin/updates/admin-latest.json' : linux ? 'updates/linux-latest.json' : 'updates/latest.json',
   )
   const release = prepare(file, updates)
   if (
@@ -146,10 +157,10 @@ module.exports = { envelope, publish, configured: () => fs.existsSync(profile) }
 if (require.main === module) {
   const mode = process.argv[2]
   if (mode === 'setup') setup()
-  else if (['client', 'admin'].includes(mode))
-    publish(mode === 'admin').catch((e) => {
+  else if (['client', 'admin', 'linux'].includes(mode))
+    publish(mode).catch((e) => {
       console.error(e.message)
       process.exitCode = 1
     })
-  else throw Error('Use setup, client or admin')
+  else throw Error('Use setup, client, admin or linux')
 }

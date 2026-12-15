@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('drift', {
       'mediaUrl',
       'session',
       'copy',
+      'paste',
       'sources',
       'select',
       'open',

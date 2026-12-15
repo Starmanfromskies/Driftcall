@@ -56,7 +56,7 @@ import './dock.css'
 import core from '../desktop/host.json'
 import { api, ws } from './api'
 import { setInCall } from './callState'
-import { playCue, soundVolume, stopSounds } from './sounds'
+import { entranceSoundGain, playCue, stopSounds } from './sounds'
 import { findBuiltinSound } from './soundLibrary'
 import { playBuiltinSound, shouldPlayEntrance } from './soundPlayer'
 import type { Channel, Panel, Server, State, Status, User } from './model'
@@ -451,13 +451,12 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           event.userId !== state?.me &&
           !status.deafened &&
           !state?.blocked?.includes(event.userId) &&
-          soundVolume() > 0 &&
+          entranceSoundGain(100) > 0 &&
           shouldPlayEntrance(event.userId)
         ) {
           const sound = findBuiltinSound(event.soundId)
           if (sound) {
-            const userVol = (mixVolumes[String(event.userId)] ?? 100) / 100
-            const vol = (soundVolume() / 100) * userVol
+            const vol = entranceSoundGain(mixVolumes[String(event.userId)] ?? 100)
             if (vol > 0) {
               void playBuiltinSound(sound.id, vol).catch(() => {})
               const srv = state?.servers.find((s) => s.id === event.serverId)

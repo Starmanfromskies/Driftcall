@@ -307,7 +307,10 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
   probeNodes: async () => ({ [config.host]: 98, 'media.example.org': 37 }),
   init: async () => ({ version: '1.0.7', token: 'a'.repeat(43), invite: '' }),
   session: async () => {},
-  copy: async () => {},
+  copy: async (text: string) => {
+    ;(window as any).__harness.copied = text
+  },
+  paste: async () => (window as any).__harness.copied || '',
   sources: async () => [],
   select: async () => {},
   open: async (u: string) => {

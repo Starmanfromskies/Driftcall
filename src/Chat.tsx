@@ -48,6 +48,7 @@ import { moods } from './expressions/catalog.json'
 import { RoleBadge } from './RoleBadge'
 import { useFeature } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
+import { ChatMenu, type ChatMenuAnchor } from './ChatMenu'
 import './chat.css'
 
 const inlineLimit = 8 * 1024 ** 2
@@ -222,7 +223,7 @@ function EmojiPicker({
   )
 }
 
-function Attachment({ message }: { message: Message }) {
+function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: number }) {
   const file = message.file!
   const [busy, setBusy] = useState(false)
   const [percent, progress] = useState(0)
@@ -230,6 +231,8 @@ function Attachment({ message }: { message: Message }) {
   const [preview, setPreview] = useState('')
   const [hidden, hide] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const lastSave = useRef(saveSeq)
+  const loadRef = useRef<(show: boolean) => Promise<void>>(async () => {})
   const large = file.size > inlineLimit
   const image = /\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1].toLowerCase().replace(/^jpg$/, 'jpeg')
   const display =
@@ -283,6 +286,13 @@ function Attachment({ message }: { message: Message }) {
       setBusy(false)
     }
   }
+  loadRef.current = load
+  useEffect(() => {
+    if (saveSeq > lastSave.current) {
+      lastSave.current = saveSeq
+      void loadRef.current(false)
+    }
+  }, [saveSeq])
   return (
     <div ref={ref} className={display && !hidden && !error ? 'dc-media dc-' + display : ''}>
       <div className="dc-file">
@@ -348,6 +358,12 @@ function richText(text: string) {
 }
 
 type Mutation = 'delete' | 'react' | 'pin' | 'edit'
+type RowCommand = {
+  messageId: number
+  action: 'edit' | 'react-picker' | 'react' | 'pin' | 'delete' | 'download'
+  emoji?: string
+  seq: number
+}
 function Row({
   msg,
   user,
@@ -359,6 +375,7 @@ function Row({
   compact,
   refresh,
   reply,
+  command,
 }: {
   msg: Message
   user?: User
@@ -370,11 +387,15 @@ function Row({
   compact: boolean
   refresh: (id: number) => void
   reply: () => void
+  command?: RowCommand
 }) {
   const [mode, setMode] = useState<'edit' | 'react' | 'delete' | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [saveSeq, setSaveSeq] = useState(0)
+  const lastCmd = useRef(0)
+  const mutateRef = useRef<(action: Mutation, extra?: object) => Promise<void>>(async () => {})
   async function mutate(action: Mutation, extra?: object) {
     if (busy) return
     setBusy(true)
@@ -389,13 +410,35 @@ function Row({
       setBusy(false)
     }
   }
+  mutateRef.current = mutate
+  useEffect(() => {
+    if (!command || command.messageId !== msg.id || command.seq === lastCmd.current) return
+    lastCmd.current = command.seq
+    if (command.action === 'edit' && msg.userId === mine && !blocked) {
+      setDraft(msg.text)
+      setMode('edit')
+    } else if (command.action === 'react-picker' && !blocked) {
+      setMode('react')
+    } else if (command.action === 'react' && command.emoji && !blocked) {
+      void mutateRef.current('react', { emoji: command.emoji })
+    } else if (command.action === 'pin' && !blocked) {
+      void mutateRef.current('pin')
+    } else if (command.action === 'delete' && canDelete && !blocked) {
+      setMode('delete')
+    } else if (command.action === 'download' && msg.file) {
+      setSaveSeq((n) => n + 1)
+    }
+  }, [command, msg.id, msg.text, msg.userId, msg.file, mine, canDelete, blocked])
   const save = () => {
     if (draft.trim() || msg.file) void mutate('edit', { text: draft.trim() })
   }
   const profile = () => window.dispatchEvent(new CustomEvent('drift-profile', { detail: msg.userId }))
   const stamp = <time title={new Date(msg.createdAt).toLocaleString('en')}>{time.format(msg.createdAt)}</time>
   return (
-    <article className={'dc-row' + (compact ? ' dc-compact' : '') + (mode ? ' dc-selected' : '')}>
+    <article
+      data-message-id={msg.id}
+      className={'dc-row' + (compact ? ' dc-compact' : '') + (mode ? ' dc-selected' : '')}
+    >
       <div className="dc-avatar">
         {compact ? (
           stamp
@@ -479,7 +522,7 @@ function Row({
             {msg.editedAt && <small> (edited)</small>}
           </div>
         )}
-        {msg.file && <Attachment message={msg} />}
+        {msg.file && <Attachment message={msg} saveSeq={saveSeq} />}
         {msg.reactions.length > 0 && (
           <div className="dc-reactions">
             {msg.reactions.map(({ emoji, userIds }) => {
@@ -562,11 +605,18 @@ function Row({
   )
 }
 
+type FeedBridge = {
+  messages: Map<number, Message>
+  away: boolean
+  jumpLatest: () => void
+}
 type FeedProps = Props & {
   search: string
   pinned: boolean
   reply: (message: Message) => void
   sent: number
+  command?: RowCommand
+  bridge: React.MutableRefObject<FeedBridge>
 }
 
 const Feed = memo(function Feed({
@@ -580,6 +630,8 @@ const Feed = memo(function Feed({
   reply,
   sent,
   onInvite,
+  command,
+  bridge,
 }: FeedProps) {
   const isDM = channel.type === 'dm'
   const {
@@ -602,6 +654,7 @@ const Feed = memo(function Feed({
   const byId = new Map(users.map((user) => [user.id, user]))
   const author = (id: number) => byId.get(id)?.displayName ?? 'Former member'
   const messages = new Map(items.map((m) => [m.id, m]))
+  bridge.current = { messages, away, jumpLatest: markBottom }
   return (
     <div className="dc-feed-wrap">
       <div
@@ -675,6 +728,7 @@ const Feed = memo(function Feed({
                   compact={compact}
                   refresh={(id) => request.current(id)}
                   reply={() => reply(m)}
+                  command={command?.messageId === m.id ? command : undefined}
                 />
               </div>
             )
@@ -765,6 +819,13 @@ function Conversation(props: Props) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [dragging, setDragging] = useState(false)
+  const [contextMenu, setContextMenu] = useState<ChatMenuAnchor | null>(null)
+  const [rowCommand, setRowCommand] = useState<RowCommand>()
+  const [channelMuted, setChannelMuted] = useState(
+    () => localStorage.getItem('silent:' + me + ':' + channel.id) === 'true',
+  )
+  const commandSeq = useRef(0)
+  const feedBridge = useRef<FeedBridge>({ messages: new Map(), away: false, jumpLatest: () => {} })
   const input = useRef<HTMLTextAreaElement>(null)
   const searchBox = useRef<HTMLInputElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -928,11 +989,127 @@ function Conversation(props: Props) {
     return () => window.removeEventListener('keydown', find)
   }, [])
 
+  useEffect(() => {
+    const syncMute = () => setChannelMuted(localStorage.getItem('silent:' + me + ':' + channel.id) === 'true')
+    window.addEventListener('lucid-alerts', syncMute)
+    return () => window.removeEventListener('lucid-alerts', syncMute)
+  }, [me, channel.id])
+
+  function issueCommand(messageId: number, action: RowCommand['action'], emoji?: string) {
+    setRowCommand({ messageId, action, emoji, seq: ++commandSeq.current })
+  }
+
+  function handleContextMenu(ev: React.MouseEvent | React.KeyboardEvent) {
+    const target = ev.target as Element | null
+    if (!target) return
+    if (target.closest('[data-member-id]')) return
+    if (target.closest('.chat-menu')) {
+      ev.preventDefault()
+      return
+    }
+    ev.preventDefault()
+    ev.stopPropagation()
+    const keyboard = !('clientX' in ev) || (ev.clientX === 0 && ev.clientY === 0)
+    const rect = target.getBoundingClientRect()
+    const x = keyboard ? rect.left + Math.min(rect.width / 2, 160) : ev.clientX
+    const y = keyboard ? rect.top + Math.min(rect.height / 2, 32) : ev.clientY
+
+    if (input.current && (target === input.current || input.current.contains(target))) {
+      const node = input.current
+      setContextMenu({
+        kind: 'input',
+        x,
+        y,
+        keyboard,
+        hasSelection: node.selectionStart !== node.selectionEnd,
+        hasText: node.value.length > 0,
+      })
+      return
+    }
+
+    const rowEl = target.closest<HTMLElement>('[data-message-id]')
+    if (rowEl) {
+      const msgId = Number(rowEl.dataset.messageId)
+      const message = feedBridge.current.messages.get(msgId)
+      if (message) {
+        const linkBtn = target.closest<HTMLElement>('.dc-link')
+        const link = linkBtn?.textContent?.trim() || undefined
+        const authorUser = users.find((u) => u.id === message.userId)
+        setContextMenu({
+          kind: 'message',
+          x,
+          y,
+          keyboard,
+          message,
+          author: authorUser,
+          canEdit: message.userId === me,
+          canDelete: message.userId === me || (!!props.canManage && !isDM),
+          link,
+          selectedText: window.getSelection()?.toString() || '',
+        })
+        return
+      }
+    }
+
+    setContextMenu({
+      kind: 'chat',
+      x,
+      y,
+      keyboard,
+      selectedText: window.getSelection()?.toString() || '',
+    })
+  }
+
+  function cutInput() {
+    const node = input.current
+    if (!node || node.selectionStart === node.selectionEnd) return
+    const selected = text.slice(node.selectionStart, node.selectionEnd)
+    void window.drift.copy(selected)
+    const start = node.selectionStart
+    setDraft(text.slice(0, start) + text.slice(node.selectionEnd))
+    node.focus()
+    requestAnimationFrame(() => node.setSelectionRange(start, start))
+  }
+
+  function copyInput() {
+    const node = input.current
+    if (!node || node.selectionStart === node.selectionEnd) return
+    void window.drift.copy(text.slice(node.selectionStart, node.selectionEnd))
+    node.focus()
+  }
+
+  async function pasteInput() {
+    try {
+      const clip = window.drift.paste ? await window.drift.paste() : await navigator.clipboard?.readText?.()
+      if (clip) insert(clip)
+    } catch {}
+  }
+
+  function selectAllInput() {
+    const node = input.current
+    if (!node) return
+    node.focus()
+    node.select()
+  }
+
+  function toggleChannelMute() {
+    const next = !channelMuted
+    try {
+      localStorage.setItem('silent:' + me + ':' + channel.id, String(next))
+      setChannelMuted(next)
+      window.dispatchEvent(new Event('lucid-alerts'))
+    } catch {}
+  }
+
   const terms = filter === 'search' ? search : ''
   return (
     <section
       className="dc-chat"
       aria-label="Conversation"
+      onContextMenu={handleContextMenu}
+      onKeyDown={(ev) => {
+        if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) handleContextMenu(ev)
+      }}
       onDragOver={(ev) => {
         if (ev.dataTransfer.types.includes('Files')) {
           ev.preventDefault()
@@ -1031,6 +1208,8 @@ function Conversation(props: Props) {
         search={terms}
         pinned={filter === 'pinned'}
         reply={startReply}
+        command={rowCommand}
+        bridge={feedBridge}
       />
       {props.blocked ? (
         <p className="dc-blocked" role="status">
@@ -1196,6 +1375,49 @@ function Conversation(props: Props) {
           <Paperclip />
           Drop a file to attach it
         </div>
+      )}
+      {contextMenu && (
+        <ChatMenu
+          anchor={contextMenu}
+          channel={channel}
+          blocked={!!props.blocked}
+          muted={channelMuted}
+          pinnedFilter={filter === 'pinned'}
+          away={feedBridge.current.away}
+          canInvite={!isDM && !!onInvite}
+          close={() => setContextMenu(null)}
+          onQuickReact={(messageId, emoji) => issueCommand(messageId, 'react', emoji)}
+          onOpenReactionPicker={(messageId) => issueCommand(messageId, 'react-picker')}
+          onReply={startReply}
+          onEdit={(messageId) => issueCommand(messageId, 'edit')}
+          onPin={(messageId) => issueCommand(messageId, 'pin')}
+          onDelete={(messageId) => issueCommand(messageId, 'delete')}
+          onDownload={(messageId) => issueCommand(messageId, 'download')}
+          onMention={(username) => insert('@' + username + ' ')}
+          onProfile={(userId) => window.dispatchEvent(new CustomEvent('drift-profile', { detail: userId }))}
+          onCopyText={(value) => void window.drift.copy(value)}
+          onOpenLink={(url) => void window.drift.open(url)}
+          onCut={cutInput}
+          onCopyInput={copyInput}
+          onPasteInput={() => void pasteInput()}
+          onSelectAllInput={selectAllInput}
+          onAttach={() => {
+            openLibrary(undefined)
+            picker.current?.click()
+          }}
+          onOpenEmoji={() => {
+            openLibrary(undefined)
+            setEmoji(true)
+          }}
+          onSearch={() => {
+            setFilter('search')
+            requestAnimationFrame(() => searchBox.current?.focus())
+          }}
+          onTogglePinned={() => setFilter(filter === 'pinned' ? null : 'pinned')}
+          onJumpLatest={() => feedBridge.current.jumpLatest()}
+          onToggleMute={toggleChannelMute}
+          onInvite={() => onInvite?.()}
+        />
       )}
     </section>
   )

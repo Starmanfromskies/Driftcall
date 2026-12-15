@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises')
 const { createWriteStream } = require('node:fs')
 const { pipeline } = require('node:stream/promises')
+const https = require('node:https')
 const path = require('node:path')
 const { createHash, verify } = require('node:crypto')
 const { spawn, execFile } = require('node:child_process')
@@ -10,9 +11,22 @@ const { promisify } = require('node:util')
 const formats = ['x86_64.AppImage', 'amd64.deb']
 const name = (version, format) => 'Lucid-' + version + '-linux-' + format
 const payload = ({ file, size, sha256 }) => Buffer.from(['lucid-linux-v1', file, size, sha256].join('\n'))
+
+function newerVersion(candidate, current) {
+  if (!/^\d+\.\d+\.\d+$/.test(candidate)) return false
+  if (!current) return true
+  const before = current.split('.').map(Number)
+  const diff = candidate
+    .split('.')
+    .map((n, i) => +n - before[i])
+    .find((n) => n !== 0)
+  return (diff ?? 0) > 0
+}
+
 function validate(item, file, key = publicKey) {
   if (
     !item ||
+    typeof item.signature !== 'string' ||
     item.file !== file ||
     !Number.isSafeInteger(item.size) ||
     item.size <= 0 ||
@@ -23,12 +37,79 @@ function validate(item, file, key = publicKey) {
     throw Error('Invalid Linux update signature')
   return item
 }
+
+function validateManifest(manifest, current, format, key = publicKey) {
+  if (!manifest || typeof manifest !== 'object' || !/^\d+\.\d+\.\d+$/.test(manifest.version))
+    throw Error('Invalid Linux update manifest')
+  if (!Array.isArray(manifest.items) || !manifest.items.length) throw Error('Invalid Linux update manifest')
+  const file = name(manifest.version, format)
+  const item = validate(
+    manifest.items.find((x) => x && x.file === file),
+    file,
+    key,
+  )
+  if (current && !newerVersion(manifest.version, current)) return null
+  return {
+    version: manifest.version,
+    size: item.size,
+    sha256: item.sha256,
+    file: item.file,
+    signature: item.signature,
+    source: 'host',
+  }
+}
+
+function fetchHostFile({ host, ca, port = 443, agent }, asset, offset = 0) {
+  const headers = offset ? { Range: 'bytes=' + offset + '-' } : {}
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      { hostname: host, port, agent, path: '/updates/' + asset, ca, headers, timeout: 30000 },
+      (res) => {
+        if (res.statusCode === 200 || (offset && res.statusCode === 206)) return resolve(res)
+        res.resume()
+        reject(Error('Update service returned ' + res.statusCode))
+      },
+    )
+    req.on('timeout', () => req.destroy(Error('Update timed out')))
+    req.on('error', reject)
+  })
+}
+
+async function fetchFromHost(asset, offset = 0) {
+  const network = require('./network.cjs')
+  let problem
+  for (const endpoint of network.origins()) {
+    try {
+      return await fetchHostFile(endpoint, asset, offset)
+    } catch (e) {
+      problem = e
+    }
+  }
+  throw problem || Error('Update service unavailable')
+}
+
+async function checkHost(current, format = formats[process.env.APPIMAGE ? 0 : 1]) {
+  const network = require('./network.cjs')
+  await network.refresh(true)
+  const res = await fetchFromHost('linux-latest.json')
+  let text = ''
+  for await (const part of res) {
+    text += part
+    if (text.length > 16384) {
+      res.destroy()
+      throw Error('Invalid Linux update manifest')
+    }
+  }
+  return validateManifest(JSON.parse(text), current, format)
+}
+
 async function download(response, item, dest, progress) {
   let size = 0,
     last = -1
   const hash = createHash('sha256')
+  const stream = response?.body ?? response
   await pipeline(
-    response.body,
+    stream,
     async function* (chunks) {
       for await (const chunk of chunks) {
         size += chunk.length
@@ -43,6 +124,7 @@ async function download(response, item, dest, progress) {
   )
   if (size !== item.size || hash.digest('hex') !== item.sha256) throw Error('Corrupt package')
 }
+
 async function restart(target) {
   const env = { ...process.env }
   for (const k of ['APPIMAGE', 'APPDIR', 'ARGV0', 'OWD', 'LD_LIBRARY_PATH', 'LD_PRELOAD']) delete env[k]
@@ -63,6 +145,7 @@ async function restart(target) {
   })
   child.unref()
 }
+
 async function replaceImage(file, target, relaunch = restart) {
   const backup = file + '.old'
   await fs.link(target, backup)
@@ -74,13 +157,16 @@ async function replaceImage(file, target, relaunch = restart) {
     throw e
   }
 }
-async function install({ version }, progress) {
+
+async function install(info, progress) {
+  const { version, source } = info || {}
   if (!/^\d+\.\d+\.\d+$/.test(version) || process.arch !== 'x64') throw Error('Unsupported release')
   const image = process.env.APPIMAGE
   const target = await fs.realpath(image || process.execPath)
   if (!image && !/^\/opt\/(Lucid|lucid)\/lucid$/.test(target)) throw Error('Use an installed Linux package.')
-  const file = name(version, formats[image ? 0 : 1])
-  const get = async (asset, ms) => {
+  const format = formats[image ? 0 : 1]
+  const file = name(version, format)
+  const getGitHub = async (asset, ms) => {
     const res = await fetch(
       'https://github.com/Starmanfromskies/Lucid/releases/download/v' + version + '/' + asset,
       { signal: AbortSignal.timeout(ms) },
@@ -88,17 +174,42 @@ async function install({ version }, progress) {
     if (!res.ok) throw Error('Linux download unavailable')
     return res
   }
-  const list = await (await get(name(version, 'update.json'), 15000)).json()
-  const item = validate(
-    list.find((x) => x.file === file),
-    file,
-  )
+
+  let item
+  let useHost = source === 'host'
+  if (useHost) {
+    try {
+      const checked = await checkHost('0.0.0', format)
+      if (!checked || checked.version !== version) throw Error('Linux host release mismatch')
+      item = validate(checked, file)
+    } catch {
+      useHost = false
+    }
+  }
+  if (!item) {
+    const list = await (await getGitHub(name(version, 'update.json'), 15000)).json()
+    item = validate(
+      list.find((x) => x.file === file),
+      file,
+    )
+  }
+
   const dir = await fs.mkdtemp(
     path.join(image ? path.dirname(target) : require('node:os').tmpdir(), '.lucid-update-'),
   )
   const dest = path.join(dir, file)
   try {
-    await download(await get(file, 600000), item, dest, progress)
+    let stream
+    if (useHost) {
+      try {
+        stream = await fetchFromHost(file)
+      } catch {
+        stream = await getGitHub(file, 600000)
+      }
+    } else {
+      stream = await getGitHub(file, 600000)
+    }
+    await download(stream, item, dest, progress)
     if (image) await replaceImage(dest, target)
     else {
       await promisify(execFile)('/usr/bin/pkexec', ['/usr/bin/dpkg', '--install', dest])
@@ -109,4 +220,17 @@ async function install({ version }, progress) {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
   }
 }
-module.exports = { install, name, payload, formats, validate, download, replaceImage }
+
+module.exports = {
+  install,
+  name,
+  payload,
+  formats,
+  validate,
+  validateManifest,
+  newerVersion,
+  checkHost,
+  fetchFromHost,
+  download,
+  replaceImage,
+}

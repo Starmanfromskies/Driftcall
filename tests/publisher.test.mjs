@@ -66,4 +66,49 @@ test('restricted publisher verifies both signatures, preserves previous files on
     assert.equal(JSON.parse(readFileSync(filename)).version, '1.0.1')
     for (const file of readdirSync(dir)) rmSync(join(dir, file))
   }
+
+  // Verify signed Linux channel publishing (AppImage + deb + linux-latest.json)
+  const appImage = Buffer.alloc(300011, 21)
+  const deb = Buffer.alloc(250007, 33)
+  function uploadLinux(version, bad = '') {
+    const items = [
+      { file: 'Lucid-' + version + '-linux-x86_64.AppImage', data: appImage },
+      { file: 'Lucid-' + version + '-linux-amd64.deb', data: deb },
+    ].map(({ file, data }) => {
+      const sha256 = hash(data)
+      const size = data.length
+      const signature = sign(
+        null,
+        Buffer.from(['lucid-linux-v1', file, size, sha256].join('\n')),
+        privateKey,
+      ).toString('base64')
+      return { file, size, sha256, signature: bad === 'manifest' ? 'bad' : signature }
+    })
+    const manifest = JSON.stringify({ version, items })
+    const header = envelope({ filename: 'linux-latest.json', manifest, files: [] }, privateKey)
+    if (bad === 'header') header[20] ^= 1
+    const path = join(dir, 'input-linux')
+    writeFileSync(
+      path,
+      Buffer.concat([
+        header,
+        appImage,
+        bad === 'hash' ? Buffer.alloc(deb.length) : bad === 'partial' ? deb.subarray(5) : deb,
+      ]),
+    )
+    const fd = openSync(path, 'r')
+    try {
+      receive(dir, publicKey, fd)
+    } finally {
+      closeSync(fd)
+    }
+  }
+  uploadLinux('1.0.28')
+  for (const fail of ['partial', 'hash', 'manifest', 'header'])
+    assert.throws(() => uploadLinux('1.0.29', fail))
+  assert.equal(JSON.parse(readFileSync(join(dir, 'linux-latest.json'))).version, '1.0.28')
+  uploadLinux('1.0.29')
+  assert.throws(() => uploadLinux('1.0.28'), /newer release/)
+  assert.deepEqual(readFileSync(join(dir, 'Lucid-1.0.29-linux-x86_64.AppImage')), appImage)
+  assert.deepEqual(readFileSync(join(dir, 'Lucid-1.0.29-linux-amd64.deb')), deb)
 })
