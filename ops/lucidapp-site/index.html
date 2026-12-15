@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>لوسید — پاتوق گیمری اسکواد؛ ویس کریستالی، استریم روان و چت سریع</title>
+    <meta
+      name="description"
+      content="لوسید اپ دسکتاپ فوق‌سبک ویندوز و لینوکس برای گیمرها و رفقاست: ویس شفاف با حذف نویز هوشمند کیبورد، استریم جوین‌شدنی با پنجره جداگانه و ولوم مستقل، میکسر صدا و چت سریع توی سرورهای خصوصی."
+    />
+    <meta name="theme-color" content="#101114" />
+    <meta name="color-scheme" content="dark" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Lucid — لوسید" />
+    <meta
+      property="og:description"
+      content="Crystal-clear squad voice, joinable pop-out game streams with separate audio, smart low-ping relay, and snappy chat for Windows and Linux."
+    />
+    <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/vazirmatn-arabic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="assets/site.css?v=20261215c" />
+    <script>
+      // Pick the language before first paint so an English visitor never sees the Persian layout flash.
+      ;(function () {
+        var q = new URLSearchParams(location.search).get('lang')
+        var saved = null
+        try {
+          saved = localStorage.getItem('lucid-lang')
+        } catch (e) {}
+        var lang = q === 'en' || q === 'fa' ? q : saved
+        if (lang === 'en') {
+          document.documentElement.setAttribute('data-pending', '')
+          document.documentElement.lang = 'en'
+          document.documentElement.dir = 'ltr'
+        }
+      })()
+    </script>
+    <script src="assets/site.js?v=20261215c" defer></script>
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M12 15V3" />
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <path d="m7 10 5 5 5-5" />
+      </symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24">
+        <path d="M12 19v3" />
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+        <rect x="9" y="2" width="6" height="13" rx="3" />
+      </symbol>
+      <symbol id="i-share" viewBox="0 0 24 24">
+        <path d="m9 10 3-3 3 3" />
+        <path d="M12 13V7" />
+        <rect width="20" height="14" x="2" y="3" rx="2" />
+        <path d="M12 17v4" />
+        <path d="M8 21h8" />
+      </symbol>
+      <symbol id="i-message" viewBox="0 0 24 24">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </symbol>
+      <symbol id="i-route" viewBox="0 0 24 24">
+        <path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15" />
+        <circle cx="18" cy="19" r="3" />
+        <circle cx="6" cy="5" r="3" />
+      </symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24">
+        <path
+          d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"
+        />
+        <circle cx="13.5" cy="6.5" r=".5" />
+        <circle cx="17.5" cy="10.5" r=".5" />
+        <circle cx="6.5" cy="12.5" r=".5" />
+        <circle cx="8.5" cy="7.5" r=".5" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <circle cx="9" cy="7" r="4" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path
+          d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+        />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24">
+        <rect width="20" height="14" x="2" y="3" rx="2" />
+        <path d="M8 21h8" />
+        <path d="M12 17v4" />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24">
+        <path d="M12 19h8" />
+        <path d="m4 17 6-6-6-6" />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect width="14" height="14" x="8" y="8" rx="2" />
+        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24">
+        <path d="M15 3h6v6" />
+        <path d="M10 14 21 3" />
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+      </symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24">
+        <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
+        <rect x="2" y="6" width="14" height="12" rx="2" />
+      </symbol>
+      <symbol id="i-phone-off" viewBox="0 0 24 24">
+        <path
+          d="M10.1 13.9a14 14 0 0 0 3.732 2.668 1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2 18 18 0 0 1-12.728-5.272"
+        />
+        <path d="M22 2 2 22" />
+        <path
+          d="M4.76 13.582A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 .244.473"
+        />
+      </symbol>
+      <symbol id="i-hash" viewBox="0 0 24 24">
+        <path d="M4 9h16" />
+        <path d="M4 15h16" />
+        <path d="M10 3 8 21" />
+        <path d="M16 3l-2 18" />
+      </symbol>
+      <symbol id="i-volume" viewBox="0 0 24 24">
+        <path
+          d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"
+        />
+        <path d="M16 9a5 5 0 0 1 0 6" />
+      </symbol>
+    </svg>
+
+    <div class="backdrop" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+
+    <a class="skip" href="#main" data-i18n="skip">رفتن به محتوا</a>
+
+    <header class="top" id="top">
+      <div class="wrap top-row">
+        <a class="brand" href="#top" aria-label="Lucid">
+          <svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true">
+            <rect width="100" height="100" rx="23.4375" />
+            <g>
+              <rect x="22" y="21" width="10" height="58" rx="5" />
+              <rect x="37" y="33" width="10" height="34" rx="5" />
+              <rect x="52" y="26" width="10" height="48" rx="5" />
+              <rect x="67" y="38" width="10" height="24" rx="5" />
+            </g>
+          </svg>
+          <span>Lucid</span>
+        </a>
+        <nav class="nav" aria-label="بخش‌ها" data-i18n-attr="aria-label=nav.label">
+          <a href="#features" data-i18n="nav.features">امکانات</a>
+          <a href="#download" data-i18n="nav.download">دانلود</a>
+          <a href="#faq" data-i18n="nav.faq">سوال‌ها</a>
+        </nav>
+        <div class="top-actions">
+          <button class="lang" type="button" data-lang-toggle lang="en" aria-label="Switch to English">
+            English
+          </button>
+          <a class="btn btn-small btn-primary" href="#download" data-i18n="nav.cta">دانلود</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <h1>
+              <span data-i18n="hero.title">خونه‌ی جدید اسکواد برای</span>
+              <span class="rotator" id="hero-rotator">شب‌های رنکد</span>
+            </h1>
+            <p class="hero-lead" data-i18n="hero.lead">
+              صدای کیبورد مکانیکی، فن کیس و شلوغی اتاق دیگه وسط کلاچ به تیمت نمی‌رسه! لوسید ویس کریستالی،
+              استریم جوین‌شدنی با پنجره جداگانه و صدای مستقل، پینگ پایدار و چت سریع رو توی یه برنامه فوق‌سبک
+              جمع کرده که حتی یه فریم از بازیت کم نمی‌کنه.
+            </p>
+            <div class="hero-actions">
+              <a
+                class="btn btn-primary btn-large"
+                id="hero-cta"
+                href="https://github.com/Starmanfromskies/Lucid/releases/latest"
+              >
+                <svg class="ic" aria-hidden="true"><use href="#i-download" /></svg>
+                <span id="hero-cta-label">لوسید رو بگیر</span>
+              </a>
+              <a class="btn btn-ghost btn-large" href="#download" id="hero-alt">لینوکس و نسخه‌های دیگر</a>
+            </div>
+            <p class="hero-meta" id="hero-meta" aria-live="polite"></p>
+          </div>
+
+          <div class="stage" aria-hidden="true">
+            <div class="win" dir="ltr">
+              <div class="win-bar">
+                <span class="win-dots"><i></i><i></i><i></i></span>
+                <span class="win-title">Lucid</span>
+                <span class="win-ping"><b></b>28 ms</span>
+              </div>
+              <div class="win-body">
+                <div class="rail">
+                  <div class="rail-server">Clutch Club</div>
+                  <div class="rail-item">
+                    <svg class="ic"><use href="#i-hash" /></svg>lobby
+                  </div>
+                  <div class="rail-item">
+                    <svg class="ic"><use href="#i-hash" /></svg>highlights
+                  </div>
+                  <div class="rail-item rail-active">
+                    <svg class="ic"><use href="#i-volume" /></svg>Ranked
+                  </div>
+                  <ul class="rail-people">
+                    <li class="talking">
+                      <span class="av" style="--c: #e58c5a">S</span
+                      ><span data-i18n="demo.p1">SniperWolf</span>
+                      <svg class="wave live" viewBox="12 12 76 76">
+                        <rect x="22" y="33" width="10" height="34" rx="5" />
+                        <rect x="37" y="33" width="10" height="34" rx="5" />
+                        <rect x="52" y="33" width="10" height="34" rx="5" />
+                        <rect x="67" y="33" width="10" height="34" rx="5" />
+                      </svg>
+                    </li>
+                    <li>
+                      <span class="av" style="--c: #6aa8e8">A</span><span data-i18n="demo.p2">AceHunter</span>
+                      <svg class="wave" viewBox="12 12 76 76">
+                        <rect x="22" y="21" width="10" height="58" rx="5" />
+                        <rect x="37" y="33" width="10" height="34" rx="5" />
+                        <rect x="52" y="26" width="10" height="48" rx="5" />
+                        <rect x="67" y="38" width="10" height="24" rx="5" />
+                      </svg>
+                    </li>
+                    <li class="talking">
+                      <span class="av" style="--c: #5cc8a8">N</span><span data-i18n="demo.p3">NovaBlade</span>
+                      <svg class="wave live" viewBox="12 12 76 76">
+                        <rect x="22" y="33" width="10" height="34" rx="5" />
+                        <rect x="37" y="33" width="10" height="34" rx="5" />
+                        <rect x="52" y="33" width="10" height="34" rx="5" />
+                        <rect x="67" y="33" width="10" height="34" rx="5" />
+                      </svg>
+                    </li>
+                    <li class="muted">
+                      <span class="av" style="--c: #c48de0">M</span><span data-i18n="demo.p4">MidnightX</span>
+                      <svg class="wave" viewBox="12 12 76 76">
+                        <rect x="22" y="45" width="10" height="10" rx="5" />
+                        <rect x="37" y="45" width="10" height="10" rx="5" />
+                        <rect x="52" y="45" width="10" height="10" rx="5" />
+                        <rect x="67" y="45" width="10" height="10" rx="5" />
+                      </svg>
+                    </li>
+                  </ul>
+                </div>
+                <div class="screen">
+                  <div class="shared">
+                    <div class="shared-head"><span></span><span></span><span></span></div>
+                    <div class="code">
+                      <i style="--w: 38%; --k: var(--syn-a)"></i>
+                      <i style="--w: 62%; --k: var(--syn-b); --x: 1"></i>
+                      <i style="--w: 48%; --k: var(--syn-c); --x: 1"></i>
+                      <i style="--w: 30%; --k: var(--syn-d); --x: 2"></i>
+                      <i style="--w: 55%; --k: var(--syn-b); --x: 2"></i>
+                      <i style="--w: 22%; --k: var(--syn-a); --x: 1"></i>
+                      <i style="--w: 44%; --k: var(--syn-c)"></i>
+                      <i style="--w: 66%; --k: var(--syn-b); --x: 1"></i>
+                      <i style="--w: 36%; --k: var(--syn-d); --x: 1"></i>
+                    </div>
+                    <span class="overlay">LIVE · Pop-out · 60 FPS</span>
+                    <span class="sharer"><span class="av" style="--c: #5cc8a8">N</span>Sharp HD</span>
+                  </div>
+                  <div class="dock">
+                    <span
+                      ><svg class="ic"><use href="#i-mic" /></svg
+                    ></span>
+                    <span
+                      ><svg class="ic"><use href="#i-camera" /></svg
+                    ></span>
+                    <span class="on"
+                      ><svg class="ic"><use href="#i-share" /></svg
+                    ></span>
+                    <span class="leave"
+                      ><svg class="ic"><use href="#i-phone-off" /></svg
+                    ></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="features" aria-labelledby="features-title">
+        <div class="wrap">
+          <div class="section-head">
+            <h2 id="features-title" data-i18n="features.title">چرا گیمرها عاشق لوسید می‌شن؟</h2>
+            <p data-i18n="features.lead">
+              با همون حساب عادی، همه‌ی ابزارهای اصلی یه اسکواد سرحال از لحظه اول آماده‌ست — بدون تبلیغ، بدون
+              افت FPS و با نقش‌های ویژه اختیاری برای امکانات پیشرفته‌تر.
+            </p>
+          </div>
+
+          <div class="bento">
+            <article class="card card-wide">
+              <div class="card-icon">
+                <svg class="ic"><use href="#i-mic" /></svg>
+              </div>
+              <h3 data-i18n="f.voice.title">صدای کریستالی وسط فایت + میکسر کامل صدا</h3>
+              <p data-i18n="f.voice.body">
+                حذف نویز هوشمند و اکولایزر آستانه میکروفون (Mic Threshold) همین‌جا روی سیستم خودت صدای کیبورد
+                و فن کیس رو می‌گیره. تازه می‌تونی صدای هر رفیق رو تا ۲۰۰٪ ببری بالا و ولوم اینترنس، ساوندبورد،
+                کال و پیام‌ها رو جداگانه تنظیم کنی!
+              </p>
+              <div class="card-foot">
+                <table class="presets specs">
+                  <tbody data-digits>
+                    <tr>
+                      <th data-i18n="spec.bitrate">اکولایزر میکروفون</th>
+                      <td data-i18n="spec.bitrateVal">Mic Threshold + AEC</td>
+                    </tr>
+                    <tr>
+                      <th data-i18n="spec.volume">ولوم هر هم‌تیمی</th>
+                      <td dir="ltr">0–200%</td>
+                    </tr>
+                    <tr>
+                      <th data-i18n="spec.mixer">میکسر امکانات</th>
+                      <td data-i18n="spec.ptt">اینترنس، ساوندبورد و اعلان‌ها</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div class="filters" dir="ltr" aria-hidden="true">
+                  <span>Off</span><span>System</span><span class="sel">RNNoise</span><span>GTCRN</span
+                  ><span>DFN3</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="card card-wide">
+              <div class="card-icon">
+                <svg class="ic"><use href="#i-share" /></svg>
+              </div>
+              <h3 data-i18n="f.share.title">استریم جوین‌شدنی، پنجره جداگانه و صدای مستقل</h3>
+              <p data-i18n="f.share.body">
+                هر وقت خواستی روی استریم رفیقت جوین شو یا خارج شو تا اینترنت و سیستمت الکی درگیر نشه. صدای
+                استریم رو کاملاً جدا از میکروفونش میوت یا کم‌وزیاد کن و با دکمه Open in another window استریم
+                رو بنداز روی مانیتور دوم با هر اندازه‌ای که دوست داری!
+              </p>
+              <table class="presets" dir="ltr">
+                <tbody data-digits>
+                  <tr>
+                    <th>Watch / Leave</th>
+                    <td data-i18n="st.join">جوین و خروج اختیاری</td>
+                    <td>0–200%</td>
+                    <td data-i18n="st.audio">صدای مستقل استریم</td>
+                  </tr>
+                  <tr>
+                    <th>Pop-out Window</th>
+                    <td data-i18n="st.pop">پنجره جداگانه</td>
+                    <td data-i18n="st.resize">سایز دلخواه</td>
+                    <td data-i18n="st.mon">عالی برای مانیتور دوم</td>
+                  </tr>
+                  <tr>
+                    <th>Sharp HD</th>
+                    <td>720p–1080p</td>
+                    <td>30–60 FPS</td>
+                    <td data-i18n="st.hud">آمار زنده FPS و بیت‌ریت</td>
+                  </tr>
+                </tbody>
+              </table>
+            </article>
+
+            <article class="card">
+              <div class="card-icon">
+                <svg class="ic"><use href="#i-message" /></svg>
+              </div>
+              <h3 data-i18n="f.chat.title">چت سریع با منوی راست‌کلیک و کلیپ</h3>
+              <p data-i18n="f.chat.body">
+                کانال و پی‌وی سریع با منوی راست‌کلیک روی پیام‌ها و چت (ری‌اکشن سریع، ریپلای، کپی، پین، ادیت،
+                میوت کانال و ارسال فایل). اسکرین‌شات و کلیپ‌هات رو بفرست و بدون لگ با اسکوادت هماهنگ شو.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-icon">
+                <svg class="ic"><use href="#i-route" /></svg>
+              </div>
+              <h3 data-i18n="f.route.title">پینگ پایین و ضد‌اختلال، با VPN یا بدونش</h3>
+              <p data-i18n="f.route.body">
+                قبل از ورود، مسیر مستقیم و گیت‌وی‌های رله تاییدشده تست می‌شن و کم‌پینگ‌ترین مسیر پایدار انتخاب
+                می‌شه؛ تماس وسط بازی تمام‌صفحه زنده می‌مونه و با عوض شدن مسیر هم قطع نمی‌شه.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-icon">
+                <svg class="ic"><use href="#i-palette" /></svg>
+              </div>
+              <h3 data-i18n="f.profile.title">هویت گیمری، تشخیص بازی و Lucid Dock</h3>
+              <p data-i18n="f.profile.body">
+                بازی در حال اجرات (Steam، Epic، GOG و بازی‌های لینوکس) به‌صورت کاملاً محلی نمایش داده می‌شه.
+                پروفایل شخصی، سایز فونت و UI دلخواه، داک مدرن با Status Line زنده و کلی ساوندبورد باحال برای
+                دورهمی‌ها!
+              </p>
+            </article>
+
+            <article class="card card-half">
+              <div class="card-icon">
+                <svg class="ic"><use href="#i-users" /></svg>
+              </div>
+              <h3 data-i18n="f.servers.title">سرور خصوصی برای اکیپت + نقش‌های متحرک</h3>
+              <p data-i18n="f.servers.body">
+                سرور اختصاصی خودت رو با کانال‌های متنی و ویس بساز و رفقات رو با کد دعوت بیار تو. حساب عادی همه
+                امکانات کلیدی رو داره و نقش‌های ویژه (مثل Plus، Pro و VIP) بج‌های متحرک و امکانات اضافه رو باز
+                می‌کنن.
+              </p>
+            </article>
+
+            <article class="card card-half">
+              <div class="card-icon">
+                <svg class="ic"><use href="#i-shield" /></svg>
+              </div>
+              <h3 data-i18n="f.updates.title">آپدیت خودکار امضاشده روی ویندوز و لینوکس</h3>
+              <p data-i18n="f.updates.body">
+                ارتباط مستقیم با <bdi>TLS Pinning</bdi> و آپدیت‌های خودکار امضاشده با <bdi>Ed25519</bdi> و
+                چک‌سام <bdi>SHA-256</bdi> برای هر دو سیستم‌عامل ویندوز و لینوکس — روی ویندوز فقط تغییرات
+                کم‌حجم دانلود می‌شه و روی لینوکس هم مستقیم از سرور لوسید و گیت‌هاب آپدیت می‌شه.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-download" id="download" aria-labelledby="download-title">
+        <div class="wrap">
+          <div class="section-head">
+            <h2 id="download-title" data-i18n="dl.title">لوسید رو بگیر و بپر تو ویس</h2>
+            <p data-i18n="dl.lead">
+              نسخه‌های ویندوز و لینوکس به‌صورت خودکار با آخرین ریلیز رسمی همگام می‌شن — ثبت‌نام در چند ثانیه و
+              بدون نیاز به ایمیل یا شماره.
+            </p>
+          </div>
+
+          <p class="platform-note" id="platform-note" hidden></p>
+
+          <div class="downloads">
+            <article class="dl-card" id="dl-windows" data-os="windows">
+              <span class="dl-tag" data-i18n="dl.recommended">مناسب سیستم تو</span>
+              <div class="dl-head">
+                <div class="card-icon">
+                  <svg class="ic"><use href="#i-monitor" /></svg>
+                </div>
+                <div>
+                  <h3 data-i18n="dl.win.title">ویندوز</h3>
+                  <p class="dl-req" data-i18n="dl.win.req">ویندوز ۱۰ و ۱۱ · ۶۴ بیتی</p>
+                  <p class="dl-ver" data-slot="version"></p>
+                </div>
+              </div>
+              <div class="dl-buttons" data-slot="buttons">
+                <a
+                  class="btn btn-primary btn-block"
+                  href="https://github.com/Starmanfromskies/Lucid/releases/latest"
+                >
+                  <svg class="ic" aria-hidden="true"><use href="#i-download" /></svg
+                  ><span>دانلود نصب‌کننده</span>
+                </a>
+              </div>
+              <ul class="dl-notes">
+                <li data-i18n="dl.win.n1">نصب تک‌کلیک فقط برای کاربر فعلی، بدون نیاز به دسترسی ادمین.</li>
+                <li data-i18n="dl.win.n2">
+                  نصب‌کننده هنوز گواهی ناشر نداره؛ اگه SmartScreen هشدار داد، <b>More info</b> و بعد
+                  <b>Run anyway</b> رو بزن.
+                </li>
+                <li data-i18n="dl.win.n3">
+                  اگه Driftcall یا نسخه قبلی لوسید رو داری، آپدیتش کن؛ اکانت و تنظیماتت سر جاش می‌مونه.
+                </li>
+              </ul>
+            </article>
+
+            <article class="dl-card" id="dl-linux" data-os="linux">
+              <span class="dl-tag" data-i18n="dl.recommended">مناسب سیستم تو</span>
+              <div class="dl-head">
+                <div class="card-icon">
+                  <svg class="ic"><use href="#i-terminal" /></svg>
+                </div>
+                <div>
+                  <h3 data-i18n="dl.linux.title">لینوکس</h3>
+                  <p class="dl-req" data-i18n="dl.linux.req">x64 · Debian و Ubuntu یا AppImage</p>
+                  <p class="dl-ver" data-slot="version"></p>
+                </div>
+              </div>
+              <div class="dl-buttons dl-buttons-2" data-slot="buttons">
+                <a
+                  class="btn btn-ghost btn-block"
+                  href="https://github.com/Starmanfromskies/Lucid/releases/latest"
+                >
+                  <svg class="ic" aria-hidden="true"><use href="#i-download" /></svg
+                  ><span>GitHub Releases</span>
+                </a>
+              </div>
+              <div class="cmds" data-slot="cmds"></div>
+              <ul class="dl-notes">
+                <li data-i18n="dl.linux.n1">
+                  آپدیت لینوکس با امضای Ed25519 مستقیم از داخل خود برنامه (هم از سرور لوسید و هم گیت‌هاب)
+                  انجام می‌شه.
+                </li>
+                <li data-i18n="dl.linux.n2">
+                  پشتیبانی بومی از PipeWire/Wayland، XDG autostart و Keyring امن دسکتاپ.
+                </li>
+              </ul>
+            </article>
+          </div>
+
+          <p class="source-note">
+            <span data-i18n="dl.source"
+              >فایل‌های رسمی همیشه به‌روز و مستقیم از صفحهٔ انتشار لوسید در GitHub دریافت می‌شن.</span
+            >
+            <a data-slot="checksums" hidden></a>
+          </p>
+        </div>
+      </section>
+
+      <section class="section" id="faq" aria-labelledby="faq-title">
+        <div class="wrap faq-grid">
+          <div class="section-head">
+            <h2 id="faq-title" data-i18n="faq.title">سوال‌های رایج</h2>
+            <p data-i18n="faq.lead">جوابت اینجا نبود؟ از رفیقی که لوسید رو بهت معرفی کرده بپرس!</p>
+          </div>
+          <div class="faq">
+            <details>
+              <summary>
+                <span data-i18n="q1">حساب عادی چه امکاناتی داره و نقش‌های ویژه چیه؟</span
+                ><svg class="ic"><use href="#i-chevron" /></svg>
+              </summary>
+              <p data-i18n="a1">
+                با حساب عادی (User) از همون ثانیه اول به ویس شفاف، حذف نویز، میکسر صدا، استریم جوین‌شدنی با
+                پنجره جداگانه، چت با منوی راست‌کلیک، تشخیص بازی و سرورهای خصوصی دسترسی داری. نقش‌های ویژه مثل
+                <b>Plus</b>، <b>Pro</b> و <b>VIP</b> هم برای اعضای خاص، بج‌های متحرک و امکانات پیشرفته‌تر رو
+                باز می‌کنن.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span data-i18n="q2">چطوری عضو یه سرور بشم؟</span
+                ><svg class="ic"><use href="#i-chevron" /></svg>
+              </summary>
+              <p data-i18n="a2">
+                برنامه رو نصب کن و <b>Create account</b> رو بزن؛ نیازی به ایمیل یا شماره تلفن نیست. می‌تونی
+                سرور اسکواد خودت رو بسازی یا با دکمهٔ <b>+</b> و <b>Join with an invite code</b> بپری تو سرور
+                رفقات.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span data-i18n="q3">خود برنامه فارسیه؟</span><svg class="ic"><use href="#i-chevron" /></svg>
+              </summary>
+              <p data-i18n="a3">
+                رابط برنامه فعلاً انگلیسیه، ولی تایپ فارسی، RTL، اسم‌ها و استاتوس‌های فارسی کاملاً تمیز و با
+                فونت خوانا توی چت و پروفایل نمایش داده می‌شن.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span data-i18n="q4">آپدیت روی ویندوز و لینوکس چطوری انجام می‌شه؟</span
+                ><svg class="ic"><use href="#i-chevron" /></svg>
+              </summary>
+              <p data-i18n="a4">
+                لوسید موقع اجرا به‌طور خودکار نسخهٔ جدید رو چک می‌کنه و قبل از نصب امضای دیجیتال
+                <bdi>Ed25519</bdi> و <bdi>SHA-256</bdi> رو بررسی می‌کنه. روی شمارهٔ نسخه توی نوار عنوان یا
+                <b><bdi dir="ltr">Settings → About</bdi></b> بزن و <b>Install &amp; restart</b> رو انتخاب کن.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span data-i18n="q5">پیام‌ها رمزنگاری سرتاسری دارن؟</span
+                ><svg class="ic"><use href="#i-chevron" /></svg>
+              </summary>
+              <p data-i18n="a5">
+                ارتباط با سرور با TLS Pinning و صدا و استریم با رمزنگاری WebRTC در مسیر محافظت می‌شن، ولی
+                تاریخچه پیام‌ها و پروفایل‌ها روی سرور خصوصی نگه داشته می‌شن و مدیر سرور بهشون دسترسی داره.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span data-i18n="q6">نسخهٔ مک یا موبایل داره؟</span
+                ><svg class="ic"><use href="#i-chevron" /></svg>
+              </summary>
+              <p data-i18n="a6">فعلاً نسخه‌های دسکتاپ ۶۴ بیتی برای ویندوز ۱۰/۱۱ و لینوکس منتشر شدن.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap foot-row">
+        <div class="foot-brand">
+          <svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true">
+            <rect width="100" height="100" rx="23.4375" />
+            <g>
+              <rect x="22" y="21" width="10" height="58" rx="5" />
+              <rect x="37" y="33" width="10" height="34" rx="5" />
+              <rect x="52" y="26" width="10" height="48" rx="5" />
+              <rect x="67" y="38" width="10" height="24" rx="5" />
+            </g>
+          </svg>
+          <div>
+            <strong>Lucid</strong>
+            <p data-i18n="foot.tag">پاتوق گیمری ویس، استریم و چت برای اسکواد تو</p>
+          </div>
+        </div>
+        <nav class="foot-links" aria-label="پیوندها" data-i18n-attr="aria-label=foot.label">
+          <a href="https://github.com/Starmanfromskies/Lucid/releases" rel="noopener"
+            ><span data-i18n="foot.releases">انتشارها در GitHub</span
+            ><svg class="ic" aria-hidden="true"><use href="#i-external" /></svg
+          ></a>
+          <a href="https://github.com/Starmanfromskies/Lucid" rel="noopener"
+            ><span data-i18n="foot.source">کد منبع</span
+            ><svg class="ic" aria-hidden="true"><use href="#i-external" /></svg
+          ></a>
+          <button class="lang" type="button" data-lang-toggle lang="en" aria-label="Switch to English">
+            English
+          </button>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
