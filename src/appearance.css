@@ -18,39 +18,10 @@
 [data-tinted] .primary:hover {
   background: color-mix(in srgb, var(--green), white 18%);
 }
-.boost-icon.active,
-.boost-icon:hover,
-.boost-banner svg,
-.boost-summary b {
-  color: #ecaaff;
-}
 .rail button.boosted {
   box-shadow:
     0 0 0 2px #15161a,
     0 0 0 4px #da99ff;
-}
-.boost-banner {
-  background:
-    radial-gradient(ellipse at 70% 1%, #8745ba77, transparent 90%), linear-gradient(150deg, #453a86, #281d38);
-  border-radius: 16px;
-  padding: 24px;
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.boost-banner strong {
-  font-size: 19px;
-}
-.boost-banner span,
-.boost-summary {
-  font-size: 13px;
-  color: #d4cbeb;
-}
-.boost-summary {
-  display: flex;
-  justify-content: space-between;
 }
 .pc-actions .pass-info {
   flex: 1 0 100%;
@@ -469,4 +440,94 @@
   .ap-icon:hover {
     transform: none;
   }
+}
+.ap-size-preview {
+  overflow: hidden;
+  max-height: 260px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  border: 1px solid #ffffff14;
+  background: var(--tone, #141519);
+}
+.ap-size-chat {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+}
+.ap-size-message {
+  display: flex;
+  gap: 12px;
+  padding: 7px 16px;
+}
+.ap-size-message + .ap-size-message {
+  border-top: 1px solid #ffffff0b;
+}
+.ap-size-message > b {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: 14px;
+  color: #141519;
+  background: var(--green);
+}
+.ap-size-message > div {
+  min-width: 0;
+}
+.ap-size-message span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ap-size-message strong {
+  font-weight: 630;
+}
+.ap-size-message time {
+  font-size: 11px;
+  color: #989ba7;
+}
+.ap-block .ap-size-message p {
+  margin: 2px 0 0;
+  font-size: inherit;
+  line-height: 1.52;
+  color: #dcdee5;
+}
+.ap-scale {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.ap-scale > span {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.ap-scale b {
+  font-weight: 600;
+}
+.ap-scale small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--green);
+}
+.ap-scale input[type='range'] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+.ap-scale > i {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-style: normal;
+}
+.ap-scale em {
+  width: 12px;
+  text-align: center;
+  font-size: 10px;
+  font-style: normal;
+  color: #82848f;
 }

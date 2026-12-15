@@ -29,7 +29,6 @@ import {
   PhoneOff,
   Pin,
   ScreenShareOff,
-  Settings2,
   Signal,
   Volume2,
   Users,
@@ -57,7 +56,15 @@ import {
 export { localStreamQuality } from './preferences'
 import './voice.css'
 
-type VoiceStatus = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
+// phase drives the Lucid Status Line around the dock. A failed join is disconnected with a problem.
+type VoicePhase = 'connecting' | 'connected' | 'reconnecting' | 'failed'
+type VoiceStatus = {
+  muted: boolean
+  deafened: boolean
+  sharing: boolean
+  connected: boolean
+  phase: VoicePhase
+}
 type AudioControl = [boolean, React.Dispatch<React.SetStateAction<boolean>>]
 type Props = {
   toggleMembers?: () => void
@@ -737,8 +744,17 @@ export default function Voice({
   }, [url, token, attempt])
 
   useEffect(() => {
-    status.current({ muted: !micActive || !enabled, deafened, sharing, connected })
-  }, [micActive, enabled, deafened, sharing, connected])
+    const phase: VoicePhase = connected
+      ? 'connected'
+      : connection === ConnectionState.Connecting
+        ? 'connecting'
+        : connection === ConnectionState.Disconnected
+          ? problem
+            ? 'failed'
+            : 'connecting'
+          : 'reconnecting'
+    status.current({ muted: !micActive || !enabled, deafened, sharing, connected, phase })
+  }, [micActive, enabled, deafened, sharing, connected, connection, problem])
 
   useEffect(() => {
     onPing(null)
@@ -1104,9 +1120,6 @@ export default function Voice({
             <Users />
           </button>
         )}
-        <button title="Voice and video settings" onClick={() => setPanel('settings')}>
-          <Settings2 />
-        </button>
       </div>
       {problem && (
         <div role="alert" className="vc-alert">

@@ -1,9 +1,18 @@
 import { useState, useEffect, type CSSProperties } from 'react'
-import { Check, Gem, RotateCcw } from 'lucide-react'
+import { Check, RotateCcw } from 'lucide-react'
 import { lightColor } from './Avatar'
-import type { Server, State } from './model'
 import './appearance.css'
 import { iconImage, trayIcons } from './wave'
+import {
+  applyInterfaceScale,
+  applyTextScale,
+  defaultLevel,
+  levels,
+  textLevel,
+  textSize,
+  zoomFactor,
+  zoomLevel,
+} from './scale'
 const themes = [
   ['Lucid', '#b5f369', '#141519'],
   ['Lagoon', '#7af2e1', '#0e252a'],
@@ -60,18 +69,134 @@ export function useAppearance() {
     localStorage.icon = String(icon)
     void window.drift.icon(images[icon], trayIcons(themes[icon][1], endColor(icon)))
   }, [icon])
-  return { theme, selectTheme, icon, selectIcon, custom, setCustom }
+  const [textScale, setTextScale] = useState(textLevel)
+  const [interfaceScale, setInterfaceScale] = useState(zoomLevel)
+  useEffect(() => applyTextScale(textScale), [textScale])
+  // Zoom only on an explicit change. Launch applies the saved level once its card closes.
+  const changeInterfaceScale = (level: number) => {
+    setInterfaceScale(level)
+    applyInterfaceScale(level)
+  }
+  return {
+    theme,
+    selectTheme,
+    icon,
+    selectIcon,
+    custom,
+    setCustom,
+    textScale,
+    setTextScale,
+    interfaceScale,
+    changeInterfaceScale,
+  }
+}
+const samples = [
+  ['Mina', 'Who is up for a ranked match tonight? 🎮'],
+  ['آرش', 'من هستم! سرور فرانکفورت پینگش بهتره، ساعت ۲۱:۰۰ شروع کنیم؟'],
+  ['Alex', 'GG — that clutch in round 22 was insane 🔥'],
+]
+const ticks = Array.from({ length: levels }, (_, i) => i + 1)
+// Two 1 to 10 scales with a chat preview. Chat text applies at once. Interface zoom
+// applies when the slider is released, so the slider does not move under the pointer.
+function SizeSettings({
+  textScale,
+  setTextScale,
+  interfaceScale,
+  changeInterfaceScale,
+}: ReturnType<typeof useAppearance>) {
+  const [pending, setPending] = useState(interfaceScale)
+  useEffect(() => setPending(interfaceScale), [interfaceScale])
+  const commit = () => pending !== interfaceScale && changeInterfaceScale(pending)
+  const changed = textScale !== defaultLevel || interfaceScale !== defaultLevel
+  return (
+    <section className="ap-block" aria-labelledby="ap-size-title">
+      <header>
+        <h3 id="ap-size-title">Text and size</h3>
+        {changed && (
+          <button
+            type="button"
+            className="ap-reset"
+            onClick={() => {
+              setTextScale(defaultLevel)
+              changeInterfaceScale(defaultLevel)
+            }}
+          >
+            <RotateCcw size={13} />
+            Reset to {defaultLevel}
+          </button>
+        )}
+      </header>
+      <div className="ap-size-preview" aria-hidden>
+        <div
+          className="ap-size-chat"
+          style={{ zoom: zoomFactor(pending) / zoomFactor(interfaceScale), fontSize: textSize(textScale) }}
+        >
+          {samples.map(([name, text], n) => (
+            <div className="ap-size-message" key={n}>
+              <b>{[...name][0]}</b>
+              <div>
+                <span>
+                  <strong>{name}</strong>
+                  <time>9:4{n} PM</time>
+                </span>
+                <p dir="auto">{text}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <label className="ap-scale">
+        <span>
+          <b>Chat text size</b>
+          <small>
+            {textScale} · {textSize(textScale)}px
+          </small>
+        </span>
+        <input
+          type="range"
+          min={1}
+          max={levels}
+          step={1}
+          value={textScale}
+          onChange={(e) => setTextScale(Number(e.target.value))}
+        />
+        <i aria-hidden>
+          {ticks.map((n) => (
+            <em key={n}>{n}</em>
+          ))}
+        </i>
+      </label>
+      <label className="ap-scale">
+        <span>
+          <b>Interface size</b>
+          <small>
+            {pending} · {Math.round(zoomFactor(pending) * 100)}%
+          </small>
+        </span>
+        <input
+          type="range"
+          min={1}
+          max={levels}
+          step={1}
+          value={pending}
+          onChange={(e) => setPending(Number(e.target.value))}
+          onPointerUp={commit}
+          onKeyUp={commit}
+          onBlur={commit}
+        />
+        <i aria-hidden>
+          {ticks.map((n) => (
+            <em key={n}>{n}</em>
+          ))}
+        </i>
+      </label>
+    </section>
+  )
 }
 // The full appearance section of the settings page, with a live preview of the
 // current colors and a small window preview for every theme.
-export function AppearancePage({
-  theme,
-  selectTheme,
-  icon,
-  selectIcon,
-  custom,
-  setCustom,
-}: ReturnType<typeof useAppearance>) {
+export function AppearancePage(props: ReturnType<typeof useAppearance>) {
+  const { theme, selectTheme, icon, selectIcon, custom, setCustom } = props
   const colors = custom ? custom.split(',') : themes[theme].slice(1)
   return (
     <div className="ap-page">
@@ -112,6 +237,7 @@ export function AppearancePage({
           </div>
         </div>
       </div>
+      <SizeSettings {...props} />
       <section className="ap-block" aria-labelledby="ap-theme-title">
         <header>
           <h3 id="ap-theme-title">Color theme</h3>
@@ -194,67 +320,5 @@ export function AppearancePage({
         </div>
       </section>
     </div>
-  )
-}
-export function Boosts({
-  server,
-  state,
-  change,
-}: {
-  server: Server
-  state: State
-  change: (remove: boolean) => Promise<void>
-}) {
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
-  const total = server.boosts?.length || 0
-  const mine = (s: Server) => s.boosts?.filter((id) => id === state.me).length || 0
-  const free = 2 - state.servers.reduce((sum, s) => sum + mine(s), 0)
-  async function adjust(remove: boolean) {
-    setBusy(true)
-    setError('')
-    try {
-      await change(remove)
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <>
-      <div className="boost-banner">
-        <Gem size={42} />
-        <strong>{server.name}</strong>
-        <span>
-          {total} boost{total === 1 ? '' : 's'} · {total >= 2 ? 256 : total ? 192 : 128} kbps voice
-        </span>
-      </div>
-      <p>
-        One boost unlocks 192 kbps in voice channel settings. Two unlock 256 kbps. Boosters get a gem beside
-        their name.
-      </p>
-      <strong>{free} of 2 boosts available</strong>
-      {state.servers
-        .filter((s) => mine(s) > 0)
-        .map((s) => (
-          <div className="boost-summary" key={s.id}>
-            <span>{s.name}</span>
-            <b>×{mine(s)}</b>
-          </div>
-        ))}
-      {!!free && (
-        <button type="button" className="primary" disabled={busy} onClick={() => adjust(false)}>
-          Boost this server
-        </button>
-      )}
-      {!!mine(server) && (
-        <button type="button" className="secondary" disabled={busy} onClick={() => adjust(true)}>
-          Take back a boost
-        </button>
-      )}
-      {!free && !mine(server) && <p>Open a boosted server and take back a boost to use it here.</p>}
-      {error && <p role="alert">{error}</p>}
-    </>
   )
 }

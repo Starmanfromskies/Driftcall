@@ -98,7 +98,7 @@ const groups: { title: string; items: Entry[] }[] = [
         id: 'appearance',
         label: 'Appearance',
         icon: Palette,
-        blurb: 'Colors and the window icon on this PC.',
+        blurb: 'Text size, interface size, colors and the window icon on this PC.',
       },
       {
         id: 'voice',

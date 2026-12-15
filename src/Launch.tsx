@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom'
 import { Minus, X } from 'lucide-react'
 import { Clearwave } from './Clearwave'
+import { applyInterfaceScale } from './scale'
 import { shufflePhrases } from './launchPhrases'
 import './launch.css'
 
@@ -92,6 +93,7 @@ export function Launch({ children }: { children: ReactNode }) {
       const reveal = () => setPhase('revealing')
       void window.drift.expand!().then(reveal, reveal)
     }
+    if (phase === 'done') applyInterfaceScale()
     if (phase === 'revealing') {
       const timer = window.setTimeout(() => setPhase('done'), 250)
       return () => clearTimeout(timer)

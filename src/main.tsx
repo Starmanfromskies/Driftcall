@@ -4,8 +4,11 @@ import { createPortal } from 'react-dom'
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Route, Minus, Square, X, ArrowRight, Download, RefreshCw, Eye, EyeOff } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
+// Rubik covers Persian and Arabic text. Latin text stays in Inter.
+import '@fontsource-variable/rubik/index.css'
 import './app.css'
 import './settings.css'
+import { applyTextScale } from './scale'
 import { api, setToken } from './api'
 import {
   checkForUpdates,
@@ -365,6 +368,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
     )
   }
 }
+applyTextScale()
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <Launch>{!bridge.waitForScreen && <App />}</Launch>

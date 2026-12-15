@@ -111,6 +111,9 @@ try {
     await page.waitForFunction(([key, expected]) => window.__harness.tray[key] === expected, [field, value])
   }
   console.log('Pre-call tray microphone and speaker controls passed')
+  // The member panel floats above the dock and starts closed.
+  await $('.ld-people').click()
+  await $('.roster [data-member-id="2"]').waitFor()
   await $('.roster [data-member-id="2"]').click({ button: 'right' })
   assert.match(await $('.roster [data-member-id="2"]').innerText(), /Lucid Kart/)
   assert.match(await $('.roster [data-member-id="4"]').innerText(), /Last online/)
@@ -572,7 +575,7 @@ try {
     window.__harness.state.users[1].voiceId = null
     window.__harness.emit({ type: 'state' })
   })
-  await $('.rail [title="Friends and direct messages"]').click()
+  await $('.spaces [title="Friends and direct messages"]').click()
   await $('.sidebar .person[data-member-id="2"]').click()
   await button('Start a voice call').click()
   await page.waitForFunction(() => window.__harness.starts.filter((node) => node.loop).length === 2)
@@ -604,11 +607,15 @@ try {
   await page.evaluate(() => window.__harness.emit({ type: 'inviteVoice', userId: 2, channelId: 11 }))
   await button('Join voice').click()
   await $('.vc-call .vc-status:not(.off)').waitFor()
+  // The floating member panel stays as the user left it; open it for this check.
+  if (!(await $('.roster').isVisible())) await $('.ld-people').click()
+  await $('.roster').waitFor()
   assert.ok(await $('.roster').isVisible())
   await shot('voice-roster')
   await button('Toggle members').click()
-  assert.ok(!(await $('.roster').isVisible()))
+  await $('.roster').waitFor({ state: 'detached' })
   await button('Toggle members').click()
+  await $('.roster').waitFor()
   await page.evaluate(() => window.__harness.emit({ type: 'moveVoice', from: 11, channelId: 15, userId: 2 }))
   await page.waitForFunction(() => document.querySelector('.vc-head strong')?.textContent === 'Sofa')
   assert.ok(await $('.roster').isVisible())

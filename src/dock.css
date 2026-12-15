@@ -1,0 +1,599 @@
+/* Lucid dock layout (Settings > Appearance > Layout). The classic layout ignores this file. */
+.workspace[data-layout='dock'] {
+  --ld-glass: color-mix(in srgb, var(--tone, #141519) 78%, #23252c);
+  --ld-edge: #ffffff14;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'spaces spaces'
+    'rooms body'
+    'dock dock';
+  gap: 10px;
+  padding: 8px 12px 12px;
+  position: relative;
+  background:
+    radial-gradient(
+      ellipse 70% 55% at 12% 0%,
+      color-mix(in srgb, var(--green) 9%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 60% 50% at 100% 100%,
+      color-mix(in srgb, var(--green) 6%, transparent),
+      transparent 70%
+    ),
+    var(--tone, #121317);
+}
+.workspace[data-layout='dock']:not(:has(> .sidebar)) > .body {
+  grid-column: 1 / -1;
+}
+[data-layout='dock'] :is(.sidebar, .ld-pane, .roster, .ld-dock) {
+  border: 1px solid var(--ld-edge);
+  border-radius: 18px;
+  box-shadow: 0 12px 32px #0005;
+}
+
+/* Server tabs */
+.spaces {
+  grid-area: spaces;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  user-select: none;
+}
+.spaces .spaces-rooms {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 12px;
+}
+.spaces .spaces-rooms[aria-pressed='true'] {
+  color: var(--green);
+}
+.space {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 38px;
+  max-width: 220px;
+  padding: 0 14px 0 6px;
+  border-radius: 999px;
+  border: 1px solid #ffffff0f;
+  background: #ffffff08;
+  color: #c9cbd3;
+  font-size: 13.5px;
+  font-weight: 600;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+.space:hover {
+  background: #ffffff10;
+  color: #fff;
+}
+.space > svg {
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+}
+.space > i {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #2c2e35;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 720;
+  letter-spacing: 0.02em;
+}
+.space > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.space.chosen {
+  background: color-mix(in srgb, var(--green) 15%, transparent);
+  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+  color: #fff;
+}
+.space.chosen > i {
+  background: var(--green);
+  color: #141519;
+}
+.space .badge {
+  background: #ff8a8e;
+}
+.space-live {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent);
+}
+.space.space-add {
+  width: 38px;
+  padding: 0;
+  justify-content: center;
+  color: var(--green);
+}
+.space.space-add > svg {
+  margin: 0;
+}
+
+/* Rooms panel */
+.workspace[data-layout='dock'] .sidebar {
+  grid-area: rooms;
+  width: clamp(208px, 18vw, 268px);
+  overflow: hidden;
+  background: var(--ld-glass);
+}
+[data-layout='dock'] .sidebar .sidehead {
+  height: 52px;
+  border-bottom-color: #ffffff0d;
+}
+[data-layout='dock'] .sidebar h4 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #8f929e;
+}
+[data-layout='dock'] .channels section + section {
+  margin-top: 14px;
+}
+[data-layout='dock'] .channel {
+  border-radius: 12px;
+}
+[data-layout='dock'] .channel.current {
+  background: color-mix(in srgb, var(--green) 13%, transparent);
+  color: #fff;
+}
+[data-layout='dock'] .channel.current svg {
+  color: var(--green);
+}
+[data-layout='dock'] .speaker {
+  border-radius: 10px;
+}
+
+/* Conversation */
+.workspace[data-layout='dock'] > .body {
+  grid-area: body;
+  gap: 8px;
+  min-height: 0;
+}
+[data-layout='dock'] .body > .strip {
+  flex-shrink: 0;
+  border-radius: 14px;
+  border: 1px solid var(--ld-edge);
+}
+
+/* Members float over the conversation */
+.workspace[data-layout='dock'] > .roster {
+  grid-area: body;
+  justify-self: end;
+  align-self: stretch;
+  z-index: 20;
+  width: clamp(220px, 19vw, 270px);
+  margin: 8px;
+  background: color-mix(in srgb, var(--ld-glass) 92%, transparent);
+  backdrop-filter: blur(16px);
+  border-left: 1px solid var(--ld-edge);
+}
+
+/* Bottom dock */
+.ld-dock {
+  grid-area: dock;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  position: relative;
+  padding: 7px 10px;
+  border-radius: 22px !important;
+  background: var(--ld-glass);
+  user-select: none;
+}
+.ld-self {
+  min-width: 0;
+}
+.ld-self .person {
+  max-width: 270px;
+  padding: 5px 8px;
+  border-radius: 14px;
+}
+.ld-center {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ld-room {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  max-width: 260px;
+  padding: 0 14px 0 10px;
+  margin-right: 4px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--green) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
+  font-size: 13.5px;
+  font-weight: 620;
+}
+.ld-room span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ld-room small {
+  font-size: 11px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.ld-idle {
+  padding: 0 10px;
+  font-size: 13px;
+  color: #8f929e;
+}
+.ld-key {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: #ffffff0d;
+  color: #dfe1e7;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    transform 0.12s;
+}
+.ld-key:hover {
+  background: #ffffff18;
+}
+.ld-key:active {
+  transform: scale(0.94);
+}
+.ld-key svg {
+  width: 20px;
+  height: 20px;
+}
+.ld-key.off {
+  background: #ff646d24;
+  color: #ff8a8e;
+}
+.ld-key.on {
+  background: color-mix(in srgb, var(--green) 26%, transparent);
+  color: var(--green);
+}
+.ld-key.leave {
+  background: #e5484d;
+  color: #fff;
+}
+.ld-key.leave:hover {
+  background: #f0595e;
+}
+.ld-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.ld-people {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 12px 0 8px;
+  margin-right: 4px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #c9cbd3;
+}
+.ld-people:hover,
+.ld-people[aria-pressed='true'] {
+  background: #ffffff10;
+  color: #fff;
+}
+.ld-faces {
+  display: flex;
+}
+.ld-faces > * {
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--ld-glass);
+}
+.ld-faces > * + * {
+  margin-left: -8px;
+}
+@media (max-width: 860px) {
+  .ld-idle,
+  .ld-people > span:last-child {
+    display: none;
+  }
+}
+
+/* Stage and conversation side by side */
+.ld-panes {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 0;
+}
+.ld-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #16171b;
+}
+.ld-stage-pane {
+  flex-grow: 1.35;
+}
+.ld-pane > * {
+  flex: 1;
+  min-height: 0;
+}
+.ld-ended {
+  display: grid;
+  place-items: center;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.ld-home {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  border-radius: 18px;
+  border: 1px dashed #ffffff14;
+}
+.ld-home .clearwave {
+  color: var(--green);
+  margin-bottom: 6px;
+}
+.ld-home h2 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: -0.03em;
+}
+.ld-home p {
+  margin: 0 0 10px;
+  color: var(--quiet);
+  font-size: 13.5px;
+}
+.ld-home-rooms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 260px));
+  justify-content: center;
+  gap: 10px;
+  width: min(560px, 100%);
+}
+.ld-room-card {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px 10px 10px;
+  border-radius: 16px;
+  border: 1px solid #ffffff12;
+  background: #ffffff07;
+  color: #e9eaee;
+  text-align: left;
+  transition:
+    background 0.18s,
+    border-color 0.18s,
+    transform 0.18s,
+    box-shadow 0.18s;
+}
+.ld-room-card:hover {
+  background: #ffffff0d;
+  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+  box-shadow: 0 8px 22px #0004;
+  transform: translateY(-2px);
+}
+.ld-room-card:active {
+  transform: translateY(0) scale(0.98);
+}
+.ld-room-card:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.ld-room-card > i {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  color: var(--green);
+}
+.ld-room-card > i svg {
+  width: 19px;
+  height: 19px;
+}
+.ld-room-card > span:not(.ld-faces) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.ld-room-card b {
+  font-size: 14.5px;
+  font-weight: 640;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ld-room-card small {
+  font-size: 12px;
+  color: #989ba7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ld-room-card.voice > i {
+  background: #ffffff0d;
+  color: #c9cbd3;
+}
+.ld-room-card.voice[data-live] > i {
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  color: var(--green);
+}
+.ld-room-card.voice[data-live] small {
+  color: color-mix(in srgb, var(--green) 75%, #c9cbd3);
+}
+.ld-room-go {
+  flex-shrink: 0;
+  width: 17px;
+  height: 17px;
+  color: #6f727d;
+  transition:
+    transform 0.18s,
+    color 0.18s;
+}
+.ld-room-card:hover .ld-room-go {
+  color: var(--green);
+  transform: translateX(3px);
+}
+.ld-room-card .ld-faces {
+  flex-shrink: 0;
+}
+
+/* Motion. Panels grow from nothing and shrink away before they unmount (see presence.ts). */
+@media (prefers-reduced-motion: no-preference) {
+  .ld-pane {
+    --ld-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+    animation: ld-pane-in 340ms var(--ld-ease) both;
+    transition: flex-grow 340ms var(--ld-ease);
+  }
+  .ld-pane[data-leaving] {
+    pointer-events: none;
+    animation: ld-pane-out 280ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  /* A new conversation slides in each time a room or DM opens. */
+  .ld-chat-pane > * {
+    animation: ld-swap 300ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
+  }
+  .ld-home {
+    animation: ld-fade 360ms ease both;
+  }
+  .workspace[data-layout='dock'] .sidebar {
+    animation: ld-rooms-in 280ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
+  }
+  .workspace[data-layout='dock'] .sidebar[data-leaving] {
+    pointer-events: none;
+    animation: ld-rooms-out 240ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  [data-layout='dock'] .channels {
+    animation: ld-swap 280ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
+  }
+  .workspace[data-layout='dock'] > .roster {
+    animation: ld-float-in 260ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
+  }
+  .workspace[data-layout='dock'] > .roster[data-leaving] {
+    pointer-events: none;
+    animation: ld-float-out 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  .ld-room,
+  .ld-key {
+    animation: ld-pop 260ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
+  }
+  [data-layout='dock'] .body > .strip {
+    animation: ld-drop 260ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
+  }
+  .space,
+  .ld-people {
+    transition:
+      background 0.18s,
+      border-color 0.18s,
+      color 0.18s,
+      transform 0.18s;
+  }
+  .space:active {
+    transform: scale(0.97);
+  }
+}
+@keyframes ld-pane-in {
+  from {
+    flex-grow: 0;
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+@keyframes ld-pane-out {
+  to {
+    flex-grow: 0;
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+@keyframes ld-swap {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes ld-fade {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes ld-rooms-in {
+  from {
+    width: 0;
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+@keyframes ld-rooms-out {
+  to {
+    width: 0;
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+@keyframes ld-float-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.98);
+  }
+}
+@keyframes ld-float-out {
+  to {
+    opacity: 0;
+    transform: translateX(18px) scale(0.98);
+  }
+}
+@keyframes ld-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@keyframes ld-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}

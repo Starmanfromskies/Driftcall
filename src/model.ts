@@ -73,7 +73,13 @@ export type State = {
   // Users I blocked. Missing on servers older than 1.0.7.
   blocked?: number[]
 }
-export type Status = { muted: boolean; deafened: boolean; sharing: boolean; connected: boolean }
+export type Status = {
+  muted: boolean
+  deafened: boolean
+  sharing: boolean
+  connected: boolean
+  phase?: 'connecting' | 'connected' | 'reconnecting' | 'failed'
+}
 export type Panel =
   | 'new'
   | 'join'
@@ -82,7 +88,6 @@ export type Panel =
   | 'editChannel'
   | 'editServer'
   | 'profile'
-  | 'boost'
   | 'friend'
   | 'user'
   | 'kick'

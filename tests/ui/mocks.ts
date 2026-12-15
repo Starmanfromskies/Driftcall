@@ -170,6 +170,62 @@ const messages = [
     file: null,
   },
 ]
+// tests/ui/fonts.html fills #general with a longer Persian conversation for font comparison.
+// The automated UI test counts rows, so the standard fixture keeps its three messages.
+if ((window as any).__fontLab) {
+  const lines: [number, string, number?][] = [
+    [3, 'سلام بچه‌ها، امشب کی پایه‌ست بریم رنکد؟ 🎮'],
+    [2, 'من هستم، فقط تا ساعت ۱۱ شب وقت دارم.'],
+    [4, "I'm in, but my ping is 80ms tonight 😅"],
+    [3, 'پینگ ۸۰ که خوبه بابا، دیشب من ۱۵۰ داشتم و باز هم بردیم.'],
+    [1, 'سرور فرانکفورت رو انتخاب کنید، برای همه‌مون بهتره.'],
+    [2, 'کسی لودآوت جدید اسنایپر رو تست کرده؟ می‌گن بعد از آپدیت **۱.۲.۴** ریکویلش خیلی کمتر شده.'],
+    [3, 'آره تست کردم. با اسکوپ ۴ ایکس و صداخفه‌کن عالیه، ولی سرعت حرکتت پایین میاد.', 105],
+    [4, 'Can someone explain the new map rotation?'],
+    [1, 'نقشه‌ها از این هفته هر ۲۴ ساعت عوض می‌شن: «بندر متروکه»، «پایگاه کوهستانی» و «شهر سوخته».'],
+    [
+      2,
+      'یه پیشنهاد: اول راند همه با هم از سمت چپ نقشه بریم، چون تیم مقابل معمولاً از وسط هجوم میاره. من و آرش پوشش می‌دیم، Kai اسموک می‌زنه و Alex هم با شاتگان از پشت انبار وارد می‌شه. اگه این برنامه جواب داد، راند دوم رو عوض می‌کنیم که قابل پیش‌بینی نباشیم.',
+    ],
+    [3, 'موافقم 👌 فقط یادتون باشه هدست‌ها روشن بمونه و توی ویس حرف اضافه نزنیم.'],
+    [1, 'اسکور دیشب: ۱۳ به ۱۱ به نفع ما. MVP هم Mina بود با ۲۷ کیل 🔥'],
+    [4, 'GG everyone, that clutch in round 22 was insane'],
+    [2, 'مرسی! ولی بدون کاور آرش اون کلاچ امکان‌پذیر نبود.', 112],
+    [3, 'کد اتاق خصوصی امشب: `LCD-4821` — رمزش رو توی دایرکت می‌فرستم.'],
+    [1, 'یادآوری: تورنمنت آخر هفته شنبه ساعت ۲۰:۳۰ شروع می‌شه. ثبت‌نام تا پنجشنبه باز است.'],
+    [2, 'جایزه‌ش چیه؟'],
+    [1, 'تیم اول اسکین طلایی و ۵۰۰ امتیاز فصل می‌گیره، تیم دوم ۲۵۰ امتیاز.'],
+    [3, 'پس باید جدی تمرین کنیم. فردا ساعت ۹ شب تمرین تیمی داریم؟'],
+    [4, 'Works for me. 9 PM my time or yours?'],
+    [3, 'به وقت تهران، یعنی ساعت ۲۱:۰۰ 🙂'],
+    [2, 'یه کلیپ از راند آخر ضبط کردم، الان توی کانال clips می‌ذارمش.'],
+    [1, 'اعداد رو هم مقایسه کنیم: 1234567890 و ۱۲۳۴۵۶۷۸۹۰'],
+    [
+      3,
+      'ضمناً تنظیمات گرافیکم رو گذاشتم روی «متوسط» و FPS از ۹۰ رسید به ۱۴۴. کیفیت تصویر هم تقریباً همون مونده، فقط سایه‌ها یه کم نرم‌تر شدن.',
+    ],
+    [2, 'سؤال: چرا وقتی استریم می‌کنم صدای بازی قطع و وصل می‌شه؟'],
+    [1, 'احتمالاً به‌خاطر بیت‌ریت پایینه. از تنظیمات کانال، کیفیت استریم رو بذار روی 1080p و ۶۰ فریم.', 124],
+    [3, 'ژ، پ، چ، گ، ک، ی — همه‌ی حروف خاص فارسی درست نمایش داده می‌شن؟ 😄'],
+    [4, 'brb, grabbing snacks 🍕'],
+    [2, 'باشه، ما توی لابی منتظریم. همه آماده‌اید؟'],
+    [3, 'آماده‌ام! بزن بریم 🚀'],
+  ]
+  lines.forEach(([userId, text, replyTo], i) =>
+    messages.push({
+      id: 100 + i,
+      channelId: 10,
+      userId,
+      text,
+      createdAt: now - 9e5 + i * 28e3,
+      editedAt: null,
+      pinned: false,
+      replyTo: replyTo ?? null,
+      reactions: i % 7 === 4 ? [{ emoji: '👍', userIds: [1, 2, 4] }] : [],
+      file: null,
+    }),
+  )
+}
 ;(window as any).__harness = { state, messages }
 const realFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -261,6 +317,13 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
   check: async () => (window as any).__harness.update ?? null,
   upgrade: async () => {},
   chrome: () => {},
+  // Electron zooms the page with webFrame. The browser preview approximates it with CSS zoom.
+  zoom: (factor: number) => {
+    ;(window as any).__harness.zoom = factor
+    document.documentElement.style.zoom = String(factor)
+    // CSS zoom also scales vh, unlike Electron page zoom, so keep the window filled exactly.
+    document.getElementById('root')!.style.height = 100 / factor + 'vh'
+  },
   tenor: () => {},
   onTenor: () => () => {},
   download: async () => {},

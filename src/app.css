@@ -10,7 +10,8 @@ body:not(.intro-layer) {
   --line: #2a2b31;
   --quiet: #a3a5af;
   font:
-    14px 'Inter Variable',
+    15px 'Inter Variable',
+    'Rubik Variable',
     sans-serif;
   color: #f1f2f5;
   letter-spacing: -0.012em;

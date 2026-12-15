@@ -56,6 +56,8 @@ type Props = {
   onMembers?: () => void
   onInvite?: () => void
   onCall?: () => void
+  // Dock layout: closes the conversation panel.
+  onClose?: () => void
   onTyping: (channelId: number) => void
 }
 
@@ -833,6 +835,20 @@ function Conversation(props: Props) {
     node.style.height = 'auto'
     node.style.height = Math.min(132, node.scrollHeight) + 'px'
   }, [text])
+  // Wrapping changes with the width, for example while a panel opens, so fit again on resize.
+  useEffect(() => {
+    const node = input.current
+    if (!node) return
+    let width = node.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (node.clientWidth === width) return
+      width = node.clientWidth
+      node.style.height = 'auto'
+      node.style.height = Math.min(132, node.scrollHeight) + 'px'
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
   useEffect(() => {
     if (filter !== 'search') {
       setQuery('')
@@ -916,6 +932,11 @@ function Conversation(props: Props) {
             onClick={onMembers}
           >
             <Users />
+          </Icon>
+        )}
+        {props.onClose && (
+          <Icon label="Close chat" onClick={props.onClose}>
+            <X />
           </Icon>
         )}
       </header>
