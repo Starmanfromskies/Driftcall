@@ -77,7 +77,9 @@ let edge,
   notify = () => {},
   sample = {},
   checked = 0,
-  verified = false
+  verified = false,
+  lastWritten = '',
+  lastStatus = ''
 function routed() {
   return edge ? { ...core, agent: transport.agent(core, edge) } : core
 }
@@ -86,7 +88,11 @@ function remember(list) {
   last = Date.now()
   if (cache)
     try {
-      fs.writeFileSync(cache, JSON.stringify(list))
+      const serialized = JSON.stringify(list)
+      if (serialized !== lastWritten) {
+        fs.writeFileSync(cache, serialized)
+        lastWritten = serialized
+      }
     } catch {}
 }
 async function discover() {
@@ -204,7 +210,12 @@ async function choose(force = false, avoid, retry = false) {
     }
     checked = Date.now()
     sample = readings
-    notify(status())
+    const next = status()
+    const nextKey = JSON.stringify(next)
+    if (nextKey !== lastStatus) {
+      lastStatus = nextKey
+      notify(next)
+    }
     return sample
   })().finally(() => {
     checking = null

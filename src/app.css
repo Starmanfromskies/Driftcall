@@ -634,6 +634,9 @@ button svg {
     animation-delay: -110ms;
   }
 }
+:root:is([data-inactive], [data-art-paused]) .clearwave[data-state='speaking'] rect {
+  animation-play-state: paused !important;
+}
 @keyframes lucid-wave {
   0%,
   100% {

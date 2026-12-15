@@ -54,6 +54,7 @@ let win,
   quitting = false,
   selection,
   available = [],
+  availableTimer,
   latest,
   updating = false,
   powerBlocker = null,
@@ -539,16 +540,26 @@ async function start() {
         .catch(() => {})
     return true
   })
+  const clearSources = () => {
+    clearTimeout(availableTimer)
+    availableTimer = undefined
+    available = []
+  }
+  win.on('hide', clearSources)
+  win.webContents.on('did-start-loading', clearSources)
+  app.on('before-quit', clearSources)
   handle('sources', async () => {
+    clearSources()
     available = await desktopCapturer.getSources({
       types: ['window', 'screen'],
       thumbnailSize: { width: 384, height: 216 },
     })
+    availableTimer = setTimeout(clearSources, 120_000)
     return available.map(({ id, name, thumbnail }) => ({ id, name, thumbnail: thumbnail.toDataURL() }))
   })
   handle('select', (id, audio) => {
     const source = available.find((s) => s.id === id)
-    available = []
+    clearSources()
     if (!source) throw Error('Choose a window or screen again.')
     selection = { source, audio: !linux && audio }
   })

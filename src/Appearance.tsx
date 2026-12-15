@@ -43,7 +43,16 @@ const themes = [
 ]
 const icons = ['Clearwave', 'Lagoon', 'Violet', 'Glacier', 'Ember', 'Rose']
 const endColor = (i: number) => themes[i ? 1 + (i % 5) : 0][1]
-const images = icons.map((_, i) => (i ? iconImage(themes[i][1], 128, undefined, endColor(i)) : ''))
+const iconCache = new Map<number, string>()
+function iconPreview(i: number) {
+  if (!i) return ''
+  let data = iconCache.get(i)
+  if (data === undefined) {
+    data = iconImage(themes[i][1], 128, undefined, endColor(i))
+    iconCache.set(i, data)
+  }
+  return data
+}
 const defaultIcon = new URL('../desktop/icon.png', import.meta.url).href
 export function useAppearance(features?: Partial<FeatureMap>) {
   const [custom, setCustom] = useState<string>(() =>
@@ -75,7 +84,7 @@ export function useAppearance(features?: Partial<FeatureMap>) {
   useEffect(() => {
     localStorage.icon = String(icon)
     const activeIcon = allowIcon ? icon : 0
-    void window.drift.icon(images[activeIcon], trayIcons(themes[activeIcon][1], endColor(activeIcon)))
+    void window.drift.icon(iconPreview(activeIcon), trayIcons(themes[activeIcon][1], endColor(activeIcon)))
   }, [icon, allowIcon])
   const [textScale, setTextScale] = useState(textLevel)
   const [interfaceScale, setInterfaceScale] = useState(zoomLevel)
@@ -328,7 +337,7 @@ export function AppearancePage(props: ReturnType<typeof useAppearance>) {
                 aria-pressed={icon === n}
                 onClick={() => selectIcon(n)}
               >
-                <img src={images[n] || defaultIcon} alt="" />
+                <img src={iconPreview(n) || defaultIcon} alt="" />
                 <span>{name}</span>
               </button>
             ))}

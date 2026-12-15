@@ -185,9 +185,13 @@
   z-index: 20;
   width: clamp(220px, 19vw, 270px);
   margin: 8px;
-  background: color-mix(in srgb, var(--ld-glass) 92%, transparent);
-  backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--ld-glass) 93%, transparent);
+  backdrop-filter: blur(8px);
   border-left: 1px solid var(--ld-edge);
+}
+:root:is([data-inactive], [data-art-paused]) .workspace[data-layout='dock'] > .roster {
+  background: var(--ld-glass);
+  backdrop-filter: none;
 }
 
 /* Bottom dock */

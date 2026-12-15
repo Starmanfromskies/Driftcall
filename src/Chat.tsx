@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -223,7 +224,20 @@ function EmojiPicker({
   )
 }
 
-function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: number }) {
+function base64ToBlob(base64: string, mime: string) {
+  const raw = atob(base64)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  return new Blob([bytes], { type: mime })
+}
+
+const Attachment = memo(function Attachment({
+  message,
+  saveSeq = 0,
+}: {
+  message: Message
+  saveSeq?: number
+}) {
   const file = message.file!
   const [busy, setBusy] = useState(false)
   const [percent, progress] = useState(0)
@@ -231,6 +245,7 @@ function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: numb
   const [preview, setPreview] = useState('')
   const [hidden, hide] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const previewUrl = useRef('')
   const lastSave = useRef(saveSeq)
   const loadRef = useRef<(show: boolean) => Promise<void>>(async () => {})
   const large = file.size > inlineLimit
@@ -245,6 +260,14 @@ function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: numb
         : image === 'gif'
           ? 'gif'
           : null)
+  const clearPreview = useCallback(() => {
+    if (previewUrl.current) {
+      URL.revokeObjectURL(previewUrl.current)
+      previewUrl.current = ''
+    }
+    setPreview('')
+  }, [])
+  useEffect(() => clearPreview, [clearPreview])
   // Only request animations near the viewport. The fixed slot prevents scroll jumps.
   useEffect(() => {
     if (!display || hidden || preview || error || busy || !ref.current) return
@@ -263,7 +286,7 @@ function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: numb
   async function load(show: boolean) {
     if (busy) return
     if (show && preview) {
-      setPreview('')
+      clearPreview()
       hide(true)
       return
     }
@@ -278,7 +301,10 @@ function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: numb
       const { data } = await api<{ data: string }>('file', { messageId: message.id })
       if (show) {
         hide(false)
-        setPreview('data:image/' + image + ';base64,' + data)
+        if (previewUrl.current) URL.revokeObjectURL(previewUrl.current)
+        const url = URL.createObjectURL(base64ToBlob(data, 'image/' + image))
+        previewUrl.current = url
+        setPreview(url)
       } else await window.drift.save(file.name, data)
     } catch (e) {
       setError(errorText(e))
@@ -320,8 +346,10 @@ function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: numb
           className="dc-preview"
           src={preview}
           alt={file.name}
+          decoding="async"
+          loading="lazy"
           onError={() => {
-            setPreview('')
+            clearPreview()
             setError('Could not preview this file.')
           }}
         />
@@ -333,7 +361,7 @@ function Attachment({ message, saveSeq = 0 }: { message: Message; saveSeq?: numb
       )}
     </div>
   )
-}
+})
 
 // Parse links as text nodes. The desktop bridge opens web URLs in the default browser.
 function richText(text: string) {
@@ -364,7 +392,7 @@ type RowCommand = {
   emoji?: string
   seq: number
 }
-function Row({
+const Row = memo(function Row({
   msg,
   user,
   parent,
@@ -386,7 +414,7 @@ function Row({
   blocked?: boolean
   compact: boolean
   refresh: (id: number) => void
-  reply: () => void
+  reply: (message: Message) => void
   command?: RowCommand
 }) {
   const [mode, setMode] = useState<'edit' | 'react' | 'delete' | null>(null)
@@ -433,7 +461,12 @@ function Row({
     if (draft.trim() || msg.file) void mutate('edit', { text: draft.trim() })
   }
   const profile = () => window.dispatchEvent(new CustomEvent('drift-profile', { detail: msg.userId }))
-  const stamp = <time title={new Date(msg.createdAt).toLocaleString('en')}>{time.format(msg.createdAt)}</time>
+  const stampMeta = useMemo(
+    () => ({ title: new Date(msg.createdAt).toLocaleString('en'), label: time.format(msg.createdAt) }),
+    [msg.createdAt],
+  )
+  const formattedText = useMemo(() => richText(msg.text), [msg.text])
+  const stamp = <time title={stampMeta.title}>{stampMeta.label}</time>
   return (
     <article
       data-message-id={msg.id}
@@ -518,7 +551,7 @@ function Row({
           </div>
         ) : (
           <div className="dc-text" dir="auto">
-            {richText(msg.text)}
+            {formattedText}
             {msg.editedAt && <small> (edited)</small>}
           </div>
         )}
@@ -569,7 +602,7 @@ function Row({
           <Icon label="Add reaction" onClick={() => setMode('react')} disabled={busy}>
             <Smile />
           </Icon>
-          <Icon label="Reply" onClick={reply}>
+          <Icon label="Reply" onClick={() => reply(msg)}>
             <Reply />
           </Icon>
           <Icon
@@ -603,14 +636,20 @@ function Row({
       )}
     </article>
   )
-}
+})
 
 type FeedBridge = {
   messages: Map<number, Message>
   away: boolean
   jumpLatest: () => void
 }
-type FeedProps = Props & {
+type FeedProps = {
+  channel: Props['channel']
+  users: User[]
+  me: number
+  canManage?: boolean
+  blocked?: Props['blocked']
+  onInvite?: () => void
   search: string
   pinned: boolean
   reply: (message: Message) => void
@@ -651,9 +690,26 @@ const Feed = memo(function Feed({
   } = useMessageHistory(channel.id, search, pinned, sent)
   useLaunchReady(!loading)
 
-  const byId = new Map(users.map((user) => [user.id, user]))
-  const author = (id: number) => byId.get(id)?.displayName ?? 'Former member'
-  const messages = new Map(items.map((m) => [m.id, m]))
+  const byId = useMemo(() => new Map(users.map((user) => [user.id, user])), [users])
+  const author = useCallback((id: number) => byId.get(id)?.displayName ?? 'Former member', [byId])
+  const messages = useMemo(() => new Map(items.map((m) => [m.id, m])), [items])
+  const refreshRow = useCallback((id: number) => request.current(id), [request])
+  const rows = useMemo(() => {
+    let prevDate = ''
+    return items.map((m, i) => {
+      const prev = items[i - 1]
+      const date = day.format(m.createdAt)
+      const divider = !prev || date !== prevDate
+      prevDate = date
+      const compact =
+        !divider &&
+        !m.replyTo &&
+        !m.pinned &&
+        prev.userId === m.userId &&
+        m.createdAt - prev.createdAt < 5 * 60_000
+      return { msg: m, date, divider, compact }
+    })
+  }, [items])
   bridge.current = { messages, away, jumpLatest: markBottom }
   return (
     <div className="dc-feed-wrap">
@@ -704,35 +760,24 @@ const Feed = memo(function Feed({
               <span>{pinned ? 'Use the pin on a message to keep it here.' : 'Try a different search.'}</span>
             </div>
           )}
-          {items.map((m, i) => {
-            const prev = items[i - 1]
-            const date = day.format(m.createdAt)
-            const divider = !prev || date !== day.format(prev.createdAt)
-            const compact =
-              !divider &&
-              !m.replyTo &&
-              !m.pinned &&
-              prev.userId === m.userId &&
-              m.createdAt - prev.createdAt < 5 * 60_000
-            return (
-              <div key={m.id}>
-                {divider && <div className="dc-day">{date}</div>}
-                <Row
-                  msg={m}
-                  blocked={!!blocked}
-                  parent={m.replyTo ? messages.get(m.replyTo) : undefined}
-                  author={author}
-                  mine={me}
-                  user={byId.get(m.userId)}
-                  canDelete={me === m.userId || (!!canManage && !isDM)}
-                  compact={compact}
-                  refresh={(id) => request.current(id)}
-                  reply={() => reply(m)}
-                  command={command?.messageId === m.id ? command : undefined}
-                />
-              </div>
-            )
-          })}
+          {rows.map(({ msg: m, date, divider, compact }) => (
+            <div key={m.id}>
+              {divider && <div className="dc-day">{date}</div>}
+              <Row
+                msg={m}
+                blocked={!!blocked}
+                parent={m.replyTo ? messages.get(m.replyTo) : undefined}
+                author={author}
+                mine={me}
+                user={byId.get(m.userId)}
+                canDelete={me === m.userId || (!!canManage && !isDM)}
+                compact={compact}
+                refresh={refreshRow}
+                reply={reply}
+                command={command?.messageId === m.id ? command : undefined}
+              />
+            </div>
+          ))}
         </div>
       </div>
       {error && (
@@ -1203,7 +1248,12 @@ function Conversation(props: Props) {
       )}
       <Feed
         key={filter === 'pinned' ? 'pins' : 'q:' + terms}
-        {...props}
+        channel={channel}
+        users={users}
+        me={me}
+        canManage={props.canManage}
+        blocked={props.blocked}
+        onInvite={onInvite}
         sent={sent}
         search={terms}
         pinned={filter === 'pinned'}
@@ -1423,6 +1473,6 @@ function Conversation(props: Props) {
   )
 }
 
-export default function Chat(props: Props) {
+export default memo(function Chat(props: Props) {
   return <Conversation key={props.me + '/' + props.channel.id + '/' + !!props.blocked} {...props} />
-}
+})

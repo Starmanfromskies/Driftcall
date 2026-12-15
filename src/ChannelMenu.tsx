@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRightLeft, Check, Hash, Settings, UserPlus, Volume2, X } from 'lucide-react'
 import type { Channel, Server, User } from './model'
 import { api } from './api'
@@ -9,7 +9,9 @@ export type ChannelAnchor = { id: number; x: number; y: number; row: HTMLElement
 export function useMix(uid?: number) {
   const key = 'lucid.mix.' + uid
   const [values, set] = useState<Record<string, number>>({})
+  const persistTimer = useRef(0)
   useEffect(() => {
+    window.clearTimeout(persistTimer.current)
     try {
       const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
       set(
@@ -20,16 +22,26 @@ export function useMix(uid?: number) {
     } catch {
       set({})
     }
+    return () => window.clearTimeout(persistTimer.current)
   }, [key])
-  function change(id: string, value: number) {
-    const next = { ...values, [id]: value }
-    set(next)
-    try {
-      localStorage.setItem(key, JSON.stringify(next))
-    } catch {
-      /* Session mix remains usable. */
-    }
-  }
+  const change = useCallback(
+    (id: string, value: number) => {
+      set((prev) => {
+        if (prev[id] === value) return prev
+        const next = { ...prev, [id]: value }
+        window.clearTimeout(persistTimer.current)
+        persistTimer.current = window.setTimeout(() => {
+          try {
+            localStorage.setItem(key, JSON.stringify(next))
+          } catch {
+            /* Session mix remains usable. */
+          }
+        }, 180)
+        return next
+      })
+    },
+    [key],
+  )
   return [values, change] as const
 }
 export function SidebarGrip() {

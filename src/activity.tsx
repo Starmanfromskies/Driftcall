@@ -27,7 +27,12 @@ export const playtime = (seconds: number) =>
   seconds < 60
     ? '<1m'
     : (seconds >= 3600 ? Math.floor(seconds / 3600) + 'h ' : '') + Math.floor((seconds % 3600) / 60) + 'm'
-export function useGames(uid: number | undefined, online: boolean, send: (value: unknown) => void) {
+export function useGames(
+  uid: number | undefined,
+  online: boolean,
+  send: (value: unknown) => void,
+  allowed = true,
+) {
   const [revision, update] = useState(0)
   const current = useRef<{ name: string; total: number; since: number } | undefined>(undefined)
   const dispatch = useRef(send)
@@ -40,7 +45,8 @@ export function useGames(uid: number | undefined, online: boolean, send: (value:
   useEffect(() => {
     if (!uid || !window.drift.onGame) return
     const config = gameConfig(uid)
-    if (!config.enabled) {
+    if (!allowed || !config.enabled) {
+      current.current = undefined
       dispatch.current({ type: 'game', name: '' })
       return
     }
@@ -84,27 +90,35 @@ export function useGames(uid: number | undefined, online: boolean, send: (value:
       window.drift.trackGames(null)
       sample('')
     }
-  }, [uid, revision])
+  }, [uid, revision, allowed])
   useEffect(() => {
     const game = current.current
-    if (online && game)
+    if (online && allowed && game)
       dispatch.current({
         type: 'game',
         name: game.name,
         total: game.total + Math.floor((Date.now() - game.since) / 1000),
       })
-  }, [online])
+  }, [online, allowed])
 }
 const subscribers = new Set<() => void>()
 let timer: number | undefined
+function notifyActivity() {
+  if (document.hidden || document.documentElement.hasAttribute('data-art-paused')) return
+  subscribers.forEach((refresh) => refresh())
+}
 function subscribe(fn: () => void) {
   subscribers.add(fn)
-  if (!timer) timer = window.setInterval(() => subscribers.forEach((refresh) => refresh()), 30000)
+  if (!timer) {
+    timer = window.setInterval(notifyActivity, 30000)
+    document.addEventListener('visibilitychange', notifyActivity)
+  }
   return () => {
     subscribers.delete(fn)
     if (!subscribers.size) {
       clearInterval(timer)
       timer = undefined
+      document.removeEventListener('visibilitychange', notifyActivity)
     }
   }
 }

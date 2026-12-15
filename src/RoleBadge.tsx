@@ -1,8 +1,9 @@
-import type { CSSProperties } from 'react'
+import { memo, type CSSProperties } from 'react'
 import { BADGE_STYLE_MAP, type RoleBadgeInfo } from '../server/features.mjs'
+import { pauseOffscreen } from './cosmetics/motion'
 import './role-badge.css'
 
-export function RoleBadge({
+export const RoleBadge = memo(function RoleBadge({
   role,
   compact = false,
   forceShow = false,
@@ -30,6 +31,7 @@ export function RoleBadge({
 
   return (
     <span
+      ref={pauseOffscreen}
       className={'rb-badge' + (className ? ' ' + className : '')}
       data-style={styleId}
       data-size={size}
@@ -46,4 +48,4 @@ export function RoleBadge({
       <span className="rb-label">{label}</span>
     </span>
   )
-}
+})

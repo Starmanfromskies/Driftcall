@@ -52,6 +52,7 @@ export const Picture = memo(function Picture({
         hidden={reduced}
         alt=""
         draggable={false}
+        decoding="async"
         src={src}
         onError={() => fail(src)}
         onLoad={({ currentTarget: img }) => {

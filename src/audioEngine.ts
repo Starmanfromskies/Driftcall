@@ -8,6 +8,23 @@ import rnData from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url&inline'
 import gtData from '@sapphi-red/web-noise-suppressor/gtcrn.wasm?url&inline'
 
 const modules = new WeakMap<AudioContext, Map<string, Promise<void>>>()
+const wasmCache = new Map<string, Promise<ArrayBuffer>>()
+function loadWasm(data: string): Promise<ArrayBuffer> {
+  let cached = wasmCache.get(data)
+  if (!cached) {
+    cached = data.startsWith('data:')
+      ? Promise.resolve(Uint8Array.from(atob(data.split(',')[1]), (c) => c.charCodeAt(0)).buffer)
+      : fetch(data).then((r) => r.arrayBuffer())
+    wasmCache.set(
+      data,
+      cached.catch((err) => {
+        wasmCache.delete(data)
+        throw err
+      }),
+    )
+  }
+  return cached.then((buf) => buf.slice(0))
+}
 export type Processing = { noiseMode: string; micThreshold?: number }
 // This graph feeds the published microphone. Playback EQ must stay downstream
 // of remote microphones or in the separate local listening preview.
@@ -37,10 +54,7 @@ export async function voiceChain(ctx: AudioContext, source: AudioNode, settings:
       deep = await deepFilter(ctx)
       nodes.push(deep.node)
     } else {
-      const data = gt ? gtData : rnData
-      const wasmBinary = data.startsWith('data:')
-        ? Uint8Array.from(atob(data.split(',')[1]), (c) => c.charCodeAt(0)).buffer
-        : await (await fetch(data)).arrayBuffer()
+      const wasmBinary = await loadWasm(gt ? gtData : rnData)
       const Model = gt ? GtcrnWorkletNode : RnnoiseWorkletNode
       model = new Model(ctx, { maxChannels: 1, wasmBinary })
       model.channelCountMode = 'explicit'

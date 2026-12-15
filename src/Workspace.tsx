@@ -100,7 +100,7 @@ const Person = memo(function Person({
 }: {
   user: User
   children?: ReactNode
-  click: () => void
+  click: (id: number) => void
   active?: boolean
   speaking?: boolean
   showWave?: boolean
@@ -111,7 +111,7 @@ const Person = memo(function Person({
   return (
     <button
       className={'person' + (active ? ' current' : '') + (blocked ? ' blocked' : '')}
-      onClick={click}
+      onClick={() => click(user.id)}
       data-member-id={user.id}
       aria-haspopup="dialog"
     >
@@ -159,10 +159,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     }
   }, [invitation])
   const previousVolume = useRef<Record<string, number>>({})
-  function volumeFor(identity: string, value: number) {
-    if (value > 0) previousVolume.current[identity] = value
-    mix(identity, value)
-  }
   // The member panel floats over the chat and starts closed.
   const [dockRoster, showDockRoster] = useState(false)
   const [roomsOpen, showRooms] = useState(true)
@@ -195,6 +191,17 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const [deafened, setDeafened] = speakerControl
   const [voiceStatus, setStatus] = useState<Status>(emptyStatus),
     [pending, connecting] = useState(false)
+  const updateVoiceStatus = useCallback((next: Status) => {
+    setStatus((prev) =>
+      prev.muted === next.muted &&
+      prev.deafened === next.deafened &&
+      prev.sharing === next.sharing &&
+      prev.connected === next.connected &&
+      prev.phase === next.phase
+        ? prev
+        : next,
+    )
+  }, [])
   const status = call ? voiceStatus : deafened ? silentStatus : emptyStatus
   const [ping, setPing] = useState<number | null>(null)
   const updatePing = useCallback((ms: number | null) => {
@@ -207,8 +214,12 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     return () => window.clearTimeout(timer)
   }, [entranceToast])
   const [speakers, setSpeakers] = useState<string[]>([])
+  const updateSpeakers = useCallback((ids: string[]) => {
+    setSpeakers((prev) => (prev.length === ids.length && prev.every((id, i) => id === ids[i]) ? prev : ids))
+  }, [])
   const rosterOpen = dockRoster
-  const toggleRoster = () => showDockRoster(!dockRoster)
+  const toggleRoster = useCallback(() => showDockRoster((v) => !v), [])
+  const closeChat = useCallback(() => setChatOpen(false), [])
   const [chatOpen, setChatOpen] = useState(() => localStorage.getItem('chatOpen') !== 'false')
   useEffect(() => localStorage.setItem('chatOpen', String(chatOpen)), [chatOpen])
   const stagePane = usePresence(!!call)
@@ -229,16 +240,26 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const server = serverId === undefined ? state?.servers[0] : state?.servers.find((s) => s.id === serverId)
   const callServer = state?.servers.find((s) => s.channels.some((c) => c.id === call?.channel.id))
   const [volumes, mix] = useMix(me?.id)
+  const volumeFor = useCallback(
+    (identity: string, value: number) => {
+      if (value > 0) previousVolume.current[identity] = value
+      mix(identity, value)
+    },
+    [mix],
+  )
   const menuChannel = server?.channels.find((c) => c.id === channelMenu?.id)
   const invitedServer = state?.servers.find((s) => s.channels.some((c) => c.id === invitation?.channelId))
   const invited = invitedServer?.channels.find((c) => c.id === invitation?.channelId)
   const edited = server?.channels.find((c) => c.id === editingId)
-  const dms: Channel[] =
-    state?.dms.map((d) => ({
-      id: d.channelId,
-      name: state.users.find((u) => u.id === d.userId)?.displayName ?? 'Direct message',
-      type: 'dm',
-    })) || []
+  const dms = useMemo<Channel[]>(
+    () =>
+      state?.dms.map((d) => ({
+        id: d.channelId,
+        name: state.users.find((u) => u.id === d.userId)?.displayName ?? 'Direct message',
+        type: 'dm',
+      })) || [],
+    [state?.dms, state?.users],
+  )
   // A deleted channel falls back to the first remaining text channel.
   const active = server
     ? server.channels.find((c) => c.id === channelId && c.type === 'text') ||
@@ -342,10 +363,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   )
   const latest = useRef({ state, active, watch, call, status, volumes })
   latest.current = { state, active, watch, call, status, volumes }
-  function send(data: unknown) {
+  const send = useCallback((data: unknown) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
-  }
-  useGames(me?.id, online && isFeatureEnabled(state?.features, 'app.gameActivity'), send)
+  }, [])
+  const sendTyping = useCallback((cid: number) => send({ type: 'typing', channelId: cid }), [send])
+  useGames(me?.id, online, send, isFeatureEnabled(state?.features, 'app.gameActivity'))
   const targets = JSON.stringify(state?.nodes ?? [])
   async function measure() {
     const nodes = latest.current.state?.nodes
@@ -356,14 +378,25 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       const ms = result[node.host ?? core.host]
       if (node.online && Number.isFinite(ms)) sample[node.id] = ms
     }
-    setPings(sample)
+    setPings((prev) => {
+      const keys = Object.keys(sample)
+      if (
+        keys.length === Object.keys(prev).length &&
+        keys.every((k) => prev[Number(k)] === sample[Number(k)])
+      )
+        return prev
+      return sample
+    })
     send({ type: 'pings', pings: sample })
     return sample
   }
   useEffect(() => {
     if (!state?.nodes?.length) return
     void measure()
-    const timer = setInterval(() => void measure(), 30000)
+    const timer = setInterval(() => {
+      if (document.documentElement.hasAttribute('data-art-paused') && !latest.current.call) return
+      void measure()
+    }, 30000)
     return () => clearInterval(timer)
   }, [targets])
   function presence() {
@@ -721,6 +754,34 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   }
   const serverUsers = useMemo(() => (state ? usersForServer(state, server) : []), [state, server])
   const callUsers = useMemo(() => (state ? usersForServer(state, callServer) : []), [state, callServer])
+  const serverUserById = useMemo(() => new Map(serverUsers.map((u) => [u.id, u])), [serverUsers])
+  const activeVoiceIds = useMemo(() => {
+    const ids = new Set<number>()
+    for (const u of serverUsers) if (u.voiceId != null) ids.add(u.voiceId)
+    return ids
+  }, [serverUsers])
+  const actionsRef = useRef({ open, join, leave, reconnect, navigate })
+  actionsRef.current = { open, join, leave, reconnect, navigate }
+  const openInvite = useCallback(() => actionsRef.current.open('invite'), [])
+  const callActiveChannel = useCallback(() => {
+    const ch = latest.current.active
+    if (ch) void actionsRef.current.join(ch)
+  }, [])
+  const handleLeave = useCallback(() => actionsRef.current.leave(), [])
+  const handleReconnect = useCallback(() => actionsRef.current.reconnect(), [])
+  const handleRouteFailure = useCallback(() => {
+    const c = latest.current.call
+    if (c) void actionsRef.current.join(c.channel, true, true)
+  }, [])
+  const openPerson = useCallback((uid: number) => {
+    if (uid === latest.current.state?.me) actionsRef.current.open('profile')
+    else actionsRef.current.open('user', uid)
+  }, [])
+  const openSelfProfile = useCallback(() => actionsRef.current.open('profile'), [])
+  const openDMByUser = useCallback((uid: number) => {
+    const dm = latest.current.state?.dms.find((d) => d.userId === uid)
+    if (dm) actionsRef.current.navigate(0, dm.channelId)
+  }, [])
   useLaunchReady(!!error || (!!me && (!active || watch)))
   if (!state || !me)
     return (
@@ -737,14 +798,14 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       </div>
     )
   const st = { ...state, users: serverUsers },
-    self = st.users.find((u) => u.id === me.id)!
+    self = serverUserById.get(me.id) ?? st.users.find((u) => u.id === me.id)!
   const profileRoom = state.servers.find((s) => s.id === profileServerId)
   const subjectId = panel === 'profile' ? self.id : person
   const subject = state.users.find((u) => u.id === subjectId)
   const member = profileRoom?.members.find((m) => m.userId === subjectId)
   const profileScope = member ? scope : 'global'
   const view = subject && profileScope === 'server' ? { ...subject, ...member?.look } : subject
-  const user = (id: number) => st.users.find((u) => u.id === id)!
+  const user = (id: number) => serverUserById.get(id)!
   // Dock layout: people in the current call, online members and the dock's mic and headphone state.
   const stageUsers = call ? st.users.filter((u) => u.voiceId === call.channel.id) : []
   if (call && !stageUsers.some((u) => u.id === self.id)) stageUsers.unshift(self)
@@ -899,7 +960,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             {label} · {ids.length}
           </h4>
           {ids.map((id) => (
-            <Person key={id} user={user(id)} click={() => personButton(id)} sub={'@' + user(id).username}>
+            <Person key={id} user={user(id)} click={openPerson} sub={'@' + user(id).username}>
               {st.incoming.includes(id) ? (
                 'Review'
               ) : st.outgoing.includes(id) ? (
@@ -925,24 +986,18 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       users={callUsers}
       url={call.url}
       turn={call.turn}
-      onRouteFailure={
-        call.retried
-          ? undefined
-          : () => {
-              if (latest.current.call?.token === call.token) void join(call.channel, true, true)
-            }
-      }
+      onRouteFailure={call.retried ? undefined : handleRouteFailure}
       token={call.token}
       channelName={liveChannel?.name ?? call.channel.name}
       outgoing={call.outgoing}
       topic={liveChannel?.topic}
       audioBitrate={liveChannel?.audioBitrate}
       serverStream={callServer?.quality?.stream}
-      onSpeakers={setSpeakers}
-      onLeave={leave}
-      onStatus={setStatus}
+      onSpeakers={updateSpeakers}
+      onLeave={handleLeave}
+      onStatus={updateVoiceStatus}
       onPing={updatePing}
-      onReconnect={reconnect}
+      onReconnect={handleReconnect}
       hidden={false}
     />
   )
@@ -956,10 +1011,10 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       canManage={manager}
       membersOpen={rosterOpen}
       onMembers={toggleRoster}
-      onInvite={() => open('invite')}
-      onCall={() => join(active)}
-      onClose={() => setChatOpen(false)}
-      onTyping={(channelId) => send({ type: 'typing', channelId })}
+      onInvite={openInvite}
+      onCall={callActiveChannel}
+      onClose={closeChat}
+      onTyping={sendTyping}
     />
   ) : (
     <main className="friends">
@@ -1040,7 +1095,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                   .toUpperCase()}
               </i>
               <span>{s.name}</span>
-              {st.users.some((u) => s.channels.some((c) => c.id === u.voiceId)) && (
+              {s.channels.some((c) => activeVoiceIds.has(c.id)) && (
                 <em className="space-live" title="People in voice" />
               )}
               <Badge n={sum(s.channels)} />
@@ -1179,7 +1234,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                       user={user(d.userId)}
                       speaking={isSpeaking(user(d.userId))}
                       key={d.channelId}
-                      click={() => navigate(0, d.channelId)}
+                      click={openDMByUser}
                       active={active?.id === d.channelId && !watch}
                       sub={blocked(d.userId) ? 'Blocked' : undefined}
                       blocked={blocked(d.userId)}
@@ -1339,7 +1394,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                         showWave
                         muted={isMuted(u)}
                         speaking={isSpeaking(u)}
-                        click={() => personButton(u.id)}
+                        click={openPerson}
                       >
                         <RoleBadge role={u.role} compact />
                         {server.boosts?.includes(u.id) && (
@@ -1361,7 +1416,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         <footer className="ld-dock" aria-label="Your status and call" data-line={lineState}>
           <StatusLine state={lineState} />
           <div className="ld-self">
-            <Person user={self} speaking={isSpeaking(self)} click={() => open('profile')} />
+            <Person user={self} speaking={isSpeaking(self)} click={openSelfProfile} />
           </div>
           <div className="ld-center">
             {call ? (

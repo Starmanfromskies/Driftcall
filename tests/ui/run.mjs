@@ -421,6 +421,38 @@ try {
     return states
   })
   assert.deepEqual(motion, ['running', 'paused', 'running', 'paused', 'running'])
+  const perfMotion = await page.evaluate(() => {
+    const root = document.documentElement
+    const slBlur = document.querySelectorAll('.status-line feGaussianBlur').length
+    const sl = document.querySelector('.status-line')
+    const badge = document.createElement('span')
+    badge.className = 'rb-badge'
+    badge.dataset.style = 'royal-crown'
+    badge.innerHTML = '<span class="rb-sheen"></span><span class="rb-emoji">👑</span>'
+    const row = document.createElement('article')
+    row.className = 'dc-row'
+    row.append(badge)
+    document.body.append(row)
+    const rowPaused = badge.getAnimations({ subtree: true }).every((a) => a.playState === 'paused')
+    document.body.append(badge)
+    const activeRunning = badge.getAnimations({ subtree: true }).some((a) => a.playState === 'running')
+    root.setAttribute('data-inactive', '')
+    const inactiveBadgePaused = badge.getAnimations({ subtree: true }).every((a) => a.playState === 'paused')
+    const inactiveSlPaused = sl
+      ? sl.getAnimations({ subtree: true }).every((a) => a.playState === 'paused')
+      : true
+    root.removeAttribute('data-inactive')
+    badge.remove()
+    row.remove()
+    return { slBlur, rowPaused, activeRunning, inactiveBadgePaused, inactiveSlPaused }
+  })
+  assert.deepEqual(perfMotion, {
+    slBlur: 0,
+    rowPaused: true,
+    activeRunning: true,
+    inactiveBadgePaused: true,
+    inactiveSlPaused: true,
+  })
   await checkGroups('Banner', '.pc-scenes button', 30)
   await choose('Deep space')
   await choose('Orbital station')

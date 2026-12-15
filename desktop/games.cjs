@@ -141,64 +141,157 @@ function detect(files, dirs, custom = {}, paths = path) {
 function observe(custom, emit) {
   if (process.platform === 'linux') return require('./linux-games.cjs').observe(custom, emit)
   // A single idle worker avoids starting a shell on every sample. No command lines or window titles.
-  // Enumerate directly via .NET Process with explicit Dispose() to avoid PowerShell pipeline overhead and handle leaks.
+  // Run the entire poll loop in compiled Win32/C# (EnumWindows + QueryFullProcessImageNameW +
+  // WaitForSingleObject + K32EmptyWorkingSet) so PowerShell never stays resident in RAM (~6-10 MB WS)
+  // and only visible windowed processes are inspected instead of enumerating all system processes.
   const script = [
     "$ErrorActionPreference='SilentlyContinue'",
     '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)',
-    '$n=0;$last=""',
-    'while($true){',
-    'try{[void][Diagnostics.Process]::GetProcessById(' + process.pid + ')}catch{break}',
-    'if($n%50 -eq 0){',
-    "$steam=(Get-ItemProperty 'HKCU:\\Software\\Valve\\Steam').SteamPath",
-    "$gog=@(Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\GOG.com\\Games'|Get-ItemProperty|Select-Object path,gameName)",
-    '[Console]::WriteLine((@{steam=$steam;gog=$gog}|ConvertTo-Json -Compress -Depth 4))',
+    'Add-Type -TypeDefinition @"',
+    'using System;',
+    'using System.Collections.Generic;',
+    'using System.Runtime.InteropServices;',
+    'using System.Text;',
+    'using Microsoft.Win32;',
+    'public static class LucidGameWatch {',
+    '  delegate bool EnumProc(IntPtr h, IntPtr l);',
+    '  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);',
+    '  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);',
+    '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);',
+    '  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint a, bool i, uint pid);',
+    '  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, int f, StringBuilder b, ref int s);',
+    '  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);',
+    '  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);',
+    '  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();',
+    '  [DllImport("kernel32.dll")] static extern bool K32EmptyWorkingSet(IntPtr h);',
+    '  static string Esc(string s) {',
+    '    if (string.IsNullOrEmpty(s)) return "";',
+    '    var sb = new StringBuilder(s.Length + 8);',
+    '    foreach (char c in s) {',
+    '      if (c == \'\\\\\') sb.Append("\\\\\\\\");',
+    '      else if (c == \'"\') sb.Append("\\\\\\"");',
+    '      else if (c >= 32) sb.Append(c);',
+    '    }',
+    '    return sb.ToString();',
+    '  }',
+    '  static void EmitCatalog() {',
+    '    string steam = "";',
+    '    try { using (var k = Registry.CurrentUser.OpenSubKey("Software\\\\Valve\\\\Steam")) { if (k != null) steam = Convert.ToString(k.GetValue("SteamPath") ?? ""); } } catch {}',
+    '    var sb = new StringBuilder("{\\"steam\\":\\""); sb.Append(Esc(steam)); sb.Append("\\",\\"gog\\":[");',
+    '    bool first = true;',
+    '    try {',
+    '      using (var g = Registry.LocalMachine.OpenSubKey("SOFTWARE\\\\WOW6432Node\\\\GOG.com\\\\Games")) {',
+    '        if (g != null) {',
+    '          foreach (var name in g.GetSubKeyNames()) {',
+    '            try {',
+    '              using (var sub = g.OpenSubKey(name)) {',
+    '                if (sub == null) continue;',
+    '                string p = Convert.ToString(sub.GetValue("path") ?? "");',
+    '                string gn = Convert.ToString(sub.GetValue("gameName") ?? "");',
+    '                if (p.Length == 0 && gn.Length == 0) continue;',
+    "                if (!first) sb.Append(',');",
+    '                first = false;',
+    '                sb.Append("{\\"path\\":\\""); sb.Append(Esc(p)); sb.Append("\\",\\"gameName\\":\\""); sb.Append(Esc(gn)); sb.Append("\\"}");',
+    '              }',
+    '            } catch {}',
+    '          }',
+    '        }',
+    '      }',
+    '    } catch {}',
+    '    sb.Append("]}");',
+    '    Console.WriteLine(sb.ToString());',
+    '  }',
+    '  static List<string> VisibleExes() {',
+    '    var seen = new HashSet<uint>();',
+    '    var list = new List<string>();',
+    '    var sb = new StringBuilder(512);',
+    '    EnumWindows((h, l) => {',
+    '      if (!IsWindowVisible(h)) return true;',
+    '      uint pid; GetWindowThreadProcessId(h, out pid);',
+    '      if (pid == 0 || !seen.Add(pid)) return true;',
+    '      IntPtr proc = OpenProcess(0x1000, false, pid);',
+    '      if (proc != IntPtr.Zero) {',
+    '        try { int cap = sb.Capacity; if (QueryFullProcessImageNameW(proc, 0, sb, ref cap) && cap > 0) list.Add(sb.ToString(0, cap)); }',
+    '        finally { CloseHandle(proc); }',
+    '      }',
+    '      return true;',
+    '    }, IntPtr.Zero);',
+    '    list.Sort(StringComparer.OrdinalIgnoreCase);',
+    '    return list;',
+    '  }',
+    '  public static void Run(uint parentPid) {',
+    '    IntPtr parent = OpenProcess(0x00100000, false, parentPid);',
+    '    if (parent == IntPtr.Zero) return;',
+    '    try {',
+    '      string last = "";',
+    '      int n = 0;',
+    '      while (true) {',
+    '        if (n % 40 == 0) EmitCatalog();',
+    '        var list = VisibleExes();',
+    '        string sig = string.Join("|", list);',
+    '        if (sig != last || n == 0) {',
+    '          last = sig;',
+    '          var sb = new StringBuilder("{\\"files\\":[");',
+    '          for (int i = 0; i < list.Count; i++) {',
+    "            if (i > 0) sb.Append(',');",
+    "            sb.Append('\"'); sb.Append(Esc(list[i])); sb.Append('\"');",
+    '          }',
+    '          sb.Append("]}");',
+    '          Console.WriteLine(sb.ToString());',
+    '        }',
+    '        if (n == 0 || n % 10 == 0) { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); K32EmptyWorkingSet(GetCurrentProcess()); }',
+    '        n++;',
+    '        if (WaitForSingleObject(parent, 15000) != 258) break;',
+    '      }',
+    '    } finally { CloseHandle(parent); }',
+    '  }',
     '}',
-    '$list=[Collections.Generic.List[string]]::new()',
-    'foreach($pr in [Diagnostics.Process]::GetProcesses()){',
-    'try{if($pr.MainWindowHandle -ne [IntPtr]::Zero){$fp=$null;try{$fp=$pr.MainModule.FileName}catch{};if($fp){$list.Add($fp)}else{$list.Add($pr.ProcessName+".exe")}}}finally{$pr.Dispose()}',
-    '}',
-    '$list.Sort();$sig=[string]::Join("|",$list)',
-    'if($sig -ne $last -or $n -eq 0){$last=$sig;[Console]::WriteLine((@{files=@($list)}|ConvertTo-Json -Compress))}',
-    '$n++;Start-Sleep -Seconds 12',
-    '}',
+    '"@',
+    '[LucidGameWatch]::Run(' + process.pid + ')',
   ].join('\n')
-  const p = spawn(
-    path.join(
-      process.env.SystemRoot || 'C:\\Windows',
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe',
-    ),
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
-  )
   let dirs = new Map(),
-    stopped = false
-  createInterface({ input: p.stdout }).on('line', (line) => {
+    stopped = false,
+    p = null
+  // Defer spawning the watcher briefly so startup and sign-in stay instantaneous.
+  const boot = setTimeout(() => {
     if (stopped) return
-    try {
-      const obj = JSON.parse(line)
-      if (Array.isArray(obj.files)) emit(detect(obj.files, dirs, custom))
-      else
-        dirs = catalog({
-          steam: obj.steam,
-          gog: (obj.gog || []).map((g) => ({ path: g.path, name: g.gameName })),
-          epic: process.env.ProgramData
-            ? path.join(process.env.ProgramData, 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')
-            : '',
-        })
-    } catch {}
-  })
-  p.on('error', () => {
-    if (!stopped) emit(null)
-  })
-  p.on('exit', () => {
-    if (!stopped) emit(null)
-  })
+    p = spawn(
+      path.join(
+        process.env.SystemRoot || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe',
+      ),
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+    )
+    createInterface({ input: p.stdout }).on('line', (line) => {
+      if (stopped) return
+      try {
+        const obj = JSON.parse(line)
+        if (Array.isArray(obj.files)) emit(detect(obj.files, dirs, custom))
+        else
+          dirs = catalog({
+            steam: obj.steam,
+            gog: (obj.gog || []).map((g) => ({ path: g.path, name: g.gameName })),
+            epic: process.env.ProgramData
+              ? path.join(process.env.ProgramData, 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')
+              : '',
+          })
+      } catch {}
+    })
+    p.on('error', () => {
+      if (!stopped) emit(null)
+    })
+    p.on('exit', () => {
+      if (!stopped) emit(null)
+    })
+  }, 4000)
   return () => {
     stopped = true
-    p.kill()
+    clearTimeout(boot)
+    p?.kill()
   }
 }
 module.exports = { catalog, detect, observe }

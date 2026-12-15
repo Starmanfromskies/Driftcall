@@ -6,7 +6,7 @@ import { api } from './api'
 // is unavailable the cache works in memory only.
 const databaseName = 'driftcall-pictures'
 const diskBudget = 256 * 1024 ** 2
-const memoryBudget = 96 * 1024 ** 2
+const memoryBudget = 24 * 1024 ** 2
 
 type Entry = {
   url?: string
@@ -50,20 +50,32 @@ function scheduleTrim() {
   }, 0)
 }
 
-function trimMemory() {
+function trimMemory(budget = memoryBudget) {
   for (const [id, found] of entries) {
     if (!found.url && !found.loading && !found.users) entries.delete(id)
   }
-  if (memoryBytes <= memoryBudget) return
+  if (memoryBytes <= budget) return
   const idle = [...entries]
     .filter(([, e]) => e.url && !e.users && !e.loading)
     .sort((a, b) => a[1].used - b[1].used)
   for (const [id, found] of idle) {
-    if (memoryBytes <= memoryBudget) break
+    if (memoryBytes <= budget) break
     URL.revokeObjectURL(found.url!)
     memoryBytes -= found.size
     entries.delete(id)
   }
+}
+
+// Release unmounted picture blobs promptly when hidden in the tray so idle RAM stays low.
+if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+  const releaseHidden = () => {
+    if (document.hidden || document.documentElement.hasAttribute('data-art-paused')) trimMemory(0)
+  }
+  document.addEventListener('visibilitychange', releaseHidden)
+  new MutationObserver(releaseHidden).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-art-paused'],
+  })
 }
 
 function toBlob(data: string) {

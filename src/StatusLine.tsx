@@ -94,19 +94,21 @@ export function StatusLine({ state, radius = 22 }: { state: StatusLineState; rad
                 <stop key={offset} offset={offset} className="sl-stop" stopOpacity={opacity} />
               ))}
             </linearGradient>
-            <filter id={gradient + '-glow'} x="-10%" y="-600%" width="120%" height="1300%">
-              <feGaussianBlur stdDeviation="3.5" />
-            </filter>
+            <radialGradient id={gradient + '-glow'} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" className="sl-stop" stopOpacity="0.65" />
+              <stop offset="55%" className="sl-stop" stopOpacity="0.24" />
+              <stop offset="100%" className="sl-stop" stopOpacity="0" />
+            </radialGradient>
           </defs>
           <g className="sl-rest" style={{ fill: `url(#${gradient})` }}>
-            {/* The neon glow is a blurred copy; the pulse only changes its brightness. */}
-            <rect
+            {/* Pre-softened radial gradient glow avoids running an SVG feGaussianBlur pass every frame. */}
+            <ellipse
               className="sl-glow"
-              x={(w * (1 - REST)) / 2}
-              y={h - 3}
-              width={w * REST}
-              height={4}
-              filter={`url(#${gradient}-glow)`}
+              cx={w / 2}
+              cy={h - 1}
+              rx={(w * REST) / 2 + 12}
+              ry={9}
+              fill={`url(#${gradient}-glow)`}
             />
             <rect
               className="sl-core"
