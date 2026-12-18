@@ -11,6 +11,7 @@ export function administration({
   events,
   looks,
   fleet,
+  diagnostics,
   entitlements,
   id,
   text,
@@ -80,6 +81,7 @@ export function administration({
       servers,
       nodes: fleet.report(),
       roles: entitlements ? entitlements.listRoles() : [],
+      diagnostics: diagnostics ? diagnostics.list(40) : [],
       log: all('SELECT * FROM admin_log ORDER BY id DESC LIMIT 100'),
     }
   }
@@ -98,6 +100,23 @@ export function administration({
     guard(session)
     const op = b.op
     if (op === 'dashboard') return dashboard()
+    if (op === 'diagnosticsList') return { reports: diagnostics ? diagnostics.list(b.limit) : [] }
+    if (op === 'diagnosticsGet') {
+      check(diagnostics, 'Diagnostics unavailable.', 501)
+      return diagnostics.detail(b.reportId)
+    }
+    if (op === 'diagnosticsClear') {
+      check(diagnostics, 'Diagnostics unavailable.', 501)
+      diagnostics.clear()
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        'All diagnostic reports',
+      )
+      return {}
+    }
     const sid = b.serverId,
       uid = b.userId
     const server =

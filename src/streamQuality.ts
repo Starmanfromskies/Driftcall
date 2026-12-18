@@ -28,15 +28,33 @@ export function personalQuality(saved: Partial<StreamQuality> & { streamVersion?
   return !saved.streamVersion && sameStream(quality, previous) ? sharpHD : quality
 }
 
-export function screenEncoding({ fps, mbps, priority }: StreamQuality, h264: boolean): TrackPublishOptions {
+/**
+ * Safe initial publish bitrate for screen shares.
+ *
+ * LiveKit seeds SDP `x-google-start-bitrate` at 90% of `screenShareEncoding.maxBitrate`
+ * without capping screen shares to 1 Mbps, and also advertises this value to the SFU
+ * StreamAllocator. Publishing straight at 16–24 Mbps on a 200+ ms RTT or constrained
+ * uplink causes Frame-0 keyframe drops, PLI storms, GCC collapse to 1 FPS, or SFU pauses
+ * on friends. Starting at a clean 2.5–4.5 Mbps ensures crisp Frame 0 decode, and
+ * `motionController` ramps smoothly up to the user's chosen ceiling whenever real uplink
+ * headroom (`availableOutgoingBitrate`) allows.
+ */
+export function initialScreenBitrate({ height, mbps }: Pick<StreamQuality, 'height' | 'mbps'>): number {
+  const target = mbps * 1_000_000
+  const safeStart = height >= 1440 ? 4_500_000 : height >= 1080 ? 3_500_000 : 2_500_000
+  return Math.min(target, safeStart)
+}
+
+export function screenEncoding(quality: StreamQuality, h264: boolean): TrackPublishOptions {
+  const { fps, priority } = quality
   return {
     // Keep single-layer hardware H.264 active on Windows (simulcast causes Chromium to fall back to software OpenH264).
     simulcast: false,
     // Every Lucid client is Chromium/Electron with identical codec support; never spawn a second VP8 software backup encoder.
     backupCodec: false,
     videoCodec: h264 ? 'h264' : 'vp8',
-    // Give the full-size screen more of the available video budget when a camera is also live.
-    screenShareEncoding: { maxBitrate: mbps * 1_000_000, maxFramerate: fps, priority: 'high' },
+    // Start at a congestion-safe bitrate; motionController ramps smoothly up to quality.mbps when BWE confirms headroom.
+    screenShareEncoding: { maxBitrate: initialScreenBitrate(quality), maxFramerate: fps, priority: 'high' },
     // Motion uses balanced so WebRTC never collapses to 1 FPS. Detail starts at maintain-resolution
     // for crisp text, while motionController dynamically switches it to balanced if FPS collapses.
     degradationPreference: priority === 'motion' ? 'balanced' : 'maintain-resolution',
@@ -48,6 +66,24 @@ export type StreamAdaptExtras = {
   pliDelta?: number
   availableKbps?: number
   voiceYielded?: boolean
+  voiceYield?: 'none' | 'moderate' | 'severe'
+}
+
+export type StreamAdaptEvent = {
+  kind: 'stepDown' | 'stepUp' | 'rampUp' | 'voiceYield' | 'clamp'
+  reason: string
+  scale: number
+  maxBitrate?: number
+  degradationPreference?: RTCDegradationPreference
+  priority?: RTCPriorityType
+  fps: number
+  sourceFps: number
+  availableKbps?: number
+}
+
+export type MotionControllerOptions = {
+  targetMaxBitrate?: number
+  onAdapt?: (event: StreamAdaptEvent) => void
 }
 
 export type StreamMetricsState = {
@@ -169,15 +205,21 @@ const MIN_VIDEO_BITRATE = 800_000
 /**
  * Adaptive screen-share controller protecting both Motion and Detail streams
  * against 1 FPS slideshows, 0 FPS encoder stalls, CPU/GPU overload, bandwidth
- * drops and PLI keyframe storms — then smoothly restoring full quality on recovery.
+ * drops and PLI keyframe storms — smoothly ramping up from the safe initial
+ * start bitrate to the user's chosen ceiling when uplink headroom permits,
+ * and coordinating cleanly with voice-first yield on a single RTCRtpSender.
  */
-export function motionController() {
+export function motionController(options?: MotionControllerOptions) {
   let slow = 0
   let stable = 0
+  let rampTicks = 0
   let pending = false
-  let ceilingBitrate: number | undefined
+  let ceilingBitrate: number | undefined = options?.targetMaxBitrate
   let bitrateStep = 0
   let detailFallback = false
+  let lastYield: 'none' | 'moderate' | 'severe' = 'none'
+  let preYieldBitrate: number | undefined
+  let preYieldDeg: RTCDegradationPreference | undefined
 
   return async (
     sender: RTCRtpSender,
@@ -197,8 +239,54 @@ export function motionController() {
     const limit = encoding?.maxFramerate
     if (!height || !limit || params.encodings.length !== 1) return
 
-    if (ceilingBitrate === undefined && encoding.maxBitrate && !extras?.voiceYielded) {
+    const yieldLevel: 'none' | 'moderate' | 'severe' =
+      extras?.voiceYield ?? (extras?.voiceYielded ? 'moderate' : 'none')
+    const voiceYielded = yieldLevel !== 'none'
+
+    if (ceilingBitrate === undefined && encoding.maxBitrate && !voiceYielded) {
       ceilingBitrate = encoding.maxBitrate
+    }
+
+    // Unified voice-first yield handling on the screen-share sender (avoids fighting a separate controller).
+    if (extras?.voiceYield !== undefined && yieldLevel !== lastYield) {
+      if (yieldLevel !== 'none') {
+        if (lastYield === 'none') {
+          preYieldBitrate = encoding.maxBitrate
+          preYieldDeg = params.degradationPreference
+        }
+        const base = preYieldBitrate ?? ceilingBitrate ?? encoding.maxBitrate ?? 3_500_000
+        encoding.maxBitrate =
+          yieldLevel === 'severe'
+            ? Math.max(1_000_000, Math.min(base, Math.round(base * 0.45)))
+            : Math.max(1_500_000, Math.min(base, Math.round(base * 0.65)))
+        encoding.priority = yieldLevel === 'severe' ? 'very-low' : 'low'
+        params.degradationPreference = 'balanced'
+      } else {
+        encoding.priority = 'high'
+        if (preYieldBitrate !== undefined) encoding.maxBitrate = preYieldBitrate
+        if (preYieldDeg !== undefined && !detailFallback) params.degradationPreference = preYieldDeg
+        preYieldBitrate = undefined
+        preYieldDeg = undefined
+      }
+      lastYield = yieldLevel
+      pending = true
+      try {
+        await sender.setParameters(params)
+        options?.onAdapt?.({
+          kind: 'voiceYield',
+          reason: yieldLevel === 'none' ? 'voice-yield-released' : 'voice-yield-' + yieldLevel,
+          scale: encoding.scaleResolutionDownBy ?? 1,
+          maxBitrate: encoding.maxBitrate,
+          degradationPreference: params.degradationPreference,
+          priority: encoding.priority,
+          fps: stats.framesPerSecond ?? 0,
+          sourceFps,
+          availableKbps: extras?.availableKbps,
+        })
+      } finally {
+        pending = false
+      }
+      return
     }
 
     const actual = stats.framesPerSecond ?? 0
@@ -230,6 +318,68 @@ export function motionController() {
 
     const scale = encoding.scaleResolutionDownBy ?? 1
 
+    // Smoothly ramp maxBitrate upward from safe start rate toward user ceiling when link proves real headroom.
+    const currentMax = encoding.maxBitrate
+    const canRampBitrate =
+      !limited &&
+      !voiceYielded &&
+      scale <= 1.001 &&
+      bitrateStep === 0 &&
+      !detailFallback &&
+      ceilingBitrate !== undefined &&
+      currentMax !== undefined &&
+      currentMax < ceilingBitrate &&
+      (extras?.pliDelta ?? 0) < 2 &&
+      (extras?.packetLossPct ?? 0) < 2
+    if (canRampBitrate && ceilingBitrate !== undefined && currentMax !== undefined) {
+      const availBps = extras?.availableKbps ? extras.availableKbps * 1000 : undefined
+      const safeCap =
+        availBps !== undefined ? Math.min(ceilingBitrate, Math.round(availBps * 0.85)) : ceilingBitrate
+      if (safeCap >= currentMax * 1.15 || (safeCap > currentMax + 150_000 && safeCap >= ceilingBitrate)) {
+        rampTicks += 1
+        if (rampTicks >= (availBps !== undefined ? 3 : 4)) {
+          const stepped = Math.round(currentMax * 1.45)
+          const nextMax = stepped >= safeCap * 0.94 ? safeCap : Math.min(safeCap, stepped)
+          if (nextMax > currentMax + 150_000) {
+            rampTicks = 0
+            encoding.maxBitrate = nextMax
+            pending = true
+            try {
+              await sender.setParameters(params)
+              options?.onAdapt?.({
+                kind: 'rampUp',
+                reason: availBps !== undefined ? 'bwe-headroom' : 'clean-ramp',
+                scale,
+                maxBitrate: nextMax,
+                degradationPreference: params.degradationPreference,
+                priority: encoding.priority,
+                fps: actual,
+                sourceFps,
+                availableKbps: extras?.availableKbps,
+              })
+            } finally {
+              pending = false
+            }
+            return
+          }
+        }
+      } else {
+        rampTicks = 0
+      }
+    } else {
+      rampTicks = 0
+    }
+
+    const causeLabel = pliStorm
+      ? 'pli-storm'
+      : highLoss
+        ? 'packet-loss'
+        : bweConstrained || stats.qualityLimitationReason === 'bandwidth'
+          ? 'bandwidth'
+          : stats.qualityLimitationReason === 'cpu'
+            ? 'cpu'
+            : 'fps-lag'
+
     if (isMotion) {
       // Motion prioritizes smoothness: step down on sustained drops (including 0 FPS freezes).
       // Normal pressure stops at 720p; severe collapse or heavy loss can step down to 540p so it never hits 1 FPS.
@@ -257,13 +407,13 @@ export function motionController() {
         nextScale = Math.min(maxScale, scale * 1.5)
         if (
           (pliStorm || highLoss || bweConstrained || stats.qualityLimitationReason === 'bandwidth') &&
-          !extras?.voiceYielded
+          !voiceYielded
         ) {
           nextBitrateStep = Math.min(BITRATE_FACTORS.length - 1, bitrateStep + 1)
         }
       } else if (needStepUp) {
         nextScale = Math.max(1, scale / 1.5)
-        if (!extras?.voiceYielded && bitrateStep > 0) {
+        if (!voiceYielded && bitrateStep > 0) {
           nextBitrateStep = bitrateStep - 1
         }
       } else if (needClampScale) {
@@ -271,8 +421,7 @@ export function motionController() {
       }
 
       const scaleChanged = Math.abs(nextScale - scale) >= 0.001
-      const bitrateChanged =
-        nextBitrateStep !== bitrateStep && ceilingBitrate !== undefined && !extras?.voiceYielded
+      const bitrateChanged = nextBitrateStep !== bitrateStep && ceilingBitrate !== undefined && !voiceYielded
       if (!scaleChanged && !bitrateChanged) return
 
       slow = stable = 0
@@ -282,13 +431,24 @@ export function motionController() {
         const stepped = Math.round(ceilingBitrate * BITRATE_FACTORS[bitrateStep])
         const bweCap =
           needStepDown && bweConstrained && extras?.availableKbps
-            ? Math.round(extras.availableKbps * 900)
+            ? Math.round(extras.availableKbps * 850)
             : stepped
         encoding.maxBitrate = Math.max(MIN_VIDEO_BITRATE, Math.min(ceilingBitrate, stepped, bweCap))
       }
       pending = true
       try {
         await sender.setParameters(params)
+        options?.onAdapt?.({
+          kind: needStepDown ? 'stepDown' : needStepUp ? 'stepUp' : 'clamp',
+          reason: needStepDown ? causeLabel : needStepUp ? 'recovered' : 'clamp-scale',
+          scale: nextScale,
+          maxBitrate: encoding.maxBitrate,
+          degradationPreference: params.degradationPreference,
+          priority: encoding.priority,
+          fps: actual,
+          sourceFps,
+          availableKbps: extras?.availableKbps,
+        })
       } finally {
         pending = false
       }
@@ -321,15 +481,15 @@ export function motionController() {
       nextScale = Math.min(detailMaxScale, scale * 1.5)
       detailFallback = true
       nextDeg = 'balanced'
-      if (!extras?.voiceYielded && ceilingBitrate !== undefined) {
+      if (!voiceYielded && ceilingBitrate !== undefined) {
         nextBitrateStep = Math.min(BITRATE_FACTORS.length - 1, bitrateStep + 1)
       }
     } else if (needRecover) {
       nextScale = Math.max(1, scale / 1.5)
-      if (!extras?.voiceYielded && bitrateStep > 0) {
+      if (!voiceYielded && bitrateStep > 0) {
         nextBitrateStep = bitrateStep - 1
       }
-      if (nextScale <= 1.001 && nextBitrateStep === 0 && !extras?.voiceYielded) {
+      if (nextScale <= 1.001 && nextBitrateStep === 0 && !voiceYielded) {
         nextScale = 1
         detailFallback = false
         nextDeg = 'maintain-resolution'
@@ -339,8 +499,7 @@ export function motionController() {
     }
 
     const scaleChanged = Math.abs(nextScale - scale) >= 0.001
-    const bitrateChanged =
-      nextBitrateStep !== bitrateStep && ceilingBitrate !== undefined && !extras?.voiceYielded
+    const bitrateChanged = nextBitrateStep !== bitrateStep && ceilingBitrate !== undefined && !voiceYielded
     const degChanged = nextDeg !== params.degradationPreference
     if (!scaleChanged && !bitrateChanged && !degChanged) return
 
@@ -352,13 +511,24 @@ export function motionController() {
       const stepped = Math.round(ceilingBitrate * BITRATE_FACTORS[bitrateStep])
       const bweCap =
         needProtect && bweConstrained && extras?.availableKbps
-          ? Math.round(extras.availableKbps * 900)
+          ? Math.round(extras.availableKbps * 850)
           : stepped
       encoding.maxBitrate = Math.max(MIN_VIDEO_BITRATE, Math.min(ceilingBitrate, stepped, bweCap))
     }
     pending = true
     try {
       await sender.setParameters(params)
+      options?.onAdapt?.({
+        kind: needProtect ? 'stepDown' : needRecover ? 'stepUp' : 'clamp',
+        reason: needProtect ? causeLabel : needRecover ? 'recovered' : 'clamp-scale',
+        scale: nextScale,
+        maxBitrate: encoding.maxBitrate,
+        degradationPreference: params.degradationPreference,
+        priority: encoding.priority,
+        fps: actual,
+        sourceFps,
+        availableKbps: extras?.availableKbps,
+      })
     } finally {
       pending = false
     }

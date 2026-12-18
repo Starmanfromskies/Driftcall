@@ -323,6 +323,14 @@ export const FEATURES = [
     description: 'Share 14-day temporary VIP passes with friends.',
     defaultUserState: 'enabled',
   },
+  {
+    key: 'app.diagnostics',
+    group: 'app',
+    label: 'Diagnostics & Telemetry Reports',
+    description:
+      'Analyze call, voice upload and screen-share quality and upload diagnostic reports to the server.',
+    defaultUserState: 'enabled',
+  },
 ]
 
 export const FEATURE_KEYS = FEATURES.map((f) => f.key)

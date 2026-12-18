@@ -1,0 +1,645 @@
+import type { StreamQuality } from './model'
+
+export type DiagSeverity = 'healthy' | 'warning' | 'critical'
+export type DiagTrigger = 'manual' | 'auto-call-end' | 'auto-stream-issue' | 'auto-audio-issue' | 'auto-error'
+
+export type DiagFinding = {
+  code: string
+  severity: DiagSeverity
+  title: string
+  detail: string
+}
+
+export type DiagTransportSample = {
+  protocol?: string
+  localType?: string
+  remoteType?: string
+  rttMs?: number | null
+  availOutKbps?: number | null
+  availInKbps?: number | null
+}
+
+export type DiagAudioSample = {
+  targetKbps: number
+  ceilingKbps: number
+  health: string
+  reason: string | null
+  adapted: boolean
+  adaptivePtime: boolean
+  videoYield: string
+  lossPct: number
+  jitterMs: number
+  rttMs: number | null
+  minRttMs: number | null
+  queueMs: number
+  sendKbps: number | null
+  lkQuality?: string
+}
+
+export type DiagOutboundScreenSample = {
+  encoder?: string
+  hw?: boolean
+  codec?: string
+  capW?: number
+  capH?: number
+  srcFps?: number
+  encW?: number
+  encH?: number
+  fps?: number
+  sendKbps?: number
+  maxKbps?: number
+  scale?: number
+  deg?: string
+  qLim?: string
+  pliDelta?: number
+  nackDelta?: number
+  keyframes?: number
+  hugeFrames?: number
+  avgEncMs?: number
+  lossPct?: number
+}
+
+export type DiagInboundScreenSample = {
+  peer: string
+  w?: number
+  h?: number
+  fps?: number
+  recvKbps?: number
+  dropped?: number
+  freezes?: number
+  jitterBufMs?: number
+  loss?: number
+  paused?: boolean
+}
+
+export type DiagSample = {
+  t: number
+  transport?: DiagTransportSample
+  audio?: DiagAudioSample
+  outScreen?: DiagOutboundScreenSample
+  inScreens?: DiagInboundScreenSample[]
+}
+
+export type DiagEvent = {
+  t: number
+  type: string
+  detail?: Record<string, unknown>
+}
+
+export type DiagCallContext = {
+  active: boolean
+  startedAt?: number
+  channelType?: string
+  audioBitrate?: number
+  route?: string
+  turnActive?: boolean
+  nodeId?: number
+  streamPreset?: StreamQuality | null
+  sharing?: boolean
+  watchingCount?: number
+}
+
+export type DiagReport = {
+  version: string
+  platform: string
+  trigger: DiagTrigger
+  severity: DiagSeverity
+  summary: string
+  findings: DiagFinding[]
+  env: Record<string, unknown>
+  call: DiagCallContext | null
+  metrics: Record<string, unknown>
+  samples: DiagSample[]
+  events: DiagEvent[]
+  capturedAt: number
+}
+
+export type DiagStoredSummary = {
+  id?: number
+  uploaded: boolean
+  uploadError?: string
+  capturedAt: number
+  trigger: DiagTrigger
+  severity: DiagSeverity
+  summary: string
+  findings: DiagFinding[]
+  report: DiagReport
+}
+
+const AUTO_KEY = 'lucid:diagAuto'
+const HISTORY_KEY = 'lucid:diagHistory'
+const MAX_SAMPLES = 60
+const MAX_EVENTS = 80
+const MAX_HISTORY = 5
+
+export function getAutoDiagnostics(): boolean {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+export function saveAutoDiagnostics(enabled: boolean) {
+  try {
+    localStorage.setItem(AUTO_KEY, String(enabled))
+  } catch {}
+  notifyListeners()
+}
+
+function readHistory(): DiagStoredSummary[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_HISTORY) : []
+  } catch {
+    return []
+  }
+}
+
+function writeHistory(list: DiagStoredSummary[]) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)))
+  } catch {}
+}
+
+function avg(nums: number[]): number | null {
+  if (!nums.length) return null
+  return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10
+}
+
+function maxVal(nums: number[]): number | null {
+  if (!nums.length) return null
+  return Math.round(Math.max(...nums) * 10) / 10
+}
+
+function minVal(nums: number[]): number | null {
+  if (!nums.length) return null
+  return Math.round(Math.min(...nums) * 10) / 10
+}
+
+/**
+ * Automated diagnostic analyzer covering outbound/inbound screen shares,
+ * WebRTC transport/ICE fallback, and Smart Voice Upload behavior.
+ */
+export function analyzeDiagnostics(input: {
+  samples: DiagSample[]
+  events: DiagEvent[]
+  call: DiagCallContext | null
+  smartTelemetry?: { stepDownCount: number; recoveryCount: number; triggerCounts: Record<string, number> }
+}): { severity: DiagSeverity; summary: string; findings: DiagFinding[]; metrics: Record<string, unknown> } {
+  const { samples, events, call, smartTelemetry } = input
+  const findings: DiagFinding[] = []
+
+  const rtts = samples
+    .map((s) => s.transport?.rttMs ?? s.audio?.rttMs)
+    .filter((n): n is number => typeof n === 'number' && n > 0)
+  const queues = samples.map((s) => s.audio?.queueMs).filter((n): n is number => typeof n === 'number')
+  const losses = samples.map((s) => s.audio?.lossPct).filter((n): n is number => typeof n === 'number')
+  const jitters = samples.map((s) => s.audio?.jitterMs).filter((n): n is number => typeof n === 'number')
+  const availOut = samples
+    .map((s) => s.transport?.availOutKbps)
+    .filter((n): n is number => typeof n === 'number' && n > 0)
+
+  const protocols = [...new Set(samples.map((s) => s.transport?.protocol).filter(Boolean))]
+  const candidateTypes = [...new Set(samples.map((s) => s.transport?.localType).filter(Boolean))]
+
+  const outScreens = samples.map((s) => s.outScreen).filter((x): x is DiagOutboundScreenSample => !!x)
+  const activeOutScreens = outScreens.filter(
+    (s) => (s.srcFps ?? 0) >= 8 || (s.fps ?? 0) > 0 || s.qLim === 'bandwidth' || s.qLim === 'cpu',
+  )
+  const outFps = activeOutScreens.map((s) => s.fps).filter((n): n is number => typeof n === 'number')
+  const srcFps = activeOutScreens
+    .map((s) => s.srcFps)
+    .filter((n): n is number => typeof n === 'number' && n > 0)
+  const outKbps = activeOutScreens.map((s) => s.sendKbps).filter((n): n is number => typeof n === 'number')
+  const encoders = [...new Set(outScreens.map((s) => s.encoder).filter(Boolean))]
+  const anySwEncoder = outScreens.some(
+    (s) => s.hw === false || (s.encoder && /openh264|libvpx/i.test(s.encoder)),
+  )
+  const pliSpikes = outScreens.filter((s) => (s.pliDelta ?? 0) >= 4).length
+  const totalPliDelta = outScreens.reduce((sum, s) => sum + (s.pliDelta ?? 0), 0)
+  const bwLimitedCount = activeOutScreens.filter((s) => s.qLim === 'bandwidth').length
+  const cpuLimitedCount = activeOutScreens.filter((s) => s.qLim === 'cpu').length
+  const lowFpsCount = activeOutScreens.filter(
+    (s) => (s.fps ?? 0) < 15 && ((s.srcFps ?? 0) >= 10 || s.qLim === 'bandwidth' || s.qLim === 'cpu'),
+  ).length
+  const freezeOutCount = activeOutScreens.filter(
+    (s) => (s.fps ?? 0) <= 2 && ((s.srcFps ?? 0) >= 8 || s.qLim === 'bandwidth' || s.qLim === 'cpu'),
+  ).length
+
+  const inScreens = samples.flatMap((s) => s.inScreens ?? [])
+  const inFps = inScreens.map((s) => s.fps).filter((n): n is number => typeof n === 'number')
+  const sfuPausedCount = inScreens.filter((s) => s.paused).length
+  const maxFreezes =
+    maxVal(inScreens.map((s) => s.freezes).filter((n): n is number => typeof n === 'number')) ?? 0
+
+  const audioSamples = samples.map((s) => s.audio).filter((x): x is DiagAudioSample => !!x)
+  const adaptedSamples = audioSamples.filter((a) => a.adapted).length
+  const adaptedRatio = audioSamples.length ? Math.round((adaptedSamples / audioSamples.length) * 100) : 0
+  const yieldSamples = audioSamples.filter((a) => a.videoYield !== 'none').length
+  const stepDowns =
+    smartTelemetry?.stepDownCount ?? events.filter((e) => e.type === 'smartAudio.stepDown').length
+  const reconnects = events.filter((e) => e.type === 'call.reconnecting').length
+  const errors = events.filter((e) => e.type.endsWith('.error'))
+
+  // 1. Outbound screen share FPS collapse / 1-FPS detection
+  if (freezeOutCount >= 2 || (activeOutScreens.length >= 3 && lowFpsCount / activeOutScreens.length >= 0.4)) {
+    const causeParts = [
+      bwLimitedCount > 0 && `bandwidth-limited (${bwLimitedCount} samples)`,
+      cpuLimitedCount > 0 && `CPU-limited (${cpuLimitedCount} samples)`,
+      anySwEncoder && `software encoder (${encoders.join(', ')})`,
+      pliSpikes > 0 && `PLI keyframe storms (${pliSpikes} bursts)`,
+      yieldSamples > 0 && `voice-yield active (${yieldSamples} samples)`,
+    ].filter(Boolean)
+    findings.push({
+      code: 'stream.low_fps',
+      severity: freezeOutCount >= 2 ? 'critical' : 'warning',
+      title: freezeOutCount >= 2 ? 'Screen share stalled near 0–2 FPS' : 'Screen share dropped below 15 FPS',
+      detail:
+        `Avg ${avg(outFps) ?? 0} FPS (min ${minVal(outFps) ?? 0}, capture avg ${avg(srcFps) ?? 0} FPS, avg ${avg(outKbps) ?? 0} kbps)` +
+        (causeParts.length ? ` — likely cause: ${causeParts.join(', ')}.` : '.'),
+    })
+  }
+
+  // 2. Software encoder fallback
+  if (anySwEncoder) {
+    findings.push({
+      code: 'stream.software_encoder',
+      severity: 'warning',
+      title: 'Software video encoder in use',
+      detail: `Encoder reported ${encoders.join(', ') || 'CPU software'} instead of GPU hardware acceleration, which can reduce 1080p 60 FPS throughput.`,
+    })
+  }
+
+  // 3. PLI keyframe storms
+  if (pliSpikes >= 2 || totalPliDelta >= 12) {
+    findings.push({
+      code: 'stream.pli_storm',
+      severity: pliSpikes >= 4 ? 'critical' : 'warning',
+      title: 'Frequent keyframe (PLI) requests from viewers',
+      detail: `Observed ${totalPliDelta} PLI requests across ${pliSpikes} bursts, indicating dropped video packets on uplink or subscriber links.`,
+    })
+  }
+
+  // 4. Uplink BWE bottleneck vs selected stream preset
+  const presetKbps = call?.streamPreset ? call.streamPreset.mbps * 1000 : null
+  const avgAvail = avg(availOut)
+  if (presetKbps && avgAvail !== null && outScreens.length >= 2 && avgAvail < presetKbps * 0.55) {
+    findings.push({
+      code: 'stream.bwe_bottleneck',
+      severity: avgAvail < 1800 ? 'critical' : 'warning',
+      title: 'Available upload bandwidth below stream preset',
+      detail: `Estimated uplink averaged ${Math.round(avgAvail)} kbps while streaming with a ${presetKbps} kbps ceiling (${call?.streamPreset?.height}p ${call?.streamPreset?.fps} FPS).`,
+    })
+  }
+
+  // 5. Remote watched stream paused by SFU or frozen
+  if (sfuPausedCount > 0 || maxFreezes >= 2) {
+    findings.push({
+      code: 'stream.sfu_paused',
+      severity: sfuPausedCount >= 2 ? 'critical' : 'warning',
+      title:
+        sfuPausedCount > 0
+          ? 'Watched stream paused by media server'
+          : 'Watched stream experienced video freezes',
+      detail: `Paused samples: ${sfuPausedCount}, freezes: ${maxFreezes}, inbound avg FPS: ${avg(inFps) ?? 0}.`,
+    })
+  }
+
+  // 6. TCP media fallback
+  if (protocols.includes('tcp') && !protocols.includes('udp')) {
+    findings.push({
+      code: 'transport.tcp_fallback',
+      severity: 'warning',
+      title: 'Media transport fell back to TCP',
+      detail:
+        'WebRTC is carrying media over TCP instead of UDP (often due to ISP/firewall UDP blocking), which adds head-of-line delay for 60 FPS streams.',
+    })
+  }
+
+  // 7. Sustained packet loss or bufferbloat
+  const avgLoss = avg(losses) ?? 0
+  const maxQueue = maxVal(queues) ?? 0
+  if (avgLoss >= 4 || (maxVal(losses) ?? 0) >= 12) {
+    findings.push({
+      code: 'transport.packet_loss',
+      severity: avgLoss >= 8 ? 'critical' : 'warning',
+      title: 'Elevated audio upload packet loss',
+      detail: `Audio upload loss averaged ${avgLoss}% (peak ${maxVal(losses) ?? 0}%).`,
+    })
+  }
+  if (maxQueue >= 180) {
+    findings.push({
+      code: 'transport.bufferbloat',
+      severity: maxQueue >= 320 ? 'critical' : 'warning',
+      title: 'Upload bufferbloat detected',
+      detail: `RTT spiked +${Math.round(maxQueue)} ms above baseline (avg RTT ${avg(rtts) ?? 0} ms).`,
+    })
+  }
+
+  // 8. Smart Voice Upload sensitivity check
+  if (stepDowns >= 3 || (audioSamples.length >= 6 && adaptedRatio >= 50 && avgLoss < 2 && maxQueue < 120)) {
+    const triggers = smartTelemetry?.triggerCounts
+      ? Object.entries(smartTelemetry.triggerCounts)
+          .map(([k, v]) => `${k}×${v}`)
+          .join(', ')
+      : ''
+    findings.push({
+      code: 'audio.frequent_adaptation',
+      severity: 'warning',
+      title: 'Smart Voice Upload adapted frequently',
+      detail: `Stepped down ${stepDowns} times (${adaptedRatio}% of samples adapted, avg loss ${avgLoss}%, avg RTT ${avg(rtts) ?? 0} ms${triggers ? ', triggers: ' + triggers : ''}).`,
+    })
+  }
+
+  // 9. Reconnects / runtime errors
+  if (reconnects > 0 || errors.length > 0) {
+    findings.push({
+      code: 'call.instability',
+      severity: reconnects >= 2 || errors.length >= 2 ? 'critical' : 'warning',
+      title: 'Call reconnects or media errors recorded',
+      detail: `Reconnects: ${reconnects}, media errors: ${errors.length}.`,
+    })
+  }
+
+  const severity: DiagSeverity = findings.some((f) => f.severity === 'critical')
+    ? 'critical'
+    : findings.some((f) => f.severity === 'warning')
+      ? 'warning'
+      : 'healthy'
+
+  const summary =
+    findings.length === 0
+      ? samples.length > 0
+        ? `Healthy session · RTT ${avg(rtts) ?? '—'} ms · Loss ${avgLoss}%${outFps.length ? ` · Stream ${avg(outFps)} FPS` : ''}`
+        : 'Ready · No call or stream issues recorded yet'
+      : findings
+          .map((f) => f.title)
+          .slice(0, 2)
+          .join(' · ')
+
+  const metrics: Record<string, unknown> = {
+    sampleCount: samples.length,
+    avgRttMs: avg(rtts),
+    maxRttMs: maxVal(rtts),
+    maxQueueMs: maxVal(queues),
+    avgLossPct: avg(losses),
+    maxLossPct: maxVal(losses),
+    avgJitterMs: avg(jitters),
+    avgAvailOutKbps: avgAvail,
+    protocols,
+    candidateTypes,
+    outScreenSamples: outScreens.length,
+    outEncoders: encoders,
+    outAvgFps: avg(outFps),
+    outMinFps: minVal(outFps),
+    outAvgSrcFps: avg(srcFps),
+    outAvgKbps: avg(outKbps),
+    outPliTotal: totalPliDelta,
+    inScreenSamples: inScreens.length,
+    inAvgFps: avg(inFps),
+    inSfuPausedCount: sfuPausedCount,
+    smartStepDowns: stepDowns,
+    smartAdaptedPct: adaptedRatio,
+    smartTriggers: smartTelemetry?.triggerCounts ?? {},
+    reconnects,
+    errorCount: errors.length,
+  }
+
+  return { severity, summary, findings, metrics }
+}
+
+/**
+ * Extracts selected ICE candidate pair details (protocol udp/tcp, candidate type host/srflx/relay,
+ * RTT and bandwidth estimates) from a WebRTC transport RTCStatsReport.
+ */
+export function extractTransportStats(
+  report: ReadonlyMap<string, any> | undefined,
+): DiagTransportSample | undefined {
+  if (!report) return undefined
+  let pair: any
+  report.forEach((stat) => {
+    if (stat?.type === 'transport' && typeof stat.selectedCandidatePairId === 'string') {
+      const candidate = report.get(stat.selectedCandidatePairId)
+      if (candidate?.type === 'candidate-pair') pair = candidate
+    }
+  })
+  if (!pair) {
+    report.forEach((stat) => {
+      if (stat?.type === 'candidate-pair' && stat.state === 'succeeded' && stat.nominated) pair = stat
+    })
+  }
+  if (!pair) return undefined
+  const local = typeof pair.localCandidateId === 'string' ? report.get(pair.localCandidateId) : undefined
+  const remote = typeof pair.remoteCandidateId === 'string' ? report.get(pair.remoteCandidateId) : undefined
+  return {
+    protocol: local?.protocol ?? remote?.protocol,
+    localType: local?.candidateType,
+    remoteType: remote?.candidateType,
+    rttMs:
+      typeof pair.currentRoundTripTime === 'number' ? Math.round(pair.currentRoundTripTime * 1000) : null,
+    availOutKbps:
+      typeof pair.availableOutgoingBitrate === 'number' && pair.availableOutgoingBitrate > 0
+        ? Math.round(pair.availableOutgoingBitrate / 1000)
+        : null,
+    availInKbps:
+      typeof pair.availableIncomingBitrate === 'number' && pair.availableIncomingBitrate > 0
+        ? Math.round(pair.availableIncomingBitrate / 1000)
+        : null,
+  }
+}
+
+export class DiagnosticsEngine {
+  private samples: DiagSample[] = []
+  private events: DiagEvent[] = []
+  private call: DiagCallContext | null = null
+  private smartTelemetry: {
+    stepDownCount: number
+    recoveryCount: number
+    triggerCounts: Record<string, number>
+  } = {
+    stepDownCount: 0,
+    recoveryCount: 0,
+    triggerCounts: {},
+  }
+  private appVersion = 'unknown'
+  private routeInfo: Record<string, unknown> = {}
+  private lastAutoUploadAt = 0
+  private history: DiagStoredSummary[] = readHistory()
+  private uploading = false
+  private uploader?: (report: DiagReport) => Promise<{ id: number; severity: DiagSeverity; summary: string }>
+
+  setUploader(fn: (report: DiagReport) => Promise<{ id: number; severity: DiagSeverity; summary: string }>) {
+    this.uploader = fn
+  }
+
+  setVersion(version: string) {
+    if (version) this.appVersion = version
+  }
+
+  setRoute(route: Record<string, unknown>) {
+    this.routeInfo = route
+  }
+
+  startCall(ctx: Omit<DiagCallContext, 'active' | 'startedAt'>) {
+    this.samples = []
+    this.events = []
+    this.smartTelemetry = { stepDownCount: 0, recoveryCount: 0, triggerCounts: {} }
+    this.call = { ...ctx, active: true, startedAt: Date.now() }
+    this.recordEvent('call.start', {
+      channelType: ctx.channelType,
+      audioBitrate: ctx.audioBitrate,
+      turnActive: !!ctx.turnActive,
+      nodeId: ctx.nodeId,
+    })
+  }
+
+  updateCall(patch: Partial<DiagCallContext>) {
+    if (!this.call) this.call = { active: true, startedAt: Date.now(), ...patch }
+    else this.call = { ...this.call, ...patch }
+    notifyListeners()
+  }
+
+  endCall() {
+    if (this.call) {
+      this.recordEvent('call.end', {
+        durationSec: this.call.startedAt ? Math.round((Date.now() - this.call.startedAt) / 1000) : 0,
+      })
+      this.call = { ...this.call, active: false }
+    }
+    notifyListeners()
+  }
+
+  recordEvent(type: string, detail?: Record<string, unknown>) {
+    this.events.push({ t: Date.now(), type, ...(detail ? { detail } : {}) })
+    if (this.events.length > MAX_EVENTS) this.events.shift()
+    notifyListeners()
+  }
+
+  recordSample(
+    sample: DiagSample,
+    telemetry?: { stepDownCount: number; recoveryCount: number; triggerCounts: Record<string, number> },
+  ) {
+    this.samples.push(sample)
+    if (this.samples.length > MAX_SAMPLES) this.samples.shift()
+    if (telemetry) this.smartTelemetry = telemetry
+    notifyListeners()
+  }
+
+  buildReport(trigger: DiagTrigger): DiagReport {
+    const analysis = analyzeDiagnostics({
+      samples: this.samples,
+      events: this.events,
+      call: this.call,
+      smartTelemetry: this.smartTelemetry,
+    })
+    const codecs =
+      typeof RTCRtpSender !== 'undefined' && typeof RTCRtpSender.getCapabilities === 'function'
+        ? [...new Set((RTCRtpSender.getCapabilities('video')?.codecs ?? []).map((c) => c.mimeType))]
+        : []
+    const env: Record<string, unknown> = {
+      screen:
+        typeof window !== 'undefined' && window.screen
+          ? {
+              width: window.screen.width,
+              height: window.screen.height,
+              dpr: window.devicePixelRatio || 1,
+            }
+          : undefined,
+      cores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined,
+      codecs,
+      route: this.routeInfo,
+    }
+    return {
+      version: this.appVersion,
+      platform: typeof window !== 'undefined' ? (window.drift?.platform ?? 'unknown') : 'node',
+      trigger,
+      severity: analysis.severity,
+      summary: analysis.summary,
+      findings: analysis.findings,
+      env,
+      call: this.call,
+      metrics: analysis.metrics,
+      samples: this.samples.slice(-MAX_SAMPLES),
+      events: this.events.slice(-MAX_EVENTS),
+      capturedAt: Date.now(),
+    }
+  }
+
+  async submit(trigger: DiagTrigger, opts?: { allowServer?: boolean }): Promise<DiagStoredSummary> {
+    const report = this.buildReport(trigger)
+    const allowServer = opts?.allowServer !== false
+    let entry: DiagStoredSummary = {
+      uploaded: false,
+      capturedAt: report.capturedAt,
+      trigger,
+      severity: report.severity,
+      summary: report.summary,
+      findings: report.findings,
+      report,
+    }
+    if (allowServer && this.uploader) {
+      this.uploading = true
+      notifyListeners()
+      try {
+        const res = await this.uploader(report)
+        entry = { ...entry, id: res.id, uploaded: true }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        entry = {
+          ...entry,
+          uploaded: false,
+          uploadError:
+            msg === 'Unknown action.'
+              ? 'Saved locally. Upgrade the Lucid server core to receive diagnostic reports on the server.'
+              : msg,
+        }
+      } finally {
+        this.uploading = false
+      }
+    }
+    this.history = [entry, ...this.history].slice(0, MAX_HISTORY)
+    writeHistory(this.history)
+    notifyListeners()
+    return entry
+  }
+
+  async maybeAutoUpload(trigger: DiagTrigger, featureEnabled: boolean): Promise<DiagStoredSummary | null> {
+    if (!featureEnabled || !getAutoDiagnostics() || this.uploading) return null
+    const now = Date.now()
+    const minInterval = trigger === 'auto-call-end' ? 60_000 : 5 * 60_000
+    if (now - this.lastAutoUploadAt < minInterval) return null
+    if (this.samples.length < 2 && this.events.filter((e) => e.type.endsWith('.error')).length === 0)
+      return null
+    const preview = this.buildReport(trigger)
+    if (preview.severity === 'healthy') return null
+    this.lastAutoUploadAt = now
+    return this.submit(trigger, { allowServer: true })
+  }
+
+  getState() {
+    const live = this.buildReport('manual')
+    return {
+      autoEnabled: getAutoDiagnostics(),
+      uploading: this.uploading,
+      live,
+      history: this.history,
+    }
+  }
+}
+
+export const diagnostics = new DiagnosticsEngine()
+
+const diagListeners = new Set<() => void>()
+function notifyListeners() {
+  for (const fn of diagListeners) fn()
+}
+
+export function subscribeDiagnostics(fn: () => void) {
+  diagListeners.add(fn)
+  return () => {
+    diagListeners.delete(fn)
+  }
+}

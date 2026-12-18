@@ -13,11 +13,14 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  Activity,
   AppWindow,
   AtSign,
   Bell,
   BellOff,
+  Check,
   ChevronDown,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -33,6 +36,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Send,
   ShieldCheck,
   UserRound,
   X,
@@ -55,9 +59,10 @@ import {
 } from './preferences'
 import { ProfileBanner, themes as profileThemes } from './ProfileArt'
 import { RoleBadge } from './RoleBadge'
-import { FeatureGuard } from './FeatureGate'
+import { FeatureBadge, FeatureGuard, FeatureNotice, useFeature } from './FeatureGate'
 import { checkForUpdates, installEndsCall, installUpdate, megabytes, useInCall, useUpdates } from './updates'
 import { PATCH_NOTES, type PatchChangeKind } from './patchNotes'
+import { diagnostics, saveAutoDiagnostics, subscribeDiagnostics } from './diagnostics'
 import { VoiceSettingsForm } from './VoiceSettings'
 import './settings.css'
 
@@ -1148,6 +1153,111 @@ const patchKindLabels: Record<PatchChangeKind, string> = {
   fixed: 'Fixed',
 }
 
+function DiagnosticsCard() {
+  const diagState = useFeature('app.diagnostics')
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
+  const [status, setStatus] = useState('')
+  const [copied, setCopied] = useState(false)
+  useEffect(() => subscribeDiagnostics(rerender), [])
+  if (diagState === 'hidden') return null
+  const blocked = diagState !== 'enabled'
+  const { autoEnabled, uploading, live, history } = diagnostics.getState()
+  const latest = history[0]
+  const displayFindings = live.findings.length ? live.findings : (latest?.findings ?? [])
+  const displaySeverity = live.samples.length ? live.severity : (latest?.severity ?? live.severity)
+  const displaySummary = live.samples.length ? live.summary : (latest?.summary ?? live.summary)
+
+  async function sendNow() {
+    if (blocked || uploading) return
+    setStatus('')
+    const res = await diagnostics.submit('manual', { allowServer: true })
+    if (res.uploaded && res.id) {
+      setStatus(`Diagnostic report #${res.id} sent to the server (${res.severity}).`)
+    } else if (res.uploadError) {
+      setStatus(res.uploadError)
+    } else {
+      setStatus('Diagnostic snapshot saved locally.')
+    }
+  }
+
+  async function copyJson() {
+    if (blocked) return
+    const payload = live.samples.length ? live : (latest?.report ?? live)
+    try {
+      await window.drift.copy(JSON.stringify(payload, null, 2))
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setStatus('Could not copy diagnostic JSON.')
+    }
+  }
+
+  return (
+    <Card
+      title="Diagnostics & analysis"
+      className="st-diag-card"
+      aside={
+        <span className={'st-diag-pill ' + displaySeverity}>
+          <Activity size={12} aria-hidden />
+          {displaySeverity === 'critical'
+            ? 'Issue detected'
+            : displaySeverity === 'warning'
+              ? 'Warning'
+              : 'Healthy'}
+        </span>
+      }
+    >
+      <p className="st-card-text">
+        Monitors call transport, Smart Voice Upload and screen-share encoder telemetry (FPS, bitrate, PLI,
+        packet loss and codec) without capturing chats or screen contents.
+      </p>
+      {blocked && <FeatureNotice state={diagState} label="Diagnostics & telemetry reports" />}
+      <Toggle
+        title="Automatically send issue reports"
+        detail="Uploads a compact technical report to the Lucid server whenever a call or screen share hits low FPS, freezes or repeated voice adaptation."
+        checked={!blocked && autoEnabled}
+        disabled={blocked}
+        onChange={(v) => saveAutoDiagnostics(v)}
+      />
+      <Row title="Current session analysis" detail={displaySummary}>
+        <div className="st-diag-actions">
+          <button
+            type="button"
+            className="st-button accent"
+            disabled={blocked || uploading}
+            onClick={() => void sendNow()}
+          >
+            <Send size={14} aria-hidden />
+            {uploading ? 'Sending…' : 'Send report'}
+          </button>
+          <button type="button" className="st-button" disabled={blocked} onClick={() => void copyJson()}>
+            {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+            {copied ? 'Copied' : 'Copy JSON'}
+          </button>
+          <FeatureBadge state={diagState} compact />
+        </div>
+      </Row>
+      {displayFindings.length > 0 && (
+        <ul className="st-diag-findings" aria-label="Diagnostic findings">
+          {displayFindings.map((f, i) => (
+            <li key={f.code + i} className={'st-diag-item ' + f.severity}>
+              <strong>{f.title}</strong>
+              <span>{f.detail}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {status && <Note tone={status.includes('#') ? undefined : 'error'}>{status}</Note>}
+      {latest && (
+        <div className="st-diag-meta">
+          Last report: {new Date(latest.capturedAt).toLocaleTimeString()} ·{' '}
+          {latest.uploaded && latest.id ? `Uploaded (#${latest.id})` : 'Saved locally'} · {latest.trigger}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 function AboutSection() {
   const { version, available, message, checking, progress } = useUpdates()
   const inCall = useInCall()
@@ -1270,6 +1380,7 @@ function AboutSection() {
         )}
         {failed && <Note tone="error">{message}</Note>}
       </Card>
+      <DiagnosticsCard />
       <Card
         title="Patch notes"
         className="st-patch-card"

@@ -43,6 +43,7 @@ export type FeatureKey =
   | 'app.gameActivity'
   | 'app.boosts'
   | 'app.friendPasses'
+  | 'app.diagnostics'
 
 export type FeatureMap = Record<FeatureKey, FeatureState>
 

@@ -1251,4 +1251,66 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
       assert.equal(afterDelete.users.find((u) => u.id === k).roleId, 'user')
     },
   )
+  await t.test('diagnostics engine submission, feature gating, owner inspection and clearing', async () => {
+    const panel = call((await anon('adminLogin', { username: 'ada', password })).token)
+    const admin = (op, b = {}, status = 200) => panel('admin', { op, ...b }, status)
+    const kaiFresh = call((await anon('login', { username: 'kai', password })).token)
+
+    // Submit a client diagnostic report with findings and samples
+    const submitted = await kaiFresh('diagReport', {
+      version: '1.0.35',
+      platform: 'win32',
+      trigger: 'manual',
+      severity: 'warning',
+      summary: 'Screen share frame rate fell below target',
+      findings: [
+        {
+          code: 'stream.low_fps',
+          severity: 'warning',
+          title: 'Screen share frame rate fell below target',
+          detail: 'Encoded 14 fps against 60 fps target.',
+        },
+      ],
+      env: { desktop: true, cores: 12 },
+      call: { channelId: 1, sharing: true },
+      metrics: { rttMs: 232, outboundFps: 14 },
+      samples: [{ at: Date.now(), transport: { rttMs: 232 } }],
+      events: [{ at: Date.now(), kind: 'stream', message: 'Started share' }],
+    })
+    assert.ok(submitted.id > 0)
+    assert.equal(submitted.severity, 'warning')
+    assert.equal(submitted.findings.length, 1)
+
+    // Non-owner cannot access owner diagnostic endpoints
+    await kaiFresh('admin', { op: 'diagnosticsList' }, 403)
+    await kaiFresh('admin', { op: 'diagnosticsGet', reportId: submitted.id }, 403)
+    await kaiFresh('admin', { op: 'diagnosticsClear' }, 403)
+
+    // Owner dashboard and list/detail endpoints expose the stored report
+    const dash = await admin('dashboard')
+    assert.ok(Array.isArray(dash.diagnostics))
+    assert.ok(dash.diagnostics.some((r) => r.id === submitted.id && r.username === 'kai'))
+
+    const listed = await admin('diagnosticsList', { limit: 10 })
+    assert.ok(listed.reports.some((r) => r.id === submitted.id))
+
+    const detail = await admin('diagnosticsGet', { reportId: submitted.id })
+    assert.equal(detail.id, submitted.id)
+    assert.equal(detail.username, 'kai')
+    assert.equal(detail.report.metrics.rttMs, 232)
+    assert.equal(detail.findings[0].code, 'stream.low_fps')
+
+    // Lucid Admin APP feature gate enforces disabled and locked states for app.diagnostics
+    await admin('userFeatureOverride', { userId: k, feature: 'app.diagnostics', state: 'disabled' })
+    const disabledRes = await kaiFresh('diagReport', { version: '1.0.35', trigger: 'manual' }, 403)
+    assert.equal(disabledRes.error, 'This feature is currently unavailable.')
+    await admin('userFeatureOverride', { userId: k, feature: 'app.diagnostics', state: 'locked' })
+    await kaiFresh('diagReport', { version: '1.0.35', trigger: 'manual' }, 403)
+    await admin('userFeatureReset', { userId: k })
+
+    // Owner can clear stored reports
+    await admin('diagnosticsClear')
+    const afterClear = await admin('diagnosticsList')
+    assert.equal(afterClear.reports.length, 0)
+  })
 })

@@ -14,6 +14,29 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.35',
+    date: '2026-12-19',
+    title: 'Diagnostics Engine, Streaming Stability & Smart Voice Upload Tuning',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Added a built-in Diagnostics & Analysis Engine in Settings → About and Lucid Admin that monitors call transport (UDP/TCP/relay), Smart Voice Upload, and outbound/inbound screen-share encoder telemetry, flags root causes automatically and uploads compact reports to the server.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Fixed Smart Voice Upload being overly sensitive on normal 200–350 ms international/relay links: stopped penalizing constant baseline RTT, filtered single-packet Opus DTX loss spikes, smoothed the RTT baseline percentile, and decoupled LiveKit video-driven Poor quality from throttling healthy voice or choking active screen shares.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Fixed 1080p 60 FPS screen shares stalling on startup or freezing for friends by starting at a congestion-safe bitrate (avoiding 14.4 Mbps Frame-0 keyframe bursts and SFU pauses) and ramping smoothly up to your selected ceiling as real uplink headroom is confirmed.',
+      },
+      {
+        kind: 'improved',
+        text: 'Unified screen-share bitrate/priority adaptation and voice-first yield on a single RTCRtpSender controller so voice protection never fights stream scaling or drops video below usable bitrates.',
+      },
+    ],
+  },
+  {
     version: '1.0.34',
     date: '2026-12-19',
     title: 'Lucid on the Web',

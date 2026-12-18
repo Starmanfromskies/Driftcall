@@ -118,6 +118,34 @@ test('extractAudioUploadSample reads loss, RTT, jitter, BWE and distinguishes DT
   const sSilence = extractAudioUploadSample(reportSilence, undefined, s1.counters, 2500)
   assert.equal(sSilence.stalled, false)
 
+  // Low-packet DTX interval with 1 single lost packet out of <15 must NOT trigger false 10% loss spike
+  const reportDtxNoise = statsReport([
+    [
+      'out',
+      {
+        type: 'outbound-rtp',
+        kind: 'audio',
+        timestamp: 2500,
+        packetsSent: 109,
+        bytesSent: 12900,
+        remoteId: 'rem',
+      },
+    ],
+    [
+      'rem',
+      {
+        type: 'remote-inbound-rtp',
+        kind: 'audio',
+        timestamp: 2500,
+        fractionLost: 0.1,
+        packetsLost: 6,
+        jitter: 0.01,
+      },
+    ],
+  ])
+  const sDtx = extractAudioUploadSample(reportDtxNoise, undefined, s1.counters, 2500)
+  assert.equal(sDtx.packetLossPct, null)
+
   // Fallback cumulative packet loss when fractionLost is absent
   const reportDelta = statsReport([
     [
@@ -138,54 +166,92 @@ test('extractAudioUploadSample reads loss, RTT, jitter, BWE and distinguishes DT
   assert.equal(sDelta.sendKbps, 48)
 })
 
-test('SmartAudioController detects bufferbloat (queuing delay) before packet loss starts', () => {
+test('SmartAudioController stays stable on healthy 235 ms international links and ignores video-driven LiveKit Poor quality', () => {
+  const ctrl = new SmartAudioController(64, true)
+  let t = 1000
+  // 20 ticks of normal 230–255 ms RTT with low loss/jitter must stay at full 64 kbps (never false-trigger!)
+  let snap
+  for (let i = 0; i < 20; i++) {
+    snap = ctrl.ingest(
+      makeSample({
+        timestamp: (t += 1500),
+        rttMs: 230 + (i % 5) * 6,
+        packetLossPct: i % 4 === 0 ? 1.0 : 0,
+        jitterMs: 12,
+        availableKbps: 6000,
+      }),
+      { videoActive: true },
+    )
+  }
+  assert.equal(snap.targetKbps, 64)
+  assert.equal(snap.adapted, false)
+  assert.equal(snap.videoYield, 'none')
+
+  // LiveKit ConnectionQuality.Poor caused by a heavy screen share while audio loss is 0% must NOT choke voice or video
+  snap = ctrl.setConnectionQuality('poor', (t += 1500), true)
+  assert.equal(snap.targetKbps, 64)
+  assert.equal(snap.videoYield, 'none')
+  for (let i = 0; i < 5; i++) {
+    snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 238, packetLossPct: 0.2, jitterMs: 10 }), {
+      videoActive: true,
+    })
+  }
+  assert.equal(snap.targetKbps, 64)
+  assert.equal(snap.videoYield, 'none')
+})
+
+test('SmartAudioController detects real bufferbloat (queuing delay) before packet loss starts', () => {
   const ctrl = new SmartAudioController(96, true)
   let t = 1000
   // Establish clean 35 ms baseline
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 35, packetLossPct: 0, jitterMs: 3 }))
   }
   assert.equal(ctrl.targetKbps, 96)
 
-  // Sudden router queue buildup (+190 ms over baseline) with 0% packet loss
-  let snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 240, packetLossPct: 0, jitterMs: 12 }))
-  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 280, packetLossPct: 0, jitterMs: 14 }))
-  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 310, packetLossPct: 0, jitterMs: 15 }))
+  // Sustained router queue buildup (+260 ms over baseline) with 0% packet loss
+  let snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 280, packetLossPct: 0, jitterMs: 12 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 320, packetLossPct: 0, jitterMs: 14 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 360, packetLossPct: 0, jitterMs: 15 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 380, packetLossPct: 0, jitterMs: 16 }))
   assert.ok(snap.targetKbps < 96, 'Expected proactive downgrade on bufferbloat, got ' + snap.targetKbps)
   assert.equal(snap.adapted, true)
   assert.equal(snap.reason, 'Bufferbloat')
 })
 
-test('SmartAudioController steps down fast on packet loss, enables adaptive ptime and recovers cautiously', () => {
+test('SmartAudioController steps down on sustained packet loss, enables adaptive ptime and recovers smoothly', () => {
   const ctrl = new SmartAudioController(64, true)
   let t = 1000
   ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 0, jitterMs: 4 }))
 
-  // Moderate packet loss (>= 8% instant triggers fast drop to <= 32 kbps)
-  let snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 90, packetLossPct: 9, jitterMs: 25 }))
+  // Sustained moderate packet loss drops to <= 32 kbps and yields video moderately
+  let snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 90, packetLossPct: 12, jitterMs: 25 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 95, packetLossPct: 12, jitterMs: 28 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 95, packetLossPct: 12, jitterMs: 28 }))
   assert.equal(snap.targetKbps, 32)
   assert.equal(snap.adaptivePtime, true)
   assert.equal(snap.videoYield, 'moderate')
   assert.equal(snap.reason, 'Packet loss')
 
   // Severe packet loss drops to 16 kbps resilient speech tier and severe video yield
-  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 140, packetLossPct: 16, jitterMs: 50 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 140, packetLossPct: 24, jitterMs: 50 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 150, packetLossPct: 24, jitterMs: 55 }))
   assert.equal(snap.targetKbps, 16)
   assert.equal(snap.videoYield, 'severe')
 
   // Sustained critical drops to 12 kbps telephone floor
-  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 160, packetLossPct: 18, jitterMs: 55 }))
+  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 160, packetLossPct: 25, jitterMs: 55 }))
   assert.equal(snap.targetKbps, 12)
 
   // Brief clean ticks during hold-down must NOT bounce bitrate back up immediately
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 0, jitterMs: 3 }))
   }
   assert.equal(snap.targetKbps, 12)
 
   // Sustained clean connection steps up gradually one tier at a time until restored to 64 kbps
   const seen = [snap.targetKbps]
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < 40; i++) {
     snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 0, jitterMs: 3 }))
     if (seen.at(-1) !== snap.targetKbps) seen.push(snap.targetKbps)
   }
@@ -200,12 +266,14 @@ test('SmartAudioController applies flap damping when an upgrade immediately regr
   let t = 1000
   ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 35, packetLossPct: 0 }))
 
-  // Drop one step from 64 -> 48 via fair loss
-  ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 3 }))
-  let snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 3 }))
+  // Drop one step from 64 -> 48 via sustained fair loss (3 ticks)
+  let snap
+  for (let i = 0; i < 4; i++) {
+    snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 6 }))
+  }
   assert.equal(snap.targetKbps, 48)
 
-  // Recover back to 64 (4 holdDown + 5 healthy ticks = 9 clean ticks)
+  // Recover back to 64
   let ticksToFirstRecovery = 0
   while (snap.targetKbps < 64 && ticksToFirstRecovery < 20) {
     ticksToFirstRecovery++
@@ -214,8 +282,9 @@ test('SmartAudioController applies flap damping when an upgrade immediately regr
   assert.equal(snap.targetKbps, 64)
 
   // Immediately regress within 15s -> triggers flap penalty on tier 0 (64 kbps)
-  ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 3.5 }))
-  snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 3.5 }))
+  for (let i = 0; i < 4; i++) {
+    snap = ctrl.ingest(makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 6 }))
+  }
   assert.equal(snap.targetKbps, 48)
 
   // Next recovery to 64 kbps must require strictly more clean ticks due to flap damping
@@ -272,13 +341,13 @@ test('VideoYieldController yields competing video bitrate/priority and cleanly r
   }
   const yielder = new VideoYieldController()
   await yielder.apply([sender], 'moderate')
-  assert.equal(state.encodings[0].maxBitrate, 2_000_000)
+  assert.equal(state.encodings[0].maxBitrate, 2_600_000)
   assert.equal(state.encodings[0].priority, 'low')
   assert.equal(state.encodings[0].networkPriority, 'low')
   assert.equal(state.degradationPreference, 'balanced')
 
   await yielder.apply([sender], 'severe')
-  assert.equal(state.encodings[0].maxBitrate, 600_000)
+  assert.equal(state.encodings[0].maxBitrate, 1_200_000)
   assert.equal(state.encodings[0].priority, 'very-low')
   assert.equal(state.degradationPreference, 'balanced')
 

@@ -5,6 +5,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { AccessToken } from 'livekit-server-sdk'
 import { customization } from './customization.mjs'
+import { createDiagnostics } from './diagnostics.mjs'
 import { createEntitlements } from './entitlements.mjs'
 import { mkdir, statfs, unlink } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
@@ -233,7 +234,8 @@ export function createStore(config, events) {
     config,
   }
   const fleet = createFleet(context)
-  const control = administration({ ...context, fleet })
+  const diagnostics = createDiagnostics(context)
+  const control = administration({ ...context, fleet, diagnostics })
   const suspended = (uid) => get('SELECT 1 FROM suspended WHERE userId=?', uid)
   async function login(body, registration, panel = false) {
     const username = text(body.username, 32, 2)
@@ -970,6 +972,10 @@ export function createStore(config, events) {
           for (const [k, v] of lastVoiceAction) if (v < now) lastVoiceAction.delete(k)
         lastVoiceAction.set(key, now + (move ? 3000 : 15000))
         return {}
+      }
+      case 'diagReport': {
+        entitlements.enforce(me, 'app.diagnostics')
+        return diagnostics.submit(me, body)
       }
       case 'voice': {
         const c = channel(me, body.channelId)

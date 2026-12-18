@@ -64,6 +64,7 @@ test('feature registry stays synchronized with TypeScript declarations and Admin
   const remote = readFileSync(resolve('admin/remote.cjs'), 'utf8')
   assert.match(remote, /server\/features\.mjs/)
   assert.match(remote, /server\/entitlements\.mjs/)
+  assert.match(remote, /server\/diagnostics\.mjs/)
 })
 
 test('feature resolution honors role defaults, per-user overrides and unavailable/locked messages', () => {

@@ -78,6 +78,12 @@ import {
   type StreamMetricsState,
 } from './streamQuality'
 import {
+  diagnostics,
+  extractTransportStats,
+  type DiagInboundScreenSample,
+  type DiagOutboundScreenSample,
+} from './diagnostics'
+import {
   talkKey,
   getPreferences,
   savePreferences,
@@ -165,6 +171,11 @@ function localVideoSenders(client: Room | undefined): RTCRtpSender[] {
     if (sender) senders.push(sender)
   }
   return senders
+}
+
+function localCameraSenders(client: Room | undefined): RTCRtpSender[] {
+  const sender = client?.localParticipant?.getTrackPublication(Track.Source.Camera)?.videoTrack?.sender
+  return sender ? [sender] : []
 }
 
 function Sound({
@@ -883,6 +894,12 @@ export default memo(function Voice({
   const noiseDfn3State = useFeature('audio.noiseDfn3')
   const enhanceState = useFeature('audio.listeningEnhancement')
   const smartUploadState = useFeature('audio.smartUpload')
+  const diagnosticsState = useFeature('app.diagnostics')
+  const diagAllowedRef = useRef(diagnosticsState === 'enabled')
+  diagAllowedRef.current = diagnosticsState === 'enabled'
+  const shareOptionsRef = useRef<StreamQuality | null>(null)
+  const lastSmartTierRef = useRef<number>(audioBitrate)
+  const lastSmartYieldRef = useRef<string>('none')
   const [watchedStreams, setWatchedStreams] = useState<string[]>([])
   const [mutedStreams, setMutedStreams] = useState<string[]>([])
   const [pausedStreams, setPausedStreams] = useState<string[]>([])
@@ -939,6 +956,28 @@ export default memo(function Voice({
   const applySmartSnapshot = useCallback((client: Room | undefined, snap: SmartAudioSnapshot) => {
     setSmartAudio((prev) => (sameSmartDisplay(prev, snap) ? prev : snap))
     publishSmartAudioState(snap)
+    if (snap.targetKbps !== lastSmartTierRef.current) {
+      const lowered = snap.targetKbps < lastSmartTierRef.current
+      diagnostics.recordEvent(lowered ? 'smartAudio.stepDown' : 'smartAudio.recover', {
+        fromKbps: lastSmartTierRef.current,
+        toKbps: snap.targetKbps,
+        reason: snap.reason,
+        health: snap.health,
+        lossPct: snap.packetLossPct,
+        rttMs: snap.rttMs,
+        queueMs: snap.queuingDelayMs,
+        jitterMs: snap.jitterMs,
+      })
+      lastSmartTierRef.current = snap.targetKbps
+    }
+    if (snap.videoYield !== lastSmartYieldRef.current) {
+      diagnostics.recordEvent('smartAudio.yield', {
+        from: lastSmartYieldRef.current,
+        to: snap.videoYield,
+        reason: snap.reason,
+      })
+      lastSmartYieldRef.current = snap.videoYield
+    }
     const sender = client?.localParticipant?.getTrackPublication(Track.Source.Microphone)?.audioTrack?.sender
     if (sender) {
       void applyMicEncoding(sender, {
@@ -947,7 +986,8 @@ export default memo(function Voice({
         priority: 'high',
       }).catch(() => {})
     }
-    void videoYieldRef.current?.apply(localVideoSenders(client), snap.videoYield).catch(() => {})
+    // Camera uses VideoYieldController; screen share is coordinated inside its unified motionController.
+    void videoYieldRef.current?.apply(localCameraSenders(client), snap.videoYield).catch(() => {})
   }, [])
   const applySmartRef = useRef(applySmartSnapshot)
   applySmartRef.current = applySmartSnapshot
@@ -1090,7 +1130,11 @@ export default memo(function Voice({
   useEffect(() => {
     if (!room || !connected || !sharing) return
     let active = true
-    const adapt = motionController()
+    const targetBps = (shareOptionsRef.current?.mbps ?? 16) * 1_000_000
+    const adapt = motionController({
+      targetMaxBitrate: targetBps,
+      onAdapt: (ev) => diagnostics.recordEvent('stream.adapt', ev),
+    })
     let prev: StreamMetricsState | undefined
     async function tick() {
       if (!active) return
@@ -1108,10 +1152,10 @@ export default memo(function Voice({
       const extracted = extractStreamMetrics(report, transportReport, prev)
       if (!extracted) return
       prev = extracted.nextState
-      const voiceYielded = (smartControllerRef.current?.snapshot().videoYield ?? 'none') !== 'none'
+      const voiceYield = smartControllerRef.current?.snapshot().videoYield ?? 'none'
       await adapt(sender, extracted.outbound, extracted.sourceFps, {
         ...extracted.extras,
-        voiceYielded,
+        voiceYield,
       }).catch(() => {})
     }
     const timer = window.setInterval(() => void tick(), 1400)
@@ -1120,6 +1164,192 @@ export default memo(function Voice({
       window.clearInterval(timer)
     }
   }, [room, connected, sharing])
+
+  // Continuous call & stream diagnostics recorder: samples transport, Smart Voice Upload,
+  // outbound screen-share encoder/FPS/PLI and inbound watched screen shares every 3s.
+  useEffect(() => {
+    if (!room || !connected) return
+    let active = true
+    let prevOut: { bytes: number; time: number; pli: number; nack: number } | undefined
+    const prevIn = new Map<string, { bytes: number; time: number }>()
+    let sampleCounter = 0
+
+    async function captureSample(client: Room) {
+      if (!active) return
+      const publisher = client.engine?.pcManager?.publisher
+      const pubStats =
+        publisher && typeof publisher.getStats === 'function'
+          ? await publisher.getStats()?.catch(() => undefined)
+          : undefined
+      if (!active) return
+
+      const transport = extractTransportStats(pubStats)
+      const snap = smartControllerRef.current?.snapshot()
+      const smartTel = smartControllerRef.current?.getTelemetry()
+
+      let outScreen: DiagOutboundScreenSample | undefined
+      const localScreen = client.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.videoTrack
+      if (localScreen && typeof localScreen.getRTCStatsReport === 'function') {
+        const report = await localScreen.getRTCStatsReport().catch(() => undefined)
+        if (!active) return
+        if (report) {
+          let out: any
+          let remoteIn: any
+          report.forEach((r: any) => {
+            if (r?.type === 'outbound-rtp' && r.kind === 'video') {
+              if (!out || (r.bytesSent ?? 0) >= (out.bytesSent ?? 0)) out = r
+            } else if (r?.type === 'remote-inbound-rtp' && r.kind === 'video') {
+              remoteIn = r
+            }
+          })
+          if (out) {
+            const mediaSrc = out.mediaSourceId ? report.get(out.mediaSourceId) : undefined
+            const codecObj = out.codecId ? report.get(out.codecId) : undefined
+            const params = localScreen.sender?.getParameters?.()
+            const enc = params?.encodings?.[0]
+            const bytes = typeof out.bytesSent === 'number' ? out.bytesSent : 0
+            const ts = typeof out.timestamp === 'number' ? out.timestamp : Date.now()
+            const pli = typeof out.pliCount === 'number' ? out.pliCount : 0
+            const nack = typeof out.nackCount === 'number' ? out.nackCount : 0
+            const sendKbps =
+              prevOut && ts > prevOut.time
+                ? Math.round(((bytes - prevOut.bytes) * 8) / (ts - prevOut.time))
+                : undefined
+            const pliDelta = prevOut && pli >= prevOut.pli ? pli - prevOut.pli : 0
+            const nackDelta = prevOut && nack >= prevOut.nack ? nack - prevOut.nack : 0
+            prevOut = { bytes, time: ts, pli, nack }
+            const avgEncMs =
+              typeof out.totalEncodeTime === 'number' &&
+              typeof out.framesEncoded === 'number' &&
+              out.framesEncoded > 0
+                ? Math.round((out.totalEncodeTime / out.framesEncoded) * 10000) / 10
+                : undefined
+            const settings = localScreen.mediaStreamTrack?.getSettings?.()
+            outScreen = {
+              encoder: out.encoderImplementation,
+              hw: typeof out.powerEfficientEncoder === 'boolean' ? out.powerEfficientEncoder : undefined,
+              codec: codecObj?.mimeType,
+              capW: settings?.width,
+              capH: settings?.height,
+              srcFps:
+                typeof mediaSrc?.framesPerSecond === 'number'
+                  ? Math.round(mediaSrc.framesPerSecond)
+                  : undefined,
+              encW: out.frameWidth,
+              encH: out.frameHeight,
+              fps: typeof out.framesPerSecond === 'number' ? Math.round(out.framesPerSecond) : undefined,
+              sendKbps,
+              maxKbps: enc?.maxBitrate ? Math.round(enc.maxBitrate / 1000) : undefined,
+              scale: enc?.scaleResolutionDownBy,
+              deg: params?.degradationPreference,
+              qLim: out.qualityLimitationReason,
+              pliDelta,
+              nackDelta,
+              keyframes: out.keyFramesEncoded,
+              hugeFrames: out.hugeFramesSent,
+              avgEncMs,
+              lossPct:
+                typeof remoteIn?.fractionLost === 'number'
+                  ? Math.round(remoteIn.fractionLost * 1000) / 10
+                  : undefined,
+            }
+          }
+        }
+      } else {
+        prevOut = undefined
+      }
+
+      const inScreens: DiagInboundScreenSample[] = []
+      for (const id of watchedRef.current) {
+        const remote = client.remoteParticipants.get(id)
+        const pub = remote?.getTrackPublication(Track.Source.ScreenShare)
+        const vtrack = pub?.videoTrack
+        if (!vtrack || typeof vtrack.getRTCStatsReport !== 'function') continue
+        const rep = await vtrack.getRTCStatsReport().catch(() => undefined)
+        if (!active || !rep) continue
+        rep.forEach((r: any) => {
+          if (r?.type !== 'inbound-rtp' || r.kind !== 'video') return
+          const bytes = typeof r.bytesReceived === 'number' ? r.bytesReceived : 0
+          const ts = typeof r.timestamp === 'number' ? r.timestamp : Date.now()
+          const p = prevIn.get(id)
+          const recvKbps = p && ts > p.time ? Math.round(((bytes - p.bytes) * 8) / (ts - p.time)) : undefined
+          prevIn.set(id, { bytes, time: ts })
+          inScreens.push({
+            peer: id,
+            w: r.frameWidth,
+            h: r.frameHeight,
+            fps: typeof r.framesPerSecond === 'number' ? Math.round(r.framesPerSecond) : undefined,
+            recvKbps,
+            dropped: r.framesDropped,
+            freezes: r.freezeCount,
+            jitterBufMs:
+              typeof r.jitterBufferDelay === 'number' &&
+              typeof r.jitterBufferEmittedCount === 'number' &&
+              r.jitterBufferEmittedCount > 0
+                ? Math.round((r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000)
+                : undefined,
+            loss: r.packetsLost,
+            paused: pub?.isSubscribed === true && pub?.track?.streamState === Track.StreamState.Paused,
+          })
+        })
+      }
+
+      diagnostics.updateCall({
+        sharing: !!localScreen,
+        watchingCount: watchedRef.current.length,
+        streamPreset: localScreen ? shareOptionsRef.current : null,
+      })
+
+      diagnostics.recordSample(
+        {
+          t: Date.now(),
+          ...(transport ? { transport } : {}),
+          ...(snap
+            ? {
+                audio: {
+                  targetKbps: snap.targetKbps,
+                  ceilingKbps: snap.ceilingKbps,
+                  health: snap.health,
+                  reason: snap.reason,
+                  adapted: snap.adapted,
+                  adaptivePtime: snap.adaptivePtime,
+                  videoYield: snap.videoYield,
+                  lossPct: snap.packetLossPct,
+                  jitterMs: snap.jitterMs,
+                  rttMs: snap.rttMs,
+                  minRttMs: snap.minRttMs,
+                  queueMs: snap.queuingDelayMs,
+                  sendKbps: snap.sendKbps,
+                  lkQuality: smartTel?.livekitQuality,
+                },
+              }
+            : {}),
+          ...(outScreen ? { outScreen } : {}),
+          ...(inScreens.length ? { inScreens } : {}),
+        },
+        smartTel,
+      )
+
+      sampleCounter += 1
+      if (sampleCounter >= 5 && sampleCounter % 5 === 0) {
+        const preview = diagnostics.buildReport('auto-stream-issue')
+        if (preview.severity === 'critical') {
+          void diagnostics.maybeAutoUpload(
+            preview.findings.some((f) => f.code.startsWith('stream.'))
+              ? 'auto-stream-issue'
+              : 'auto-audio-issue',
+            diagAllowedRef.current,
+          )
+        }
+      }
+    }
+
+    const timer = window.setInterval(() => void captureSample(room), 3000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [room, connected])
 
   useEffect(() => {
     let disposed = false
@@ -1165,6 +1395,7 @@ export default memo(function Voice({
       .on(RoomEvent.ConnectionStateChanged, (state) => {
         if (disposed) return
         setConnection(state)
+        diagnostics.recordEvent('call.state', { state })
         if (state === ConnectionState.Disconnected) {
           setPanel(null)
           setPopoutId(null)
@@ -1173,14 +1404,22 @@ export default memo(function Voice({
       .on(RoomEvent.ParticipantConnected, update)
       .on(RoomEvent.ParticipantDisconnected, update)
       .on(RoomEvent.ParticipantNameChanged, update)
-      .on(RoomEvent.TrackSubscribed, (_track, pub, participant) => syncRemoteScreen(pub, participant))
+      .on(RoomEvent.TrackSubscribed, (_track, pub, participant) => {
+        if (pub.source === Track.Source.ScreenShare) {
+          diagnostics.recordEvent('stream.subscribed', { peer: participant.identity })
+        }
+        syncRemoteScreen(pub, participant)
+      })
       .on(RoomEvent.TrackUnsubscribed, update)
       .on(RoomEvent.TrackPublished, syncRemoteScreen)
       .on(RoomEvent.TrackUnpublished, update)
       .on(RoomEvent.TrackStreamStateChanged, (pub, streamState, participant) => {
         if (disposed || pub.source !== Track.Source.ScreenShare) return
+        const paused = streamState === Track.StreamState.Paused
+        diagnostics.recordEvent(paused ? 'stream.pausedBySfu' : 'stream.resumedBySfu', {
+          peer: participant.identity,
+        })
         setPausedStreams((prev) => {
-          const paused = streamState === Track.StreamState.Paused
           if (paused) return prev.includes(participant.identity) ? prev : [...prev, participant.identity]
           return prev.includes(participant.identity) ? prev.filter((id) => id !== participant.identity) : prev
         })
@@ -1194,20 +1433,32 @@ export default memo(function Voice({
       .on(RoomEvent.AudioPlaybackStatusChanged, playback)
       .on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
         if (disposed || participant !== client.localParticipant) return
-        const snap = smartControllerRef.current!.setConnectionQuality(mapConnectionQuality(quality))
+        const mapped = mapConnectionQuality(quality)
+        const videoActive = localVideoSenders(client).length > 0
+        diagnostics.recordEvent('quality.change', { quality: mapped, videoActive })
+        const snap = smartControllerRef.current!.setConnectionQuality(mapped, Date.now(), videoActive)
         applySmartRef.current(client, snap)
       })
       .on(RoomEvent.Reconnecting, () => {
         if (disposed) return
+        diagnostics.recordEvent('call.reconnecting')
         const snap = smartControllerRef.current!.onReconnect()
         applySmartRef.current(client, snap)
       })
       .on(RoomEvent.Reconnected, () => {
         if (disposed) return
+        diagnostics.recordEvent('call.reconnected')
         const snap = smartControllerRef.current!.onReconnect()
         applySmartRef.current(client, snap)
       })
     smartControllerRef.current!.reset()
+    lastSmartTierRef.current = bitRate.current
+    lastSmartYieldRef.current = 'none'
+    diagnostics.startCall({
+      audioBitrate: bitRate.current,
+      turnActive: !!turn,
+      route: turn ? 'turn:' + turn.host : url,
+    })
     setSmartAudio(null)
     publishSmartAudioState(null)
     setConnection(ConnectionState.Connecting)
@@ -1253,6 +1504,7 @@ export default memo(function Voice({
         }
       } catch (e) {
         if (!disposed) {
+          diagnostics.recordEvent('call.error', { message: message(e) })
           setConnection(ConnectionState.Disconnected)
           setProblem('Could not join voice. ' + message(e))
           onRouteFailure?.()
@@ -1262,6 +1514,8 @@ export default memo(function Voice({
     return () => {
       disposed = true
       clearTimeout(start)
+      diagnostics.endCall()
+      void diagnostics.maybeAutoUpload('auto-call-end', diagAllowedRef.current)
       void videoYieldRef.current?.restoreAll().catch(() => {})
       publishSmartAudioState(null)
       void client.dispose().finally(() => audioContext.close())
@@ -1555,6 +1809,7 @@ export default memo(function Voice({
       )
       if (!pub?.videoTrack) throw new Error('No video received. Refresh the picker and try again.')
       const screen = pub.videoTrack.mediaStreamTrack
+      shareOptionsRef.current = streamValues(options)
       // LiveKit requests ideal resolution only; cap captures on 1440p/4K displays so the
       // encoder never receives raw >1080p frames when 1080p60 was selected.
       const captured = typeof screen.getSettings === 'function' ? screen.getSettings() : {}
@@ -1571,6 +1826,14 @@ export default memo(function Voice({
           })
           .catch(() => {})
       }
+      const afterCap = typeof screen.getSettings === 'function' ? screen.getSettings() : captured
+      diagnostics.recordEvent('stream.start', {
+        preset: streamValues(options),
+        h264: !!h264,
+        systemAudio,
+        captured: { w: captured.width, h: captured.height, fps: captured.frameRate },
+        effective: { w: afterCap.width, h: afterCap.height, fps: afterCap.frameRate },
+      })
       const loopback = local.getTrackPublication(Track.Source.ScreenShareAudio)?.audioTrack
       // Closing a shared window ends its video. Windows loopback may keep running independently.
       if (loopback) {
@@ -1604,7 +1867,10 @@ export default memo(function Voice({
     setShareBusy(true)
     try {
       await local.setScreenShareEnabled(false)
+      shareOptionsRef.current = null
+      diagnostics.recordEvent('stream.stop')
     } catch (e) {
+      diagnostics.recordEvent('stream.error', { message: message(e) })
       setProblem('Could not stop streaming. ' + message(e))
     } finally {
       setShareBusy(false)

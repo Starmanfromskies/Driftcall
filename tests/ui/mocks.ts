@@ -262,6 +262,17 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const me = body.scope === 'server' ? (state.servers[0].members[0].look ??= {}) : state.users[0]
     for (const [k, v] of Object.entries(body)) if (!['scope', 'serverId', 'reset'].includes(k)) me[k] = v
   } else if (action === 'voice') result = { token: 'fixture-' + body.channelId }
+  else if (action === 'diagReport') {
+    const id = ((window as any).__harness.diagReports ??= []).length + 1
+    ;(window as any).__harness.diagReports.push({ id, ...body })
+    result = {
+      id,
+      createdAt: Date.now(),
+      severity: body.severity || 'healthy',
+      summary: body.summary || 'OK',
+      findings: body.findings || [],
+    }
+  }
   return new Response(JSON.stringify(result), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },

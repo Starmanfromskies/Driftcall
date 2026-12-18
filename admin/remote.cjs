@@ -132,6 +132,7 @@ function script(root, host, core, mode, sshPort = 22) {
     'server/node.mjs',
     'server/relay.mjs',
     'server/customization.mjs',
+    'server/diagnostics.mjs',
     'server/entitlements.mjs',
     'server/features.mjs',
     'server/livekit.mjs',

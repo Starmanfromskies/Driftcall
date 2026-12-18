@@ -19,9 +19,11 @@ import {
   ArrowUpRight,
   Radio,
   Check,
+  Copy,
   LockKeyhole,
   ChevronRight,
   SlidersHorizontal,
+  Stethoscope,
 } from 'lucide-react'
 import { Clearwave } from '../../src/Clearwave'
 import { RoleBadge } from '../../src/RoleBadge'
@@ -89,6 +91,20 @@ type Machine = {
     uptime: number
   }
 }
+type DiagSummary = {
+  id: number
+  userId: number
+  username?: string
+  displayName?: string
+  createdAt: number
+  version: string
+  platform: string
+  trigger: string
+  severity: 'healthy' | 'warning' | 'critical'
+  summary: string
+  findings: { code: string; severity: string; title: string; detail: string }[]
+  size?: number
+}
 type Dashboard = {
   owner: number
   legacy?: boolean
@@ -96,11 +112,12 @@ type Dashboard = {
   servers: Group[]
   nodes: Machine[]
   roles?: AppRole[]
+  diagnostics?: DiagSummary[]
   log: { id: number; at: number; actor: number; operation: string; target: string }[]
 }
 const bridge = window.panel
-const pages = ['Accounts', 'Communities', 'Servers', 'APP', 'Activity']
-const icons = [Users, Layers, Server, SlidersHorizontal, History]
+const pages = ['Accounts', 'Communities', 'Servers', 'APP', 'Diagnostics', 'Activity']
+const icons = [Users, Layers, Server, SlidersHorizontal, Stethoscope, History]
 const bytes = (v: number) =>
   v == null ? '—' : v >= 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB'
 const date = (v: number) =>
@@ -173,6 +190,8 @@ function App() {
     [notice, tell] = useState('')
   const [confirm, ask] = useState<{ title: string; body: Data; name: string }>()
   const [appFocusUser, setAppFocusUser] = useState<number>()
+  const [diagDetail, setDiagDetail] = useState<any>(null)
+  const [diagCopied, setDiagCopied] = useState(false)
   async function run(name: string, body?: Data, background = false) {
     if (busy) return
     if (!background) {
@@ -230,6 +249,7 @@ function App() {
     go(index)
     pick(0)
     setAppFocusUser(undefined)
+    setDiagDetail(null)
     search('')
     show('All')
     fail('')
@@ -870,7 +890,116 @@ function App() {
                 }}
               />
             )}
-            {page === 4 && (
+            {page === 4 && (() => {
+              const diagList = data.diagnostics ?? []
+              const selectedDiag = diagList.find((d) => d.id === chosen) ?? diagList[0]
+              async function inspectDiag(reportId: number) {
+                pick(reportId)
+                setDiagDetail(null)
+                try {
+                  const res = await bridge.run('diagReport', { reportId })
+                  setDiagDetail(res)
+                } catch (e) {
+                  fail((e as Error).message)
+                }
+              }
+              return (
+                <div className="split">
+                  <section className="list">
+                    <div className="diag-head">
+                      <span>{diagList.length} reports stored</span>
+                      {diagList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => change('diagnosticsClear', {}, 'Clear all stored diagnostic reports?')}
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
+                    {diagList.map((d) => (
+                      <button
+                        key={d.id}
+                        className={selectedDiag?.id === d.id ? 'selected' : ''}
+                        onClick={() => void inspectDiag(d.id)}
+                      >
+                        <span className={'diag-dot ' + d.severity} />
+                        <div>
+                          <b>
+                            #{d.id} · {d.displayName || d.username || 'User ' + d.userId}
+                          </b>
+                          <small>{d.summary}</small>
+                        </div>
+                        <small>{d.version}</small>
+                        <ChevronRight />
+                      </button>
+                    ))}
+                    {!diagList.length && (
+                      <p className="diag-empty">
+                        No diagnostic reports yet. Reports sent from Lucid Settings → About (or auto-reported
+                        stream/voice issues) appear here.
+                      </p>
+                    )}
+                  </section>
+                  {selectedDiag && (
+                    <section className="detail diag-detail">
+                      <div className="diag-top">
+                        <div>
+                          <h2>
+                            Report #{selectedDiag.id}{' '}
+                            <span className={'diag-badge ' + selectedDiag.severity}>{selectedDiag.severity}</span>
+                          </h2>
+                          <small>
+                            @{selectedDiag.username || selectedDiag.userId} · v{selectedDiag.version} ·{' '}
+                            {selectedDiag.platform} · {selectedDiag.trigger} ·{' '}
+                            {new Date(selectedDiag.createdAt).toLocaleString()}
+                          </small>
+                        </div>
+                        <div className="diag-btns">
+                          {diagDetail?.id !== selectedDiag.id && (
+                            <button type="button" onClick={() => void inspectDiag(selectedDiag.id)}>
+                              Load full telemetry
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="primary"
+                            onClick={async () => {
+                              const full =
+                                diagDetail?.id === selectedDiag.id
+                                  ? diagDetail
+                                  : await bridge.run('diagReport', { reportId: selectedDiag.id }).catch(() => selectedDiag)
+                              if (full) setDiagDetail(full)
+                              await navigator.clipboard?.writeText(JSON.stringify(full, null, 2)).catch(() => {})
+                              setDiagCopied(true)
+                              window.setTimeout(() => setDiagCopied(false), 1800)
+                            }}
+                          >
+                            {diagCopied ? <Check /> : <Copy />}
+                            {diagCopied ? 'Copied' : 'Copy JSON'}
+                          </button>
+                        </div>
+                      </div>
+                      <p>{selectedDiag.summary}</p>
+                      {selectedDiag.findings?.length > 0 && (
+                        <div className="diag-findings">
+                          {selectedDiag.findings.map((f, i) => (
+                            <div key={f.code + i} className={'diag-finding ' + f.severity}>
+                              <b>{f.title}</b>
+                              <span>{f.detail}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {diagDetail?.id === selectedDiag.id && (
+                        <pre className="diag-json">{JSON.stringify(diagDetail.report, null, 2)}</pre>
+                      )}
+                    </section>
+                  )}
+                </div>
+              )
+            })()}
+            {page === 5 && (
               <section className="log">
                 <h2>Recent changes</h2>
                 {data.log.map((r) => (

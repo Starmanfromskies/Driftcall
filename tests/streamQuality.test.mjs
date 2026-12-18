@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   extractStreamMetrics,
+  initialScreenBitrate,
   motionController,
   personalQuality,
   screenEncoding,
@@ -19,23 +20,29 @@ test('new profiles and the old personal default use Sharp HD, including saved au
   assert.deepEqual(streamValues({ ...previous, input: 'default' }), previous)
 })
 
-test('screen encoding respects each selected ceiling, content preference and codec availability', () => {
+test('screen encoding uses congestion-safe start bitrates, single-layer H.264 and content preference', () => {
+  assert.equal(initialScreenBitrate(sharpHD), 3_500_000)
+  assert.equal(initialScreenBitrate(streamPresets['High detail']), 4_500_000)
+  assert.equal(initialScreenBitrate(streamPresets['Data saver']), 2_500_000)
+  assert.equal(initialScreenBitrate({ height: 1080, mbps: 2 }), 2_000_000)
+
   assert.deepEqual(screenEncoding(sharpHD, true), {
     simulcast: false,
     backupCodec: false,
     videoCodec: 'h264',
-    screenShareEncoding: { maxBitrate: 16_000_000, maxFramerate: 60, priority: 'high' },
+    screenShareEncoding: { maxBitrate: 3_500_000, maxFramerate: 60, priority: 'high' },
     degradationPreference: 'maintain-resolution',
   })
   const smooth = screenEncoding(streamPresets.Smooth, true)
   assert.equal(smooth.simulcast, false)
   assert.equal(smooth.backupCodec, false)
   assert.equal(smooth.degradationPreference, 'balanced')
+  assert.equal(smooth.screenShareEncoding.maxBitrate, 3_500_000)
   const saver = screenEncoding(streamPresets['Data saver'], false)
   assert.equal(saver.backupCodec, false)
   assert.equal(saver.degradationPreference, 'balanced')
   assert.equal(saver.videoCodec, 'vp8')
-  assert.equal(saver.screenShareEncoding.maxBitrate, 4_000_000)
+  assert.equal(saver.screenShareEncoding.maxBitrate, 2_500_000)
   assert.equal(saver.screenShareEncoding.maxFramerate, 30)
 })
 
@@ -113,7 +120,7 @@ test('detail (Sharp HD 1080p60) protects against 1 FPS collapse, preserves stati
   assert.equal(history.length, 1)
   assert.equal(params.degradationPreference, 'balanced')
   assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
-  assert.equal(params.encodings[0].maxBitrate, 2_250_000)
+  assert.equal(params.encodings[0].maxBitrate, 2_125_000)
 
   // Continued 1 FPS under PLI storm steps further down to 540p (scale 2)
   await adapt(sender, { framesPerSecond: 1, qualityLimitationReason: 'bandwidth' }, 60, {
@@ -125,7 +132,7 @@ test('detail (Sharp HD 1080p60) protects against 1 FPS collapse, preserves stati
     availableKbps: 1500,
   })
   assert.equal(params.encodings[0].scaleResolutionDownBy, 2)
-  assert.equal(params.encodings[0].maxBitrate, 1_350_000)
+  assert.equal(params.encodings[0].maxBitrate, 1_275_000)
 
   // Sustained healthy recovery smoothly restores 1080p, 16 Mbps and maintain-resolution
   for (let i = 0; i < 24; i++) {
@@ -163,6 +170,52 @@ test('0 FPS stall, 30 FPS game lag in 60 FPS stream, and voiceYielded coordinati
     await adapt(sender, { framesPerSecond: 30, qualityLimitationReason: 'none' }, 30)
   }
   assert.equal(params.encodings[0].scaleResolutionDownBy, 1)
+})
+
+test('motionController ramps smoothly from safe start bitrate to user ceiling when BWE allows and handles unified voiceYield', async () => {
+  const events = []
+  const adapt = motionController({
+    targetMaxBitrate: 16_000_000,
+    onAdapt: (e) => events.push(e),
+  })
+  let params = {
+    degradationPreference: 'maintain-resolution',
+    encodings: [{ maxFramerate: 60, maxBitrate: 3_500_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'detail', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // On a 20 Mbps link, ramps smoothly upward toward the 16 Mbps ceiling
+  for (let i = 0; i < 16; i++) {
+    await adapt(sender, { framesPerSecond: 60, qualityLimitationReason: 'none' }, 60, {
+      availableKbps: 20_000,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(params.encodings[0].maxBitrate, 16_000_000)
+  assert.ok(events.some((e) => e.kind === 'rampUp'))
+
+  // Unified voiceYield lowers priority & bitrate gently and switches to balanced, then restores cleanly
+  await adapt(sender, { framesPerSecond: 58, qualityLimitationReason: 'none' }, 60, {
+    availableKbps: 10_000,
+    voiceYield: 'moderate',
+  })
+  assert.equal(params.encodings[0].priority, 'low')
+  assert.equal(params.degradationPreference, 'balanced')
+  assert.equal(params.encodings[0].maxBitrate, 10_400_000)
+
+  await adapt(sender, { framesPerSecond: 58, qualityLimitationReason: 'none' }, 60, {
+    availableKbps: 10_000,
+    voiceYield: 'none',
+  })
+  assert.equal(params.encodings[0].priority, 'high')
+  assert.equal(params.degradationPreference, 'maintain-resolution')
+  assert.equal(params.encodings[0].maxBitrate, 16_000_000)
 })
 
 test('extractStreamMetrics reads outbound FPS, capture FPS, PLI delta, packet loss and BWE', () => {

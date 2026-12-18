@@ -77,11 +77,11 @@ const STANDARD_LADDER_KBPS = [256, 192, 128, 96, 64, 48, 32, 24, 16, 12] as cons
 export const MIN_VOICE_KBPS = 12
 export const MAX_VOICE_KBPS = 256
 
-const MIN_RTT_WINDOW_SAMPLES = 30
+const MIN_RTT_WINDOW_SAMPLES = 20
 const FLAP_WINDOW_MS = 15_000
 const FLAP_DECAY_MS = 30_000
-const BASE_RECOVERY_TICKS = 5
-const MAX_RECOVERY_TICKS = 30
+const BASE_RECOVERY_TICKS = 4
+const MAX_RECOVERY_TICKS = 16
 
 function finiteNonNeg(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
@@ -199,12 +199,17 @@ export function extractAudioUploadSample(
   const sendKbps = bytesDelta !== null && dtMs >= 200 ? Math.round(((bytesDelta * 8) / dtMs) * 10) / 10 : null
 
   const fractionLost = finiteNonNeg(remoteInbound?.fractionLost)
+  // Opus DTX sends very few packets during quiet speech/pauses; a single lost packet out of <15
+  // produces a noisy 10-20% fractionLost spike that is not real congestion.
+  const lowVolumeDtxNoise = sentDelta !== null && sentDelta < 15 && (lostDelta === null || lostDelta <= 1)
   let packetLossPct: number | null = null
-  if (fractionLost !== null && fractionLost <= 1) {
+  if (lowVolumeDtxNoise) {
+    packetLossPct = lostDelta === 0 ? 0 : null
+  } else if (fractionLost !== null && fractionLost <= 1) {
     packetLossPct = Math.round(fractionLost * 1000) / 10
-  } else if (sentDelta !== null && lostDelta !== null && sentDelta + lostDelta >= 5) {
+  } else if (sentDelta !== null && lostDelta !== null && sentDelta + lostDelta >= 10) {
     packetLossPct = Math.round((lostDelta / (sentDelta + lostDelta)) * 1000) / 10
-  } else if (sentDelta !== null && sentDelta >= 10 && rtxDelta > 0) {
+  } else if (sentDelta !== null && sentDelta >= 15 && rtxDelta > 0) {
     packetLossPct = Math.min(100, Math.round((rtxDelta / sentDelta) * 1000) / 10)
   }
 
@@ -278,6 +283,10 @@ export class SmartAudioController {
   private sendKbps: number | null = null
   private prevCounters: RawAudioCounters | null = null
   private updatedAt = 0
+  private lastVideoActive = false
+  private stepDownCount = 0
+  private recoveryCount = 0
+  private triggerCounts: Record<string, number> = {}
 
   constructor(ceilingKbps = 64, enabled = true) {
     this.ceilingKbps = clampCeiling(ceilingKbps)
@@ -332,18 +341,45 @@ export class SmartAudioController {
     return this.snapshot(now)
   }
 
-  setConnectionQuality(quality: LiveKitQuality, now = Date.now()): SmartAudioSnapshot {
+  setConnectionQuality(
+    quality: LiveKitQuality,
+    now = Date.now(),
+    videoActive = this.lastVideoActive,
+  ): SmartAudioSnapshot {
     this.livekitQuality = quality
+    this.lastVideoActive = videoActive
     if (!this.enabled) return this.snapshot(now)
     if (quality === 'lost') {
       this.health = 'critical'
       this.applySevereDrop('Reconnecting', now)
     } else if (quality === 'poor') {
-      if (this.health !== 'critical') this.health = 'poor'
-      this.stepDown(2, 'Poor connection', now, 'moderate')
+      // LiveKit scores ConnectionQuality across all tracks, including high-bitrate screen shares.
+      // When video is active, do not drop voice or choke video unless audio metrics confirm congestion.
+      const audioDistressed =
+        this.ewmaLossPct >= 3.5 || this.ewmaJitterMs >= 45 || this.currentQueuingDelay() >= 120
+      if (!videoActive || audioDistressed) {
+        if (this.health !== 'critical') this.health = 'poor'
+        if (this.tierIndex === 0 || audioDistressed) {
+          this.stepDown(
+            audioDistressed ? 2 : 1,
+            'Poor connection',
+            now,
+            audioDistressed ? 'moderate' : 'none',
+          )
+        }
+      }
     }
     this.updatedAt = now
     return this.snapshot(now)
+  }
+
+  getTelemetry() {
+    return {
+      stepDownCount: this.stepDownCount,
+      recoveryCount: this.recoveryCount,
+      triggerCounts: { ...this.triggerCounts },
+      livekitQuality: this.livekitQuality,
+    }
   }
 
   /**
@@ -401,6 +437,10 @@ export class SmartAudioController {
     this.sendKbps = null
     this.prevCounters = null
     this.updatedAt = now
+    this.lastVideoActive = false
+    this.stepDownCount = 0
+    this.recoveryCount = 0
+    this.triggerCounts = {}
     return this.snapshot(now)
   }
 
@@ -418,18 +458,19 @@ export class SmartAudioController {
   ingest(sample: AudioUploadSample, opts?: { videoActive?: boolean; now?: number }): SmartAudioSnapshot {
     const now = opts?.now ?? sample.timestamp ?? Date.now()
     const videoActive = !!opts?.videoActive
+    this.lastVideoActive = videoActive
     this.updatedAt = now
 
     if (sample.availableKbps !== null) this.availableKbps = sample.availableKbps
     if (sample.sendKbps !== null) this.sendKbps = sample.sendKbps
 
-    // Update asymmetric EWMA for loss (fast attack, smooth decay)
+    // Update asymmetric EWMA for loss (responsive without reacting to single-packet glitches)
     if (sample.packetLossPct !== null) {
-      const alpha = sample.packetLossPct > this.ewmaLossPct ? 0.45 : 0.25
+      const alpha = sample.packetLossPct > this.ewmaLossPct ? 0.38 : 0.28
       this.ewmaLossPct = this.ewmaLossPct * (1 - alpha) + sample.packetLossPct * alpha
     } else {
       // Gently decay stale loss toward 0 if no loss report arrives during clean silence
-      this.ewmaLossPct *= 0.85
+      this.ewmaLossPct *= 0.82
     }
 
     // Update RTT baseline window, EWMA, and delay-gradient slope (bufferbloat detector)
@@ -437,15 +478,15 @@ export class SmartAudioController {
       if (this.ewmaRttMs === null) {
         this.ewmaRttMs = sample.rttMs
       } else {
-        const alpha = sample.rttMs > this.ewmaRttMs ? 0.45 : 0.2
+        const alpha = sample.rttMs > this.ewmaRttMs ? 0.35 : 0.22
         this.ewmaRttMs = this.ewmaRttMs * (1 - alpha) + sample.rttMs * alpha
       }
       this.rttWindow.push(sample.rttMs)
       if (this.rttWindow.length > MIN_RTT_WINDOW_SAMPLES) this.rttWindow.shift()
 
-      if (this.lastRttMs !== null && sample.rttMs - this.lastRttMs >= 15) {
+      if (this.lastRttMs !== null && sample.rttMs - this.lastRttMs >= 25) {
         this.risingRttStreak += 1
-      } else if (this.lastRttMs !== null && sample.rttMs <= this.lastRttMs + 5) {
+      } else if (this.lastRttMs !== null && sample.rttMs <= this.lastRttMs + 10) {
         this.risingRttStreak = 0
       }
       this.lastRttMs = sample.rttMs
@@ -453,10 +494,10 @@ export class SmartAudioController {
 
     // Update jitter EWMA
     if (sample.jitterMs !== null) {
-      const alpha = sample.jitterMs > this.ewmaJitterMs ? 0.35 : 0.22
+      const alpha = sample.jitterMs > this.ewmaJitterMs ? 0.32 : 0.25
       this.ewmaJitterMs = this.ewmaJitterMs * (1 - alpha) + sample.jitterMs * alpha
     } else {
-      this.ewmaJitterMs *= 0.9
+      this.ewmaJitterMs *= 0.88
     }
 
     this.stallStreak = sample.stalled ? this.stallStreak + 1 : 0
@@ -466,21 +507,22 @@ export class SmartAudioController {
       this.ewmaRttMs !== null && minRttMs !== null ? Math.max(0, Math.round(this.ewmaRttMs - minRttMs)) : 0
     const instantLoss = sample.packetLossPct ?? 0
 
-    // Evaluate multi-signal severity (0 = healthy/deadband, 1 = fair/warn, 2 = poor, 3 = critical)
+    // Evaluate multi-signal severity (0 = healthy/deadband, 1 = fair/warn, 2 = poor, 3 = critical).
+    // Constant baseline RTT (e.g. 200-350 ms on international/relay routes) is physical distance,
+    // not upload congestion — only queuing spikes above baseline, loss, jitter, stalls or severe
+    // bandwidth starvation trigger bitrate reduction.
     let severity: 0 | 1 | 2 | 3 = 0
     let trigger: SmartAudioReason = null
 
+    const audioCongested = queuingDelayMs >= 100 || this.ewmaLossPct >= 3.0 || this.ewmaJitterMs >= 40
+
     const bandwidthStarvedCritical =
       sample.availableKbps !== null &&
-      ((videoActive && sample.availableKbps < 120) ||
-        (sample.availableKbps < 24 &&
-          (queuingDelayMs >= 60 || this.ewmaLossPct >= 2 || this.ewmaJitterMs >= 25)))
+      ((videoActive && sample.availableKbps < 90 && audioCongested) ||
+        (sample.availableKbps < 24 && audioCongested))
 
     const bandwidthStarvedPoor =
-      sample.availableKbps !== null &&
-      ((videoActive && sample.availableKbps < this.targetKbps + 80) ||
-        (sample.availableKbps < this.targetKbps * 0.85 &&
-          (queuingDelayMs >= 45 || this.ewmaLossPct >= 1.5 || this.ewmaJitterMs >= 20)))
+      sample.availableKbps !== null && sample.availableKbps < this.targetKbps * 0.85 && audioCongested
 
     if (this.livekitQuality === 'lost') {
       severity = 3
@@ -488,73 +530,69 @@ export class SmartAudioController {
     } else if (this.stallStreak >= 2) {
       severity = 3
       trigger = 'Upload stall'
-    } else if (instantLoss >= 14 || this.ewmaLossPct >= 12) {
+    } else if (this.ewmaLossPct >= 15 || (instantLoss >= 20 && this.ewmaLossPct >= 10)) {
       severity = 3
       trigger = 'Packet loss'
-    } else if (queuingDelayMs >= 260) {
+    } else if (queuingDelayMs >= 400) {
       severity = 3
       trigger = 'Bufferbloat'
-    } else if (this.ewmaRttMs !== null && this.ewmaRttMs >= 550) {
+    } else if (this.ewmaRttMs !== null && this.ewmaRttMs >= 1200) {
       severity = 3
       trigger = 'High latency'
-    } else if (this.ewmaJitterMs >= 80) {
+    } else if (this.ewmaJitterMs >= 140) {
       severity = 3
       trigger = 'Jitter'
     } else if (bandwidthStarvedCritical) {
       severity = 3
       trigger = 'Low bandwidth'
-    } else if (this.livekitQuality === 'poor') {
-      severity = 2
-      trigger = 'Poor connection'
-    } else if (instantLoss >= 6 || this.ewmaLossPct >= 5) {
+    } else if (this.ewmaLossPct >= 7.5 || (instantLoss >= 10 && this.ewmaLossPct >= 5)) {
       severity = 2
       trigger = 'Packet loss'
-    } else if (queuingDelayMs >= 140) {
+    } else if (queuingDelayMs >= 240) {
       severity = 2
       trigger = 'Bufferbloat'
-    } else if (this.ewmaRttMs !== null && this.ewmaRttMs >= 340) {
+    } else if (this.ewmaRttMs !== null && this.ewmaRttMs >= 900) {
       severity = 2
       trigger = 'High latency'
-    } else if (this.ewmaJitterMs >= 45) {
+    } else if (this.ewmaJitterMs >= 80) {
       severity = 2
       trigger = 'Jitter'
     } else if (bandwidthStarvedPoor) {
       severity = 2
       trigger = 'Low bandwidth'
-    } else if (instantLoss >= 2.5 || this.ewmaLossPct >= 2) {
+    } else if (this.livekitQuality === 'poor' && audioCongested) {
+      severity = 2
+      trigger = 'Poor connection'
+    } else if (this.ewmaLossPct >= 3.5 || (instantLoss >= 5 && this.ewmaLossPct >= 2.5)) {
       severity = 1
       trigger = 'Packet loss'
-    } else if (queuingDelayMs >= 75 || this.risingRttStreak >= 3) {
+    } else if (queuingDelayMs >= 135 || (queuingDelayMs >= 105 && this.risingRttStreak >= 3)) {
       severity = 1
       trigger = 'Bufferbloat'
-    } else if (this.ewmaRttMs !== null && this.ewmaRttMs >= 220) {
+    } else if (this.ewmaRttMs !== null && this.ewmaRttMs >= 650) {
       severity = 1
       trigger = 'High latency'
-    } else if (this.ewmaJitterMs >= 25) {
+    } else if (this.ewmaJitterMs >= 45) {
       severity = 1
       trigger = 'Jitter'
+    } else if (this.livekitQuality === 'poor' && !videoActive && this.tierIndex === 0) {
+      severity = 1
+      trigger = 'Poor connection'
     }
 
     const strictlyClean =
       severity === 0 &&
-      instantLoss < 1.2 &&
-      this.ewmaLossPct < 1.2 &&
-      queuingDelayMs < 45 &&
-      this.ewmaJitterMs < 18 &&
-      (this.ewmaRttMs === null || this.ewmaRttMs < 190 || queuingDelayMs < 20) &&
-      this.livekitQuality !== 'poor' &&
-      this.livekitQuality !== 'lost'
+      instantLoss < 2.5 &&
+      this.ewmaLossPct < 2.2 &&
+      queuingDelayMs < 80 &&
+      this.ewmaJitterMs < 35 &&
+      this.livekitQuality !== 'lost' &&
+      (this.livekitQuality !== 'poor' || (videoActive && !audioCongested))
 
     if (severity === 3) this.health = 'critical'
     else if (severity === 2) this.health = 'poor'
     else if (severity === 1) this.health = 'fair'
-    else if (
-      strictlyClean &&
-      this.ewmaLossPct < 0.5 &&
-      queuingDelayMs < 25 &&
-      this.ewmaJitterMs < 10 &&
-      (this.ewmaRttMs === null || this.ewmaRttMs < 130)
-    ) {
+    else if (strictlyClean && this.ewmaLossPct < 0.8 && queuingDelayMs < 35 && this.ewmaJitterMs < 18) {
       this.health = 'excellent'
     } else {
       this.health = 'good'
@@ -570,15 +608,27 @@ export class SmartAudioController {
       this.poorTicks = 0
       this.fairTicks = 0
       this.healthyTicks = 0
-      this.applySevereDrop(trigger ?? 'Packet loss', now)
+      const immediate =
+        this.livekitQuality === 'lost' ||
+        this.stallStreak >= 2 ||
+        this.ewmaLossPct >= 15 ||
+        this.criticalTicks >= 2
+      if (immediate) {
+        this.applySevereDrop(trigger ?? 'Packet loss', now)
+      } else {
+        this.reason = trigger
+      }
     } else if (severity === 2) {
       const escalated = this.fairTicks > 0
       this.criticalTicks = 0
       this.poorTicks += 1
       this.fairTicks = 0
       this.healthyTicks = 0
-      if (this.poorTicks >= 2 || escalated || instantLoss >= 8 || this.livekitQuality === 'poor') {
-        this.stepDown(2, trigger ?? 'Poor connection', now, 'moderate')
+      if (this.poorTicks >= 2 || escalated) {
+        // Yield competing video only when actual voice audio upload is distressed.
+        const shouldYield =
+          this.ewmaLossPct >= 6 || queuingDelayMs >= 200 || this.ewmaJitterMs >= 75 || bandwidthStarvedPoor
+        this.stepDown(2, trigger ?? 'Poor connection', now, shouldYield ? 'moderate' : 'none')
         this.poorTicks = 0
       } else {
         this.reason = trigger
@@ -588,7 +638,7 @@ export class SmartAudioController {
       this.poorTicks = 0
       this.fairTicks += 1
       this.healthyTicks = 0
-      if (this.fairTicks >= 2) {
+      if (this.fairTicks >= 3) {
         this.stepDown(1, trigger ?? 'Bufferbloat', now, 'none')
         this.fairTicks = 0
       } else if (this.tierIndex === 0) {
@@ -614,9 +664,9 @@ export class SmartAudioController {
       } else {
         this.healthyTicks += 1
         // Smoothly release competing video yield as soon as voice upload stabilizes
-        if (this.videoYield === 'severe' && this.healthyTicks >= 2) {
+        if (this.videoYield === 'severe' && this.healthyTicks >= 1) {
           this.videoYield = 'moderate'
-        } else if (this.videoYield === 'moderate' && this.healthyTicks >= 4) {
+        } else if (this.videoYield === 'moderate' && this.healthyTicks >= 2) {
           this.videoYield = 'none'
         }
 
@@ -626,6 +676,7 @@ export class SmartAudioController {
           const required = Math.min(MAX_RECOVERY_TICKS, BASE_RECOVERY_TICKS * (1 << penalty))
           if (this.healthyTicks >= required) {
             this.tierIndex = nextTier
+            this.recoveryCount += 1
             this.lastUpgrade = { tierIndex: nextTier, atMs: now }
             this.healthyTicks = 0
             this.stableSinceMs = now
@@ -655,12 +706,20 @@ export class SmartAudioController {
   }
 
   private currentMinRtt(): number | null {
-    if (!this.rttWindow.length) return null
-    let min = this.rttWindow[0]
-    for (let i = 1; i < this.rttWindow.length; i++) {
-      if (this.rttWindow[i] < min) min = this.rttWindow[i]
-    }
-    return min
+    const len = this.rttWindow.length
+    if (!len) return null
+    if (len < 5) return Math.min(...this.rttWindow)
+    // Use the 15th percentile instead of absolute min so a single lucky fast packet
+    // never produces phantom bufferbloat queuing delay for the whole window.
+    const sorted = [...this.rttWindow].sort((a, b) => a - b)
+    return sorted[Math.floor(len * 0.15)]
+  }
+
+  private currentQueuingDelay(): number {
+    const minRttMs = this.currentMinRtt()
+    return this.ewmaRttMs !== null && minRttMs !== null
+      ? Math.max(0, Math.round(this.ewmaRttMs - minRttMs))
+      : 0
   }
 
   private findTierAtMost(kbps: number): number {
@@ -688,14 +747,18 @@ export class SmartAudioController {
     if (steps >= 2 && this.ladder[nextTier] > 32) {
       nextTier = Math.max(nextTier, this.findTierAtMost(32))
     }
-    if (nextTier > prevTier) this.recordPotentialFlap(prevTier, now)
+    if (nextTier > prevTier) {
+      this.recordPotentialFlap(prevTier, now)
+      this.stepDownCount += 1
+      if (reason) this.triggerCounts[reason] = (this.triggerCounts[reason] ?? 0) + 1
+    }
     this.tierIndex = nextTier
     this.reason = reason
     this.adaptivePtime = this.tierIndex > 0 && (this.targetKbps <= 32 || steps >= 2)
     if (yieldLevel === 'severe' || (yieldLevel === 'moderate' && this.videoYield === 'none')) {
       this.videoYield = yieldLevel
     }
-    this.holdDownTicks = Math.max(this.holdDownTicks, steps >= 2 ? 5 : 4)
+    this.holdDownTicks = Math.max(this.holdDownTicks, steps >= 2 ? 4 : 3)
   }
 
   private applySevereDrop(reason: SmartAudioReason, now: number) {
@@ -706,12 +769,16 @@ export class SmartAudioController {
     if (this.tierIndex >= resilientIdx && this.criticalTicks >= 2) {
       nextTier = this.ladder.length - 1
     }
-    if (nextTier > prevTier) this.recordPotentialFlap(prevTier, now)
+    if (nextTier > prevTier) {
+      this.recordPotentialFlap(prevTier, now)
+      this.stepDownCount += 1
+      if (reason) this.triggerCounts[reason] = (this.triggerCounts[reason] ?? 0) + 1
+    }
     this.tierIndex = nextTier
     this.reason = reason
     this.adaptivePtime = true
     this.videoYield = 'severe'
-    this.holdDownTicks = 6
+    this.holdDownTicks = 4
   }
 
   snapshot(now = this.updatedAt || Date.now()): SmartAudioSnapshot {
@@ -806,9 +873,9 @@ export class VideoYieldController {
       params.encodings.forEach((enc, idx) => {
         const orig = originals[idx]?.maxBitrate
         if (level === 'severe') {
-          enc.maxBitrate = orig ? Math.max(180_000, Math.min(600_000, Math.round(orig * 0.25))) : 500_000
+          enc.maxBitrate = orig ? Math.max(400_000, Math.min(1_200_000, Math.round(orig * 0.4))) : 800_000
         } else {
-          enc.maxBitrate = orig ? Math.max(250_000, Math.round(orig * 0.5)) : 1_200_000
+          enc.maxBitrate = orig ? Math.max(500_000, Math.round(orig * 0.65)) : 1_500_000
         }
         enc.priority = targetPriority
         ;(enc as RTCRtpEncodingParameters & { networkPriority?: RTCPriorityType }).networkPriority =

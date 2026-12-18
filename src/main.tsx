@@ -12,6 +12,7 @@ import './app.css'
 import './settings.css'
 import { applyTextScale } from './scale'
 import { api, setToken } from './api'
+import { diagnostics } from './diagnostics'
 import {
   checkForUpdates,
   installEndsCall,
@@ -25,6 +26,7 @@ import {
 import Workspace from './Workspace'
 import { Launch, useLaunchReady } from './Launch'
 const bridge = window.drift
+diagnostics.setUploader((report) => api('diagReport', report))
 function Art() {
   return (
     <section className="art">
@@ -257,11 +259,15 @@ function TitleUpdate() {
 function RouteStatus() {
   const [path, setPath] = useState<LucidRoute>()
   useEffect(() => {
+    const apply = (value: LucidRoute) => {
+      setPath(value)
+      diagnostics.setRoute(value)
+    }
     void bridge
       .route?.()
-      .then(setPath)
+      .then(apply)
       .catch(() => {})
-    return bridge.onRoute?.(setPath)
+    return bridge.onRoute?.(apply)
   }, [])
   if (!path?.via || !path.reachable) return null
   return (
@@ -299,6 +305,7 @@ export function App() {
         session(info.token)
         setVersion(info.version)
         setAppVersion(info.version)
+        diagnostics.setVersion(info.version)
         void checkForUpdates(false)
       },
       () => setInitFailed(true),

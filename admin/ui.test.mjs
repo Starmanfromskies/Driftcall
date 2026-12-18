@@ -82,6 +82,28 @@ try {
         { id: 1, name: 'Frankfurt', host: 'media.example.org', enabled: 1, online: true, stats, calls: 2 },
       ],
       roles,
+      diagnostics: [
+        {
+          id: 7,
+          userId: 2,
+          username: 'nika',
+          displayName: 'Nika',
+          createdAt: Date.now(),
+          version: '1.0.35',
+          platform: 'win32',
+          trigger: 'auto-stream-issue',
+          severity: 'warning',
+          summary: 'Screen share dropped below 15 FPS',
+          findings: [
+            {
+              code: 'stream.low_fps',
+              severity: 'warning',
+              title: 'Screen share dropped below 15 FPS',
+              detail: 'Avg 11 FPS — bandwidth-limited.',
+            },
+          ],
+        },
+      ],
       log: [],
     }
     let report,
@@ -93,6 +115,12 @@ try {
       run: async (name, body) => {
         if (name === 'info') return { version: '1.0.0', core: 'core.example.org' }
         if (name === 'check') return null
+        if (name === 'diagReport') {
+          return {
+            ...dashboard.diagnostics[0],
+            report: { version: '1.0.35', metrics: { outAvgFps: 11, avgRttMs: 230 } },
+          }
+        }
         if (name === 'createKey') return { filename: 'test_key', publicKey: 'ssh-ed25519 TEST-ONLY' }
         if (name === 'remote') {
           report('Checking the SSH host fingerprint')
@@ -216,6 +244,10 @@ try {
   await page.getByRole('tab', { name: /Per-User Access/ }).click()
   await page.getByLabel('Assigned role').selectOption('pro')
   await shot('app-users')
+  await button('Diagnostics').click()
+  await page.getByText('Screen share dropped below 15 FPS').first().waitFor()
+  await button('Load full telemetry').click()
+  await page.locator('.diag-json').waitFor()
   await button('Activity').click()
   await page.getByText('Recent changes').waitFor()
   assert.deepEqual(errors, [])

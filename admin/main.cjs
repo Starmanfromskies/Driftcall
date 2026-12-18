@@ -200,6 +200,8 @@ async function action(name, b) {
       progress(
         b.mode === 'gateway' ? 'Media relay upgraded and verified.' : 'Signed update uploaded and verified',
       )
+  } else if (name === 'diagReport') {
+    return admin({ op: 'diagnosticsGet', reportId: b?.reportId })
   } else if (name === 'manage' && b.op !== 'nodeAdd') {
     await admin(b)
     if (b.op === 'logout' && b.userId === b.self) {
