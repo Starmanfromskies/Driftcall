@@ -71,6 +71,87 @@ On Windows x64, `npm run release:windows` builds the complete installer and bloc
 - From 1.0.7 the client starts the downloaded updater with a visible window, so the compact updater's prompts and the NSIS progress appear on screen. Earlier clients started it hidden.
 - The Windows build sets Electron fuses through `build.electronFuses` in package.json. `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect` have no effect on the installed app, and Electron loads only the bundled app.asar after checking its embedded integrity hash. Check a build with `npx @electron/fuses read --app <win-unpacked>/Lucid.exe`. Debug with `npm run dev`, which uses the unmodified Electron from node_modules.
 
+## Lucid web
+
+From 1.0.34 every Lucid update includes a web version. It runs the same React client as the desktop app in Chrome, Edge or Firefox.
+
+### How it works
+
+- `npm run build:web` runs the type check and `vite build --mode web`. The output in `dist-web/` contains the page, `favicon.png` and `version.json` with the package.json version. In this mode the Content Security Policy allows connections to the page's own origin only.
+- [src/webBridge.ts](../src/webBridge.ts) replaces the Electron preload bridge in the browser. It stores the session token in the browser's localStorage, saves files with the browser's download or save dialog, uses the browser picker for screen sharing and shows system notifications only while the tab is unfocused. The desktop bundle does not include it.
+- [web/server.mjs](../web/server.mjs) is the web gateway. It serves `dist-web/` and forwards `/api/*`, `/ws`, `/health`, `/routes` and LiveKit `/rtc` signalling to the core over TLS. It checks the exact certificate fingerprint in `desktop/host.json`. `/media/<host>/rtc` reaches a media gateway listed in the core's `/routes`, checked against that gateway's certificate. WebRTC media flows directly between the browser and LiveKit or the TURN relay, as it does on the desktop. Browsers cannot pin the self-signed core certificate themselves, so they never connect to the core directly.
+- The gateway has no accounts, tokens or database. It streams uploads and downloads without buffering them.
+- Updates: the page compares its built version with `/version.json` when it opens and from **Settings → About → Check for updates**. When the gateway serves a newer build, the title bar shows **Reload for <version>**.
+
+Not available in the browser: the tray, startup options, game activity detection, the Tenor browser, window controls, the system-audio mixer of the desktop picker and installers. Chrome and Edge can share tab or system audio from their own picker. Firefox and Safari share video only.
+
+### Local preview
+
+```powershell
+npm.cmd ci
+npm.cmd run web
+```
+
+Open http://localhost:4380. The gateway listens on 127.0.0.1 only. Browsers allow the microphone and camera on `localhost` without HTTPS. To run the built version without rebuilding, use `npm.cmd run serve:web`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT`, `HOST` | `4380`, `127.0.0.1` | Listen address. |
+| `TLS_CERT`, `TLS_KEY` | unset | Serve HTTPS directly from the gateway. |
+| `LUCID_WEB_ROOT` | `dist-web/` | Folder with the web build. |
+| `LUCID_HOST_DIR` | `desktop/` | Folder with `host.json` and `server.crt`. An optional `port` in that `host.json` points at a core on another port for local tests. |
+
+### Release package
+
+`npm.cmd run package:web` builds the web version and starts the staged gateway on a free loopback port. The page and `/version.json` must match the package.json version. The script then writes `release/web/Lucid-Web-<version>.zip` and `Lucid-Web-<version>.zip.sha256`. Attach both to the GitHub release of the same version. The archive contains `dist-web/`, `web/server.mjs`, `desktop/host.json` and `desktop/server.crt` (public material only).
+
+### Deploy to a web host
+
+No public web host is configured yet. When one is chosen, run the gateway on Node 24 under its own unprivileged account and put a TLS proxy in front, because browsers allow microphones only on secure origins. Example with placeholders:
+
+```sh
+sudo useradd --system --home /opt/lucid-web --shell /usr/sbin/nologin lucid-web
+sudo mkdir -p /opt/lucid-web && cd /opt/lucid-web
+sudo unzip /tmp/Lucid-Web-<version>.zip && sudo ln -sfn lucid-web-<version> current
+sudo tee /etc/systemd/system/lucid-web.service >/dev/null <<'UNIT'
+[Unit]
+Description=Lucid web gateway
+After=network-online.target
+
+[Service]
+User=lucid-web
+WorkingDirectory=/opt/lucid-web/current
+ExecStart=/usr/bin/node web/server.mjs
+Environment=HOST=127.0.0.1 PORT=4380
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload && sudo systemctl enable --now lucid-web
+```
+
+Point the HTTPS site `<web-domain>` at `http://127.0.0.1:4380` and pass WebSocket upgrades through (`proxy_http_version 1.1`, `Upgrade` and `Connection` headers in nginx). Long uploads need a request body limit of at least 1 GB and a two-hour timeout. Check `https://<web-domain>/version.json` and `https://<web-domain>/health` after each deployment.
+
+Every web user reaches the core from the gateway's address. The core's sign-in limit of 30 attempts per minute per address therefore applies to all web users together. Before a large public rollout, run the gateway on the core host or teach the core to trust a forwarded client address from it.
+
+### Maintenance and rollback
+
+- Each release replaces `current` with the new folder and restarts `lucid-web`. Open tabs see **Reload for <version>** the next time they check.
+- To roll back, point `current` at the previous folder and restart the service. Pages that already loaded the newer build keep running until they reload. The core needs no change.
+- If `desktop/host.json` or the core certificate changes, publish a new web package with the desktop release. The gateway refuses any other certificate.
+
+### Validation (Lucid 1.0.33 code, December 19, 2026)
+
+Measured on the Windows development PC:
+
+- `npm.cmd run typecheck`, `npm.cmd test` (111 tests: 110 passed, the optional 1 GB transfer skipped) and `npm.cmd run test:ui` passed. [tests/web.test.mjs](../tests/web.test.mjs) checks static files, hidden paths, header forwarding, the pinned socket tunnel and refusal of a wrong pin.
+- Against the production core through http://localhost:4380: `/health` returned `{"ok":true}`, `/ws` opened, `/routes` listed the media gateways, and LiveKit `/rtc/v1/validate` on the core and on a media gateway returned the expected 401 without a token. An unsigned `/api/state` returned 401.
+- Against a disposable local core with generated test accounts: sign-in, message history, sending a message, session restore after reload, a 24-byte attachment save, a 9 MiB upload and streamed download with progress, Settings → About and the reload update prompt all worked.
+- Not yet verified: a full voice call, camera and screen sharing through production LiveKit from the browser, Firefox and Safari, and a deployment behind a public HTTPS domain.
+
 ## Publishing account
 
 ### Restricted publisher on Windows

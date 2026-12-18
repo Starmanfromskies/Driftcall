@@ -75,7 +75,9 @@ export type SettingsPageProps = {
 }
 
 const linux = window.drift?.platform === 'linux'
-const platformName = linux ? 'Linux' : 'Windows'
+// The browser build has no tray, startup entry, game detection or installer.
+const web = window.drift?.platform === 'web'
+const platformName = web ? 'Web' : linux ? 'Linux' : 'Windows'
 type Entry = { id: SettingsSection; label: string; icon: LucideIcon; blurb: string }
 const groups: { title: string; items: Entry[] }[] = [
   {
@@ -126,9 +128,18 @@ const groups: { title: string; items: Entry[] }[] = [
     ],
   },
   {
-    title: 'Desktop',
+    title: web ? 'Web' : 'Desktop',
     items: [
-      { id: 'app', label: platformName, icon: AppWindow, blurb: 'How Lucid starts and closes on this PC.' },
+      ...(web
+        ? []
+        : [
+            {
+              id: 'app',
+              label: platformName,
+              icon: AppWindow,
+              blurb: 'How Lucid starts and closes on this PC.',
+            } as Entry,
+          ]),
       { id: 'about', label: 'About', icon: Info, blurb: 'Version, updates and release notes.' },
     ],
   },
@@ -267,9 +278,11 @@ export default function SettingsPage(props: SettingsPageProps) {
           {section === 'profile' && <ProfileSection me={me} onEditProfile={props.onEditProfile} />}
           {section === 'privacy' && (
             <>
-              <FeatureGuard feature="app.gameActivity" label="Game activity status">
-                <GameSettings id={me.id} current={me.game?.name} />
-              </FeatureGuard>
+              {!web && (
+                <FeatureGuard feature="app.gameActivity" label="Game activity status">
+                  <GameSettings id={me.id} current={me.game?.name} />
+                </FeatureGuard>
+              )}
               <PrivacySection state={state} refresh={props.refresh} />
             </>
           )}
@@ -277,7 +290,7 @@ export default function SettingsPage(props: SettingsPageProps) {
           {section === 'voice' && <VoiceSection />}
           {section === 'notifications' && <NotificationsSection state={state} me={me} />}
           {section === 'keybinds' && <KeybindsSection />}
-          {section === 'app' && <DesktopSection />}
+          {section === 'app' && !web && <DesktopSection />}
           {section === 'about' && <AboutSection />}
         </div>
       </div>
@@ -1162,7 +1175,7 @@ function AboutSection() {
             Lucid <span className="beta-badge">Beta</span>
           </b>
           <small>
-            {version ? 'Version ' + version + ' Beta' : 'Beta'} · {platformName} x64
+            {version ? 'Version ' + version + ' Beta' : 'Beta'} · {web ? 'Web' : platformName + ' x64'}
           </small>
         </div>
       </section>
@@ -1170,7 +1183,11 @@ function AboutSection() {
         {available ? (
           <Row
             title={'Lucid ' + available.version + ' is ready'}
-            detail={megabytes(available.size) + ' download. Installing restarts Lucid.'}
+            detail={
+              web
+                ? 'Reloading this page loads the new version.'
+                : megabytes(available.size) + ' download. Installing restarts Lucid.'
+            }
           >
             <button
               type="button"
@@ -1179,7 +1196,7 @@ function AboutSection() {
               onClick={() => (installEndsCall() ? setConfirming(true) : void installUpdate())}
             >
               <Download size={15} />
-              {downloading ? 'Installing… ' + progress + '%' : 'Install and restart'}
+              {downloading ? 'Installing… ' + progress + '%' : web ? 'Reload now' : 'Install and restart'}
             </button>
           </Row>
         ) : (
@@ -1192,9 +1209,11 @@ function AboutSection() {
                   : 'Get the latest version'
             }
             detail={
-              linux
-                ? 'Lucid verifies Linux packages before installation. Debian may ask for authorization.'
-                : 'Lucid looks for signed updates each time it starts.'
+              web
+                ? 'The web version checks for a newer release each time this page opens.'
+                : linux
+                  ? 'Lucid verifies Linux packages before installation. Debian may ask for authorization.'
+                  : 'Lucid looks for signed updates each time it starts.'
             }
           >
             <button type="button" className="st-button" disabled={checking} onClick={() => checkForUpdates()}>
@@ -1218,9 +1237,13 @@ function AboutSection() {
         {confirming && available && (
           <div className="st-confirm" role="group" aria-label="Confirm update">
             <p>
-              {inCall
-                ? 'You are in a call. Installing restarts Lucid, which ends the call.'
-                : 'Installing restarts Lucid.'}
+              {web
+                ? inCall
+                  ? 'You are in a call. Reloading the page ends the call.'
+                  : 'Lucid reloads this page.'
+                : inCall
+                  ? 'You are in a call. Installing restarts Lucid, which ends the call.'
+                  : 'Installing restarts Lucid.'}
             </p>
             <div>
               <button type="button" ref={cancel} className="st-button" onClick={() => setConfirming(false)}>
@@ -1234,7 +1257,13 @@ function AboutSection() {
                   void installUpdate()
                 }}
               >
-                {inCall ? 'End call and install' : 'Install and restart'}
+                {web
+                  ? inCall
+                    ? 'End call and reload'
+                    : 'Reload now'
+                  : inCall
+                    ? 'End call and install'
+                    : 'Install and restart'}
               </button>
             </div>
           </div>

@@ -14,6 +14,29 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.34',
+    date: '2026-12-19',
+    title: 'Lucid on the Web',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Lucid now has a web version that runs the same chats, voice rooms, streams and settings in Chrome, Edge or Firefox. From this release, every Lucid update ships for Windows, Linux and the web together.',
+      },
+      {
+        kind: 'new',
+        text: 'The web version keeps you signed in, streams large attachments with progress, uses the browser picker for screen sharing and shows system notifications while its tab is in the background.',
+      },
+      {
+        kind: 'improved',
+        text: 'A pinned web gateway checks the exact Lucid and media server certificates, like the desktop app, so the browser never connects to an unverified host.',
+      },
+      {
+        kind: 'improved',
+        text: 'Settings → About shows when a newer web release is available and reloads into it with one click.',
+      },
+    ],
+  },
+  {
     version: '1.0.33',
     date: '2026-12-18',
     title: 'Custom Bottom-Right Notifications for Calls, Invites & Mentions',

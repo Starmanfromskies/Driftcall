@@ -26,6 +26,7 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Clearwave and speaking indicators | [src/Clearwave.tsx](src/Clearwave.tsx), [src/wave.ts](src/wave.ts), [src/Appearance.tsx](src/Appearance.tsx), [tests/tray.test.mjs](tests/tray.test.mjs) |
 | Owner panel and call routing | [admin](admin/package.json), [APP control](admin/ui/AppControl.tsx), [owner commands](server/admin.mjs), [feature registry](server/features.mjs), [entitlements](server/entitlements.mjs), [role badges](src/RoleBadge.tsx), [feature gates](src/FeatureGate.tsx), [routing](server/fleet.mjs), [media gateway](server/node.mjs), [node discovery](desktop/network.cjs), [operations](ops/README.md#lucid-admin-and-call-servers) |
 | Installer and in-app updates | [desktop/update.cjs](desktop/update.cjs), [build/installer.nsh](build/installer.nsh), [ops/delta.cjs](ops/delta.cjs), [ops/Update.cs](ops/Update.cs), [ops/release.cjs](ops/release.cjs), [ops/publish.cjs](ops/publish.cjs), [ops/verify-update.cjs](ops/verify-update.cjs) |
+| Lucid web version | [browser bridge](src/webBridge.ts), [web gateway](web/server.mjs), [web build mode](vite.config.mjs), [web package](ops/web-package.cjs), [gateway test](tests/web.test.mjs), [operations](ops/README.md#lucid-web) |
 
 ## Mandatory Lucid Admin Synchronization (APP Feature Registry)
 
@@ -49,7 +50,7 @@ Every coding agent and developer adding, renaming, or changing **any** user-faci
 
 ### Standing release preference
 
-For completed client changes, the owner authorizes publishing the next tested version to both GitHub Releases and the signed in-app update channel by default. Do not ask the owner to choose the release destination again. Unless the owner gives different instructions, increment the patch version, validate and build on Windows, push the reviewed changes and version tag, publish the GitHub assets and the signed host update, and verify both downloads as described in [operations](ops/README.md#desktop-updates). Leave installation and restart on the owner's PC to the owner. If a server login is needed, let the owner enter credentials directly in the SSH prompt. Never request credentials in chat.
+For completed client changes, the owner authorizes publishing the next tested version to GitHub Releases, the signed in-app update channel and the Lucid web version by default. Do not ask the owner to choose the release destination again. Unless the owner gives different instructions, increment the patch version, validate and build on Windows, push the reviewed changes and version tag, publish the GitHub assets, the signed host update and the web package, and verify the downloads as described in [operations](ops/README.md#desktop-updates) and [Lucid web](ops/README.md#lucid-web). Leave installation and restart on the owner's PC to the owner. If a server login is needed, let the owner enter credentials directly in the SSH prompt. Never request credentials in chat.
 
 On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lockfile includes the dependencies used by the local server tests. The production server has its own [package lock](server/package-lock.json).
 
@@ -62,8 +63,20 @@ On Windows x64 the toolchain is Node.js 24, npm and Git for Windows. The root lo
 | `npm.cmd run dev` | Builds the renderer and starts Electron against the configured application host. |
 | `npm.cmd run build` | Produces the Windows x64 installer locally in `release/`. |
 | `node ops/verify-update.cjs` | Checks the live signed manifest against the checkout version without starting the installer. |
+| `npm.cmd run web` | Builds the web version into `dist-web/` and serves it at http://localhost:4380 through the pinned gateway. |
+| `npm.cmd run package:web` | Builds the web version and writes `release/web/Lucid-Web-<version>.zip` with its SHA-256 file. |
 
 `src/`, `desktop/`, `public/` and `build/` supply the client source and assets. Vite generates `dist/`. Packaging generates `release/`, which also holds local previews and earlier installers on the development PC. The installed application, user profiles, update signing key and live chat database have separate storage. They are unnecessary for local type checking and standard tests.
+
+## Lucid web version in every update
+
+From Lucid 1.0.34 the web version is part of every Lucid update, beside the Windows and Linux desktop packages. Apply these rules to every client release and every change to `src/`:
+
+1. **Ship it with each version.** The web build uses the same `src/` and the version in [package.json](package.json). Run `npm.cmd run package:web` after the desktop build. Attach `release/web/Lucid-Web-<version>.zip` and its `.sha256` file to the same GitHub release. When a public web host is configured, deploy the same archive there as described in [Lucid web](ops/README.md#lucid-web). Until then, record that the web package was published to GitHub only.
+2. **Preview on localhost first.** Run `npm.cmd run web` and open http://localhost:4380. Confirm the sign-in screen, `/health` and the `/ws` socket through the gateway before publishing. Never sign in with the owner's account for this check. Use the disposable local core from [tests/web.test.mjs](tests/web.test.mjs) or let the owner sign in.
+3. **Keep the bridge complete.** Every `window.drift` method added to [desktop/preload.cjs](desktop/preload.cjs) and [src/env.d.ts](src/env.d.ts) needs a browser implementation or a safe no-op in [src/webBridge.ts](src/webBridge.ts). Hide desktop-only UI (tray, startup, game detection, Tenor, window controls, installers) with `window.drift.platform === 'web'`. The desktop bundle must not contain the web bridge.
+4. **Keep the gateway pinned.** [web/server.mjs](web/server.mjs) forwards only `/api/*`, `/ws`, `/health`, `/routes` and LiveKit `/rtc` paths. It checks the exact core fingerprint from `desktop/host.json` and each media gateway certificate from `/routes`, like [desktop/network.cjs](desktop/network.cjs). Update both together when hosts, ports or certificate rules change. The gateway holds no accounts, tokens or chat data.
+5. **Test it.** `npm.cmd test` includes the gateway test. Run `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run test:ui` and `npm.cmd run package:web` before publishing a release.
 
 ## Relay routing
 

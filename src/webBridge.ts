@@ -1,0 +1,251 @@
+// Browser stand-in for the Electron preload bridge (desktop/preload.cjs).
+//
+// Only the web build (`vite build --mode web`) installs it. The desktop build drops this
+// module because `import.meta.env.MODE` is replaced at build time. The web gateway in
+// web/server.mjs serves the page and forwards /api, /ws, /rtc and media signalling to the
+// pinned Lucid hosts, so every request here stays on the page's own origin.
+//
+// Import this module first in main.tsx: other modules read window.drift while loading.
+
+type Listener<T extends unknown[]> = (...args: T) => void
+
+function channel<T extends unknown[]>() {
+  const listeners = new Set<Listener<T>>()
+  return {
+    emit: (...args: T) => listeners.forEach((listener) => listener(...args)),
+    on(listener: Listener<T>) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  }
+}
+
+const sessionKey = 'lucid.web.session'
+const version: string = import.meta.env.LUCID_VERSION
+const screenSource = { id: 'screen:browser', name: 'Choose in the browser dialog', thumbnail: '' }
+
+const transfers = channel<[number, number]>()
+const notificationActions = channel<[DesktopNotificationAction]>()
+const shown = new Map<string, Notification>()
+let latest: { version: string; size: number } | null = null
+
+function readSession() {
+  try {
+    return localStorage.getItem(sessionKey) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function safeName(name: string) {
+  return (name.split(/[\\/]/).pop() || 'download').replace(/[<>:"|?*\x00-\x1f]/g, '_')
+}
+
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const link = Object.assign(document.createElement('a'), { href: url, download: safeName(name) })
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+type SaveHandle = { createWritable(): Promise<WritableStream<Uint8Array>> }
+type SavePicker = (options: { suggestedName: string }) => Promise<SaveHandle>
+
+async function download(messageId: number, name: string, token: string) {
+  // Chromium can stream straight to disk. Other browsers collect the file in memory.
+  const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker
+  let target: WritableStream<Uint8Array> | undefined
+  if (picker) {
+    try {
+      target = await (await picker({ suggestedName: safeName(name) })).createWritable()
+    } catch (error) {
+      if ((error as DOMException)?.name === 'AbortError') return
+    }
+  }
+  const res = await fetch('/api/download', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ messageId }),
+  })
+  const size = Number(res.headers.get('content-length'))
+  if (!res.ok || !res.body) {
+    await target?.abort().catch(() => {})
+    throw Error('Could not download the attachment.')
+  }
+  let count = 0,
+    last = -1
+  const progress = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      count += chunk.byteLength
+      if (size > 0) {
+        if (count > size) throw Error('Unexpected download size.')
+        const n = Math.floor((100 * count) / size)
+        if (n !== last) transfers.emit(messageId, (last = n))
+      }
+      controller.enqueue(chunk)
+    },
+  })
+  const counted = res.body.pipeThrough(progress)
+  if (target) {
+    await counted.pipeTo(target)
+  } else {
+    saveBlob(await new Response(counted).blob(), name)
+  }
+  if (size > 0 && count !== size) throw Error('Download incomplete.')
+}
+
+function notify(payload: string | DesktopNotificationPayload, body?: string) {
+  const item: DesktopNotificationPayload =
+    typeof payload === 'string' ? { id: crypto.randomUUID(), kind: 'message', title: payload, body } : payload
+  // In-app toasts cover a focused tab. The browser shows system notifications otherwise.
+  if (!('Notification' in window) || (document.hasFocus() && !item.forceDesktop)) return
+  const show = () => {
+    if (Notification.permission !== 'granted') return
+    shown.get(item.id)?.close()
+    const note = new Notification(item.title, {
+      body: [item.subtitle, item.body].filter(Boolean).join('\n') || undefined,
+      icon: item.avatarImage || './favicon.png',
+      tag: item.id,
+      requireInteraction: !!item.persistent,
+    })
+    shown.set(item.id, note)
+    note.onclose = () => shown.get(item.id) === note && shown.delete(item.id)
+    note.onclick = () => {
+      window.focus()
+      note.close()
+      const { id, kind, channelId, serverId, userId, messageId } = item
+      notificationActions.emit({ id, kind, action: 'open', channelId, serverId, userId, messageId })
+    }
+  }
+  if (Notification.permission === 'default') void Notification.requestPermission().then(show, () => {})
+  else show()
+}
+
+function zoom(factor: number) {
+  const value = Math.min(Math.max(Number(factor) || 1, 0.5), 2)
+  // Electron zooms the page with webFrame. CSS zoom also scales vh, so keep the root filled.
+  document.documentElement.style.zoom = String(value)
+  const root = document.getElementById('root')
+  if (root) root.style.height = 100 / value + 'vh'
+}
+
+function setFavicon(href: string) {
+  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (!link) {
+    link = Object.assign(document.createElement('link'), { rel: 'icon' })
+    document.head.append(link)
+  }
+  link.href = href
+}
+
+async function health() {
+  try {
+    const res = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+const off = () => () => {}
+
+export const webBridge: Window['drift'] = {
+  platform: 'web',
+  async init() {
+    return { version, token: readSession(), invite: '' }
+  },
+  async session(token) {
+    try {
+      if (token) localStorage.setItem(sessionKey, token)
+      else localStorage.removeItem(sessionKey)
+    } catch {}
+  },
+  async route() {
+    return { reachable: await health() }
+  },
+  async probeNodes() {
+    // Latency through the gateway approximates the desktop probe on the same network.
+    const res = await fetch('/lucid-web/probe', { cache: 'no-store', signal: AbortSignal.timeout(8000) })
+    return res.ok ? ((await res.json()) as Record<string, number>) : {}
+  },
+  async mediaUrl(host) {
+    if (!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(host)) throw Error('Refresh the server list and retry the call.')
+    return location.origin.replace(/^http/, 'ws') + '/media/' + host
+  },
+  async copy(text) {
+    await navigator.clipboard.writeText(text)
+  },
+  async paste() {
+    return (await navigator.clipboard?.readText?.()) ?? ''
+  },
+  // The browser shows its own picker for tabs, windows and screens after getDisplayMedia.
+  async sources() {
+    return [screenSource]
+  },
+  async select() {},
+  async open(link) {
+    const url = new URL(link)
+    if (['https:', 'http:'].includes(url.protocol)) window.open(url.href, '_blank', 'noopener,noreferrer')
+  },
+  async save(name, base64) {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    saveBlob(new Blob([bytes]), name)
+    return true
+  },
+  download,
+  transferProgress: (cb) => transfers.on(cb),
+  // The gateway serves the newest web build. A different version.json means a reload updates it.
+  async check() {
+    const res = await fetch('./version.json', { cache: 'no-store' })
+    if (!res.ok) throw Error('Check failed')
+    const next = (await res.json()) as { version?: unknown }
+    latest =
+      typeof next.version === 'string' && next.version !== version ? { version: next.version, size: 0 } : null
+    return latest
+  },
+  async upgrade() {
+    if (!latest) throw Error('Check for updates again.')
+    location.reload()
+  },
+  progress: off,
+  async icon(png) {
+    setFavicon(png || './favicon.png')
+  },
+  chrome() {},
+  zoom,
+  tenor() {},
+  onTenor: off,
+  async chooseGame() {
+    return null
+  },
+  trackGames() {},
+  onGame: off,
+  trayState(state) {
+    const live = state.inCall && state.channelName ? state.channelName + ' · ' : ''
+    document.title = (state.inCall && state.speaking && !state.muted ? '● ' : '') + live + 'Lucid'
+  },
+  onTrayAction: off,
+  notify,
+  dismissNotification(id) {
+    if (id === undefined) {
+      shown.forEach((note) => note.close())
+      shown.clear()
+      return
+    }
+    shown.get(id)?.close()
+    shown.delete(id)
+  },
+  onNotificationAction: (cb) => notificationActions.on(cb),
+  async appSettings() {
+    throw Error('Desktop options are not available in the browser.')
+  },
+  async setAppSettings() {
+    throw Error('Desktop options are not available in the browser.')
+  },
+}
+
+export const isWeb = import.meta.env.MODE === 'web'
+
+if (isWeb && !(window as Partial<Window>).drift) window.drift = webBridge

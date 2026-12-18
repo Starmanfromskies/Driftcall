@@ -670,7 +670,8 @@ function Picker({
         if (!disposed) {
           setSources(result)
           if (!result.find((s) => s.id.startsWith('window:'))) showWindows(false)
-          if (window.drift.platform === 'linux' && result.length === 1) {
+          // The Linux portal and the browser each show their own picker after this one.
+          if (['linux', 'web'].includes(window.drift.platform ?? '') && result.length === 1) {
             select(result[0])
             showWindows(result[0].id.startsWith('window:'))
           }
@@ -804,6 +805,11 @@ function Picker({
         />
         {window.drift.platform === 'linux' ? (
           <p className="vc-help">Screen sharing on Linux sends video only.</p>
+        ) : window.drift.platform === 'web' ? (
+          <p className="vc-help">
+            Your browser asks which tab, window or screen to share. Chrome and Edge can include tab or system
+            audio there.
+          </p>
         ) : (
           systemAudioState !== 'hidden' && (
             <label className="vc-check">
@@ -1524,8 +1530,11 @@ export default memo(function Voice({
     if (screenShareState !== 'enabled') throw new Error(featureMessage(screenShareState, 'Screen sharing'))
     const options = { ...rawOptions, ...clampStreamQuality(rawOptions, features) }
     const { height, fps } = options
+    // A browser always offers audio in its own dialog, where the user can leave it off.
     const systemAudio =
-      window.drift.platform !== 'linux' && systemAudioState === 'enabled' && options.systemAudio
+      window.drift.platform !== 'linux' &&
+      systemAudioState === 'enabled' &&
+      (options.systemAudio || window.drift.platform === 'web')
     const width = Math.round((height * 16) / 9)
     setShareBusy(true)
     try {

@@ -37,6 +37,10 @@ type DesktopNotificationAction = {
   userId?: number
   messageId?: number
 }
+interface ImportMetaEnv {
+  // package.json version, defined in vite.config.mjs.
+  readonly LUCID_VERSION: string
+}
 interface Window {
   drift: {
     platform?: string

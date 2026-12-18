@@ -1,3 +1,5 @@
+// The web build installs its browser bridge here, before any module reads window.drift.
+import { isWeb } from './webBridge'
 import { Clearwave } from './Clearwave'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
@@ -196,9 +198,11 @@ function TitleUpdate() {
         }}
       >
         <Download size={14} />
-        {progress < 0
-          ? 'Install ' + available.version + ' & restart · ' + megabytes(available.size)
-          : progress + '%'}
+        {progress >= 0
+          ? progress + '%'
+          : isWeb
+            ? 'Reload for ' + available.version
+            : 'Install ' + available.version + ' & restart · ' + megabytes(available.size)}
       </button>
       {message && <small>{message}</small>}
       {confirming &&
@@ -216,11 +220,12 @@ function TitleUpdate() {
               cancel()
             }}
           >
-            <b id="update-confirm-title">Install {available.version} now?</b>
+            <b id="update-confirm-title">
+              {isWeb ? 'Load' : 'Install'} {available.version} now?
+            </b>
             <p id="update-confirm-text">
-              {inCall
-                ? 'Lucid restarts to finish the update, which ends your current call.'
-                : 'Lucid restarts to finish the update.'}
+              {(isWeb ? 'Lucid reloads this page' : 'Lucid restarts') +
+                (inCall ? ' to finish the update, which ends your current call.' : ' to finish the update.')}
             </p>
             <div>
               <button type="button" onClick={cancel}>
@@ -234,7 +239,13 @@ function TitleUpdate() {
                   void installUpdate()
                 }}
               >
-                {inCall ? 'End call and install' : 'Install and restart'}
+                {isWeb
+                  ? inCall
+                    ? 'End call and reload'
+                    : 'Reload now'
+                  : inCall
+                    ? 'End call and install'
+                    : 'Install and restart'}
               </button>
             </div>
           </div>,
@@ -316,7 +327,8 @@ export function App() {
         <span className="stretch" />
         <RouteStatus />
         <TitleUpdate />
-        {['min', 'max', 'close'].map((a, i) => (
+        {/* A browser tab keeps its own window controls. */}
+        {(isWeb ? [] : ['min', 'max', 'close']).map((a, i) => (
           <button
             key={a}
             title={['Minimize', 'Maximize', closeToTray ? 'Hide in system tray' : 'Close Lucid'][i]}

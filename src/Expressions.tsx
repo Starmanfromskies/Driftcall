@@ -300,7 +300,7 @@ export function Expressions({
       aria-label="Expression library"
     >
       <div className="dc-expression-tabs">
-        {tenorState !== 'hidden' && (
+        {tenorState !== 'hidden' && window.drift.platform !== 'web' && (
           <button
             type="button"
             disabled={busy || tenorState !== 'enabled'}
