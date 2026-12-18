@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { LocalVideoTrack, RemoteVideoTrack } from 'livekit-client'
 import { ArrowLeftToLine, LogOut, Maximize, Minimize, Volume2, VolumeX } from 'lucide-react'
-import { motionController } from './streamQuality'
 
 type VideoTrack = LocalVideoTrack | RemoteVideoTrack
 
@@ -99,6 +98,17 @@ const popoutCss = `
     font-size: 11px;
     color: #cfd2dc;
   }
+  .sp-paused {
+    position: absolute;
+    z-index: 2;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: rgba(14, 15, 20, 0.88);
+    border: 1px solid rgba(255, 196, 102, 0.32);
+    color: #ffd799;
+    font-size: 12px;
+    font-weight: 550;
+  }
   .sp-controls {
     display: inline-flex;
     align-items: center;
@@ -163,25 +173,36 @@ const popoutCss = `
   }
 `
 
-function PopoutVideo({ track, local }: { track: VideoTrack; local: boolean }) {
+function PopoutVideo({
+  track,
+  local,
+  streamPaused,
+}: {
+  track: VideoTrack
+  local: boolean
+  streamPaused?: boolean
+}) {
   const ref = useRef<HTMLVideoElement>(null)
   const [stats, showStats] = useState('')
   useEffect(() => {
     const el = ref.current
     if (!el) return
     track.attach(el)
+    const ensurePlay = () => {
+      if (el.paused) void el.play().catch(() => {})
+    }
+    ensurePlay()
+    el.addEventListener('loadedmetadata', ensurePlay)
+    const mediaTrack = track.mediaStreamTrack
+    mediaTrack?.addEventListener?.('unmute', ensurePlay)
     let active = true
     let previous: { bytes: number; time: number } | undefined
-    const adapt = motionController()
     async function read() {
       if (!active) return
       const report = await track.getRTCStatsReport().catch(() => undefined)
       if (!active || !report) return
       report.forEach((r) => {
         if (r.type !== (local ? 'outbound-rtp' : 'inbound-rtp') || r.kind !== 'video') return
-        if (local && 'sender' in track && track.sender) {
-          void adapt(track.sender, r, report.get(r.mediaSourceId)?.framesPerSecond).catch(() => {})
-        }
         const bytes = local ? r.bytesSent : r.bytesReceived
         const rate =
           previous && r.timestamp > previous.time
@@ -195,6 +216,7 @@ function PopoutVideo({ track, local }: { track: VideoTrack; local: boolean }) {
           width && height && width + ' × ' + height,
           r.framesPerSecond != null && Math.round(r.framesPerSecond) + ' FPS',
           rate != null && rate >= 0 && rate.toFixed(1) + ' Mbps',
+          streamPaused && !local && 'Paused by network',
         ]
           .filter(Boolean)
           .join(' · ')
@@ -205,12 +227,18 @@ function PopoutVideo({ track, local }: { track: VideoTrack; local: boolean }) {
     return () => {
       active = false
       clearInterval(timer)
+      el.removeEventListener('loadedmetadata', ensurePlay)
+      mediaTrack?.removeEventListener?.('unmute', ensurePlay)
       track.detach(el)
     }
-  }, [track, local])
+  }, [track, local, streamPaused])
+  useEffect(() => {
+    if (!streamPaused && ref.current?.paused) void ref.current.play().catch(() => {})
+  }, [streamPaused])
   return (
     <>
       <video ref={ref} autoPlay playsInline muted />
+      {streamPaused && !local && <div className="sp-paused">Stream paused — waiting for bandwidth…</div>}
       {stats && (
         <div className="sp-bar sp-top" style={{ justifyContent: 'flex-end', pointerEvents: 'none' }}>
           <span className="sp-pill sp-stats">{stats}</span>
@@ -224,6 +252,7 @@ export function StreamPopout({
   name,
   local,
   track,
+  streamPaused,
   streamVolume,
   streamMuted,
   onStreamVolume,
@@ -236,6 +265,7 @@ export function StreamPopout({
   name: string
   local: boolean
   track?: VideoTrack
+  streamPaused?: boolean
   streamVolume: number
   streamMuted: boolean
   onStreamVolume: (value: number) => void
@@ -341,7 +371,7 @@ export function StreamPopout({
       onDoubleClick={toggleFullscreen}
     >
       {track ? (
-        <PopoutVideo track={track} local={local} />
+        <PopoutVideo track={track} local={local} streamPaused={streamPaused} />
       ) : (
         <div className="sp-empty">Waiting for stream…</div>
       )}

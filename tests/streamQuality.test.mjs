@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  extractStreamMetrics,
   motionController,
   personalQuality,
   screenEncoding,
@@ -21,12 +22,18 @@ test('new profiles and the old personal default use Sharp HD, including saved au
 test('screen encoding respects each selected ceiling, content preference and codec availability', () => {
   assert.deepEqual(screenEncoding(sharpHD, true), {
     simulcast: false,
+    backupCodec: false,
     videoCodec: 'h264',
     screenShareEncoding: { maxBitrate: 16_000_000, maxFramerate: 60, priority: 'high' },
     degradationPreference: 'maintain-resolution',
   })
+  const smooth = screenEncoding(streamPresets.Smooth, true)
+  assert.equal(smooth.simulcast, false)
+  assert.equal(smooth.backupCodec, false)
+  assert.equal(smooth.degradationPreference, 'balanced')
   const saver = screenEncoding(streamPresets['Data saver'], false)
-  assert.equal(saver.degradationPreference, 'maintain-resolution')
+  assert.equal(saver.backupCodec, false)
+  assert.equal(saver.degradationPreference, 'balanced')
   assert.equal(saver.videoCodec, 'vp8')
   assert.equal(saver.screenShareEncoding.maxBitrate, 4_000_000)
   assert.equal(saver.screenShareEncoding.maxFramerate, 30)
@@ -65,4 +72,150 @@ test('motion adapts sustained pressure down to 720p and restores quality after r
   assert.equal(changes.at(-1), 1)
   await sample(3, 10, 'none', 60)
   assert.equal(changes.at(-1), 1.5)
+})
+
+test('detail (Sharp HD 1080p60) protects against 1 FPS collapse, preserves static text, and restores on recovery', async () => {
+  const adapt = motionController()
+  let params = {
+    degradationPreference: 'maintain-resolution',
+    encodings: [{ maxFramerate: 60, maxBitrate: 16_000_000, scaleResolutionDownBy: 1 }],
+  }
+  const history = []
+  const sender = {
+    track: { readyState: 'live', contentHint: 'detail', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+      history.push({
+        deg: params.degradationPreference,
+        scale: params.encodings[0].scaleResolutionDownBy,
+        bitrate: params.encodings[0].maxBitrate,
+      })
+    },
+  }
+
+  // Static desktop (2 FPS capture, 2 FPS sent) must stay crystal-clear 1080p even when BWE < 16 Mbps
+  for (let i = 0; i < 6; i++) {
+    await adapt(sender, { framesPerSecond: 2, qualityLimitationReason: 'bandwidth' }, 2, {
+      availableKbps: 4000,
+    })
+  }
+  assert.deepEqual(history, [])
+
+  // Active 60 FPS screen collapsing to 1 FPS under 2.5 Mbps uplink triggers anti-1-FPS protection in 2 ticks
+  await adapt(sender, { framesPerSecond: 1, qualityLimitationReason: 'bandwidth' }, 60, {
+    availableKbps: 2500,
+  })
+  assert.equal(history.length, 0)
+  await adapt(sender, { framesPerSecond: 1, qualityLimitationReason: 'bandwidth' }, 60, {
+    availableKbps: 2500,
+  })
+  assert.equal(history.length, 1)
+  assert.equal(params.degradationPreference, 'balanced')
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
+  assert.equal(params.encodings[0].maxBitrate, 2_250_000)
+
+  // Continued 1 FPS under PLI storm steps further down to 540p (scale 2)
+  await adapt(sender, { framesPerSecond: 1, qualityLimitationReason: 'bandwidth' }, 60, {
+    pliDelta: 6,
+    availableKbps: 1500,
+  })
+  await adapt(sender, { framesPerSecond: 1, qualityLimitationReason: 'bandwidth' }, 60, {
+    pliDelta: 6,
+    availableKbps: 1500,
+  })
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 2)
+  assert.equal(params.encodings[0].maxBitrate, 1_350_000)
+
+  // Sustained healthy recovery smoothly restores 1080p, 16 Mbps and maintain-resolution
+  for (let i = 0; i < 24; i++) {
+    await adapt(sender, { framesPerSecond: 58, qualityLimitationReason: 'none' }, 60, {
+      availableKbps: 20_000,
+    })
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1)
+  assert.equal(params.encodings[0].maxBitrate, 16_000_000)
+  assert.equal(params.degradationPreference, 'maintain-resolution')
+})
+
+test('0 FPS stall, 30 FPS game lag in 60 FPS stream, and voiceYielded coordination behave safely', async () => {
+  const adapt = motionController()
+  let params = {
+    degradationPreference: 'balanced',
+    encodings: [{ maxFramerate: 60, maxBitrate: 12_000_000, scaleResolutionDownBy: 1 }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'motion', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // 0 FPS encoder stall while capture feeds 30 FPS recovers in 2 ticks without overwriting yielded bitrate
+  await adapt(sender, { framesPerSecond: 0, qualityLimitationReason: 'none' }, 30, { voiceYielded: true })
+  await adapt(sender, { framesPerSecond: 0, qualityLimitationReason: 'none' }, 30, { voiceYielded: true })
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
+  assert.equal(params.encodings[0].maxBitrate, 12_000_000)
+
+  // 30 FPS game recovering cleanly at 30/30 FPS restores 1080p after 8 healthy ticks
+  for (let i = 0; i < 8; i++) {
+    await adapt(sender, { framesPerSecond: 30, qualityLimitationReason: 'none' }, 30)
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1)
+})
+
+test('extractStreamMetrics reads outbound FPS, capture FPS, PLI delta, packet loss and BWE', () => {
+  const trackReport1 = new Map([
+    [
+      'out1',
+      {
+        type: 'outbound-rtp',
+        kind: 'video',
+        ssrc: 42,
+        bytesSent: 500_000,
+        packetsSent: 1000,
+        framesPerSecond: 60,
+        pliCount: 2,
+        mediaSourceId: 'src1',
+        remoteId: 'rem1',
+      },
+    ],
+    ['src1', { type: 'media-source', framesPerSecond: 60 }],
+    ['rem1', { type: 'remote-inbound-rtp', kind: 'video', packetsLost: 10 }],
+  ])
+  const transport1 = new Map([
+    [
+      'cp1',
+      { type: 'candidate-pair', state: 'succeeded', nominated: true, availableOutgoingBitrate: 8_400_000 },
+    ],
+  ])
+  const first = extractStreamMetrics(trackReport1, transport1)
+  assert.ok(first)
+  assert.equal(first.sourceFps, 60)
+  assert.equal(first.extras.pliDelta, 0)
+  assert.equal(first.extras.availableKbps, 8400)
+
+  const trackReport2 = new Map([
+    [
+      'out1',
+      {
+        type: 'outbound-rtp',
+        kind: 'video',
+        ssrc: 42,
+        bytesSent: 900_000,
+        packetsSent: 1180,
+        framesPerSecond: 2,
+        pliCount: 8,
+        mediaSourceId: 'src1',
+        remoteId: 'rem1',
+      },
+    ],
+    ['src1', { type: 'media-source', framesPerSecond: 60 }],
+    ['rem1', { type: 'remote-inbound-rtp', kind: 'video', packetsLost: 30 }],
+  ])
+  const second = extractStreamMetrics(trackReport2, transport1, first.nextState)
+  assert.ok(second)
+  assert.equal(second.extras.pliDelta, 6)
+  assert.equal(Math.round(second.extras.packetLossPct), 10)
 })

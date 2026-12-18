@@ -752,13 +752,18 @@ type SavedVideoEncoding = {
   networkPriority?: RTCPriorityType
 }
 
+type SavedVideoSender = {
+  encodings: SavedVideoEncoding[]
+  degradationPreference?: RTCDegradationPreference
+}
+
 /**
  * Voice-first QoS guard: when uplink quality degrades to poor or critical,
  * temporarily lowers priority and caps bitrate of local camera/screen-share
  * senders so microphone packets stay ahead of heavy video traffic.
  */
 export class VideoYieldController {
-  private saved = new WeakMap<RTCRtpSender, SavedVideoEncoding[]>()
+  private saved = new WeakMap<RTCRtpSender, SavedVideoSender>()
   private activeSenders = new Set<RTCRtpSender>()
   private lastLevel: VideoYieldLevel = 'none'
 
@@ -784,18 +789,20 @@ export class VideoYieldController {
       const params = sender.getParameters()
       if (!params.encodings.length) continue
       if (!this.saved.has(sender)) {
-        this.saved.set(
-          sender,
-          params.encodings.map((enc) => ({
+        this.saved.set(sender, {
+          degradationPreference: params.degradationPreference,
+          encodings: params.encodings.map((enc) => ({
             maxBitrate: enc.maxBitrate,
             priority: enc.priority,
             networkPriority: (enc as RTCRtpEncodingParameters & { networkPriority?: RTCPriorityType })
               .networkPriority,
           })),
-        )
+        })
       }
-      const originals = this.saved.get(sender)!
+      const originals = this.saved.get(sender)!.encodings
       const targetPriority: RTCPriorityType = level === 'severe' ? 'very-low' : 'low'
+      // Allow resolution scaling while video bitrate is capped so 1080p detail streams never freeze at 1 FPS.
+      params.degradationPreference = 'balanced'
       params.encodings.forEach((enc, idx) => {
         const orig = originals[idx]?.maxBitrate
         if (level === 'severe') {
@@ -835,14 +842,16 @@ export class VideoYieldController {
   }
 
   private async restoreSender(sender: RTCRtpSender): Promise<void> {
-    const originals = this.saved.get(sender)
-    if (!originals) return
+    const saved = this.saved.get(sender)
+    if (!saved) return
     this.saved.delete(sender)
     if (!sender.track || sender.track.readyState !== 'live') return
     const params = sender.getParameters()
     if (!params.encodings.length) return
+    if (saved.degradationPreference === undefined) delete params.degradationPreference
+    else params.degradationPreference = saved.degradationPreference
     params.encodings.forEach((enc, idx) => {
-      const orig = originals[idx]
+      const orig = saved.encodings[idx]
       if (!orig) return
       if (orig.maxBitrate === undefined) delete enc.maxBitrate
       else enc.maxBitrate = orig.maxBitrate

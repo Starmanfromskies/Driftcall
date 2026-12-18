@@ -259,7 +259,10 @@ test('SmartAudioController reacts to reconnects, LiveKit quality, ceiling change
 })
 
 test('VideoYieldController yields competing video bitrate/priority and cleanly restores originals', async () => {
-  let state = { encodings: [{ maxBitrate: 4_000_000, priority: 'high', networkPriority: 'high' }] }
+  let state = {
+    degradationPreference: 'maintain-resolution',
+    encodings: [{ maxBitrate: 4_000_000, priority: 'high', networkPriority: 'high' }],
+  }
   const sender = {
     track: { readyState: 'live' },
     getParameters: () => structuredClone(state),
@@ -272,15 +275,18 @@ test('VideoYieldController yields competing video bitrate/priority and cleanly r
   assert.equal(state.encodings[0].maxBitrate, 2_000_000)
   assert.equal(state.encodings[0].priority, 'low')
   assert.equal(state.encodings[0].networkPriority, 'low')
+  assert.equal(state.degradationPreference, 'balanced')
 
   await yielder.apply([sender], 'severe')
   assert.equal(state.encodings[0].maxBitrate, 600_000)
   assert.equal(state.encodings[0].priority, 'very-low')
+  assert.equal(state.degradationPreference, 'balanced')
 
   await yielder.apply([sender], 'none')
   assert.equal(state.encodings[0].maxBitrate, 4_000_000)
   assert.equal(state.encodings[0].priority, 'high')
   assert.equal(state.encodings[0].networkPriority, 'high')
+  assert.equal(state.degradationPreference, 'maintain-resolution')
 })
 
 test('applyMicEncoding sets bitrate, priority and adaptivePtime and falls back if adaptivePtime is unsupported', async () => {

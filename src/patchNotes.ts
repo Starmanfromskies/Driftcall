@@ -14,6 +14,29 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.32',
+    date: '2026-12-18',
+    title: 'Screen Sharing Reliability & Anti-1-FPS Protection',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Fixed streams stalling or failing to load when friends click Watch stream by disabling LiveKit dynacast pause/resume and VP8 backup-codec overhead on single-layer hardware H.264 screen shares, and eliminating the stream-subscription race and redundant re-subscribe requests.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Fixed 1080p 60 FPS streams collapsing to 1 FPS under upload or relay limits: Sharp HD (Detail) and Smooth (Motion) now detect frame collapse, 0 FPS stalls, packet loss and PLI storms, switch dynamically to balanced scaling with bandwidth-aware bitrate capping, and restore full 1080p quality once the link recovers.',
+      },
+      {
+        kind: 'improved',
+        text: 'Moved adaptive screen-share protection to run continuously while streaming (even when Lucid is minimized, behind a fullscreen game, viewing chat or popped out), and enforced capture resolution and frame-rate ceilings on 1440p/4K displays.',
+      },
+      {
+        kind: 'improved',
+        text: 'Coordinated Smart Voice Upload video yield with balanced resolution scaling, added automatic playback recovery on stream resume, and added a paused-by-network indicator in stage and pop-out views.',
+      },
+    ],
+  },
+  {
     version: '1.0.31',
     date: '2026-12-18',
     title: 'Smart Voice Upload & In-App Patch Notes',

@@ -68,7 +68,15 @@ import type { User, StreamQuality } from './model'
 import { StreamQualityFields, clampStreamQuality, streamPresetState } from './StreamQualityFields'
 import { FeatureBadge, useFeature, useFeatures } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
-import { motionController, sameStream, screenEncoding, streamPresets, streamValues } from './streamQuality'
+import {
+  extractStreamMetrics,
+  motionController,
+  sameStream,
+  screenEncoding,
+  streamPresets,
+  streamValues,
+  type StreamMetricsState,
+} from './streamQuality'
 import {
   talkKey,
   getPreferences,
@@ -220,30 +228,45 @@ function isWindowInactive() {
   return document.documentElement.hasAttribute('data-inactive')
 }
 
-function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; local: boolean }) {
+function wantsSubscription(pub: { isDesired?: boolean; isSubscribed?: boolean }) {
+  return typeof pub.isDesired === 'boolean' ? pub.isDesired : !!pub.isSubscribed
+}
+
+function Video({
+  track,
+  screen,
+  local,
+  streamPaused,
+}: {
+  track: VideoTrack
+  screen: boolean
+  local: boolean
+  streamPaused?: boolean
+}) {
   const ref = useRef<HTMLVideoElement>(null)
   const [stats, showStats] = useState('')
   useEffect(() => {
     const el = ref.current!
     track.attach(el)
+    const ensurePlay = () => {
+      if (el.paused) void el.play().catch(() => {})
+    }
+    ensurePlay()
+    el.addEventListener('loadedmetadata', ensurePlay)
+    const mediaTrack = track.mediaStreamTrack
+    mediaTrack?.addEventListener?.('unmute', ensurePlay)
     let active = true
     let ticks = 0
     let previous: { bytes: number; time: number } | undefined
-    const adapt = motionController()
     async function read() {
       if (!active || !screen) return
       const paused = isWindowPaused()
-      if (!local && paused) return
+      if (paused) return
       if (!local && isWindowInactive() && ++ticks % 3 !== 0) return
       const report = await track.getRTCStatsReport().catch(() => undefined)
       if (!active || !report) return
       report.forEach((r) => {
         if (r.type !== (local ? 'outbound-rtp' : 'inbound-rtp') || r.kind !== 'video') return
-        if (local && 'sender' in track && track.sender) {
-          // A renegotiation can invalidate these parameters. Retry with fresh stats.
-          void adapt(track.sender, r, report.get(r.mediaSourceId)?.framesPerSecond).catch(() => {})
-        }
-        if (paused) return
         const bytes = local ? r.bytesSent : r.bytesReceived
         const rate =
           previous && r.timestamp > previous.time
@@ -257,6 +280,7 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
           width && height && width + ' × ' + height,
           r.framesPerSecond != null && Math.round(r.framesPerSecond) + ' FPS',
           rate != null && rate >= 0 && rate.toFixed(1) + ' Mbps',
+          streamPaused && !local && 'Paused by network',
           r.qualityLimitationReason === 'bandwidth' && 'Network limited',
           r.qualityLimitationReason === 'cpu' && 'CPU limited',
         ]
@@ -269,9 +293,14 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
     return () => {
       active = false
       clearInterval(timer)
+      el.removeEventListener('loadedmetadata', ensurePlay)
+      mediaTrack?.removeEventListener?.('unmute', ensurePlay)
       track.detach(el)
     }
-  }, [track, screen, local])
+  }, [track, screen, local, streamPaused])
+  useEffect(() => {
+    if (!streamPaused && ref.current?.paused) void ref.current.play().catch(() => {})
+  }, [streamPaused])
   return (
     <>
       <video
@@ -281,6 +310,9 @@ function Video({ track, screen, local }: { track: VideoTrack; screen: boolean; l
         muted
         className={screen ? 'vc-display' : local ? 'vc-mirror' : ''}
       />
+      {screen && !local && streamPaused && (
+        <span className="vc-stream-paused">Stream paused — waiting for bandwidth…</span>
+      )}
       {screen && stats && <span className="vc-stats">{stats}</span>}
     </>
   )
@@ -302,6 +334,7 @@ const Tile = memo(function Tile({
   onVolume,
   joined = true,
   poppedOut = false,
+  streamPaused = false,
   streamVolume = 100,
   streamMuted = false,
   onJoinStream,
@@ -328,6 +361,7 @@ const Tile = memo(function Tile({
   onVolume: (identity: string, value: number) => void
   joined?: boolean
   poppedOut?: boolean
+  streamPaused?: boolean
   streamVolume?: number
   streamMuted?: boolean
   onJoinStream?: (person: Participant) => void
@@ -433,7 +467,7 @@ const Tile = memo(function Tile({
           </div>
         </div>
       ) : video ? (
-        <Video track={video} local={local} screen={screen} />
+        <Video track={video} local={local} screen={screen} streamPaused={streamPaused} />
       ) : screen ? (
         <span className="vc-help">Waiting for stream…</span>
       ) : user ? (
@@ -788,8 +822,8 @@ function Picker({
           {prefs.systemAudio
             ? 'System audio can include this call. Turn it off if listeners hear an echo.'
             : prefs.priority === 'motion'
-              ? 'Motion can reduce HD streams to 720p to keep movement smooth.'
-              : 'Detail keeps text sharp by lowering the frame rate when bandwidth drops.'}
+              ? 'Motion scales resolution automatically so fast movement stays smooth.'
+              : 'Detail keeps text sharp and automatically prevents 1 FPS drops when bandwidth is tight.'}
         </p>
         {error && sources && <p className="vc-error">{error}</p>}
         <button className="vc-primary" disabled={pending || !selection} onClick={start}>
@@ -830,7 +864,7 @@ export default memo(function Voice({
   const [connection, setConnection] = useState(ConnectionState.Connecting)
   const [attempt, retry] = useState(0)
   const [rejoining, setRejoining] = useState(false)
-  const [refreshTick, refresh] = useState(0)
+  const [, refresh] = useState(0)
   const [prefs, setPrefs] = useState(getPreferences)
   const features = useFeatures()
   const screenShareState = useFeature('stream.screenShare')
@@ -845,6 +879,7 @@ export default memo(function Voice({
   const smartUploadState = useFeature('audio.smartUpload')
   const [watchedStreams, setWatchedStreams] = useState<string[]>([])
   const [mutedStreams, setMutedStreams] = useState<string[]>([])
+  const [pausedStreams, setPausedStreams] = useState<string[]>([])
   const [popoutId, setPopoutId] = useState<string | null>(null)
   const watchedRef = useRef<string[]>(watchedStreams)
   watchedRef.current = watchedStreams
@@ -1044,19 +1079,59 @@ export default memo(function Voice({
     }
   }, [room, connected, smartUploadEnabled])
 
+  // Always-on adaptive screen-share protection: runs even when Lucid is minimized,
+  // behind a fullscreen game, viewing chat, or popped out to another monitor.
+  useEffect(() => {
+    if (!room || !connected || !sharing) return
+    let active = true
+    const adapt = motionController()
+    let prev: StreamMetricsState | undefined
+    async function tick() {
+      if (!active) return
+      const track = room!.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.videoTrack
+      const sender = track?.sender
+      if (!track || !sender || typeof track.getRTCStatsReport !== 'function') return
+      const publisher = room!.engine?.pcManager?.publisher
+      const [report, transportReport] = await Promise.all([
+        track.getRTCStatsReport().catch(() => undefined),
+        publisher && typeof publisher.getStats === 'function'
+          ? publisher.getStats()?.catch(() => undefined)
+          : undefined,
+      ])
+      if (!active || !report) return
+      const extracted = extractStreamMetrics(report, transportReport, prev)
+      if (!extracted) return
+      prev = extracted.nextState
+      const voiceYielded = (smartControllerRef.current?.snapshot().videoYield ?? 'none') !== 'none'
+      await adapt(sender, extracted.outbound, extracted.sourceFps, {
+        ...extracted.extras,
+        voiceYielded,
+      }).catch(() => {})
+    }
+    const timer = window.setInterval(() => void tick(), 1400)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [room, connected, sharing])
+
   useEffect(() => {
     let disposed = false
     // A new token or retry starts from a clean call, as if the view had been mounted again.
     // Device, mute and deafen choices carry over.
     const audioContext = new AudioContext({ sampleRate: 48000 })
-    const client = new Room({ adaptiveStream: false, dynacast: true, webAudioMix: { audioContext } })
+    // Keep dynacast off for single-layer hardware screen sharing so Windows encoders never
+    // stall on pause/resume when friends join opt-in streams (unwatching peers stay unsubscribed).
+    const client = new Room({ adaptiveStream: false, dynacast: false, webAudioMix: { audioContext } })
     pendingMic.current = null
     micJob.current = Promise.resolve()
+    watchedRef.current = []
     setRejoining(false)
     setPanel(null)
     setFocus(undefined)
     setWatchedStreams([])
     setMutedStreams([])
+    setPausedStreams([])
     setPopoutId(null)
     const update = () => {
       if (!disposed) refresh((count) => count + 1)
@@ -1065,12 +1140,18 @@ export default memo(function Voice({
       if (!disposed) setPlayBlocked(!client.canPlaybackAudio)
     }
     const syncRemoteScreen = (pub: unknown, participant: Participant) => {
-      const p = pub as { source?: Track.Source; setSubscribed?: (s: boolean) => void }
+      const p = pub as {
+        source?: Track.Source
+        isDesired?: boolean
+        isSubscribed?: boolean
+        setSubscribed?: (s: boolean) => void
+      }
       if (
         (p.source === Track.Source.ScreenShare || p.source === Track.Source.ScreenShareAudio) &&
         typeof p.setSubscribed === 'function'
       ) {
-        p.setSubscribed(watchedRef.current.includes(participant.identity))
+        const want = watchedRef.current.includes(participant.identity)
+        if (wantsSubscription(p) !== want) p.setSubscribed(want)
       }
       update()
     }
@@ -1090,6 +1171,15 @@ export default memo(function Voice({
       .on(RoomEvent.TrackUnsubscribed, update)
       .on(RoomEvent.TrackPublished, syncRemoteScreen)
       .on(RoomEvent.TrackUnpublished, update)
+      .on(RoomEvent.TrackStreamStateChanged, (pub, streamState, participant) => {
+        if (disposed || pub.source !== Track.Source.ScreenShare) return
+        setPausedStreams((prev) => {
+          const paused = streamState === Track.StreamState.Paused
+          if (paused) return prev.includes(participant.identity) ? prev : [...prev, participant.identity]
+          return prev.includes(participant.identity) ? prev.filter((id) => id !== participant.identity) : prev
+        })
+        update()
+      })
       .on(RoomEvent.LocalTrackPublished, update)
       .on(RoomEvent.LocalTrackUnpublished, update)
       .on(RoomEvent.TrackMuted, update)
@@ -1456,6 +1546,22 @@ export default memo(function Voice({
       )
       if (!pub?.videoTrack) throw new Error('No video received. Refresh the picker and try again.')
       const screen = pub.videoTrack.mediaStreamTrack
+      // LiveKit requests ideal resolution only; cap captures on 1440p/4K displays so the
+      // encoder never receives raw >1080p frames when 1080p60 was selected.
+      const captured = typeof screen.getSettings === 'function' ? screen.getSettings() : {}
+      const exceedsTarget =
+        (captured.height && captured.height > height * 1.05) ||
+        (captured.width && captured.width > width * 1.05) ||
+        (captured.frameRate && captured.frameRate > fps + 5)
+      if (exceedsTarget && typeof screen.applyConstraints === 'function') {
+        await screen
+          .applyConstraints({
+            width: { ideal: width, max: width },
+            height: { ideal: height, max: height },
+            frameRate: { ideal: fps, max: fps },
+          })
+          .catch(() => {})
+      }
       const loopback = local.getTrackPublication(Track.Source.ScreenShareAudio)?.audioTrack
       // Closing a shared window ends its video. Windows loopback may keep running independently.
       if (loopback) {
@@ -1533,11 +1639,16 @@ export default memo(function Voice({
   const activeStreamList = useMemo(() => (streams ? streams.split(',') : []), [streams])
   useEffect(() => {
     const active = new Set(activeStreamList)
+    watchedRef.current = watchedRef.current.filter((id) => active.has(id))
     setWatchedStreams((prev) => {
       const next = prev.filter((id) => active.has(id))
       return next.length === prev.length ? prev : next
     })
     setMutedStreams((prev) => {
+      const next = prev.filter((id) => active.has(id))
+      return next.length === prev.length ? prev : next
+    })
+    setPausedStreams((prev) => {
       const next = prev.filter((id) => active.has(id))
       return next.length === prev.length ? prev : next
     })
@@ -1554,8 +1665,8 @@ export default memo(function Voice({
       if (!remote) return
       for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
         const pub = remote.getTrackPublication(source) as
-          { isSubscribed?: boolean; setSubscribed?: (s: boolean) => void } | undefined
-        if (pub && typeof pub.setSubscribed === 'function' && pub.isSubscribed !== subscribed) {
+          { isDesired?: boolean; isSubscribed?: boolean; setSubscribed?: (s: boolean) => void } | undefined
+        if (pub && typeof pub.setSubscribed === 'function' && wantsSubscription(pub) !== subscribed) {
           pub.setSubscribed(subscribed)
         }
       }
@@ -1569,10 +1680,13 @@ export default memo(function Voice({
     for (const p of room.remoteParticipants.values()) {
       setStreamSubscription(p.identity, watched.has(p.identity))
     }
-  }, [room, connected, watchedStreams, streams, refreshTick, setStreamSubscription])
+  }, [room, connected, watchedStreams, streams, setStreamSubscription])
 
   const joinStream = useCallback(
     (person: Participant) => {
+      if (!watchedRef.current.includes(person.identity)) {
+        watchedRef.current = [...watchedRef.current, person.identity]
+      }
       setWatchedStreams((prev) => (prev.includes(person.identity) ? prev : [...prev, person.identity]))
       setStreamSubscription(person.identity, true)
       setFocus(person.sid + '-screen')
@@ -1581,6 +1695,7 @@ export default memo(function Voice({
   )
   const leaveStream = useCallback(
     (person: Participant) => {
+      watchedRef.current = watchedRef.current.filter((id) => id !== person.identity)
       setWatchedStreams((prev) => prev.filter((id) => id !== person.identity))
       setStreamSubscription(person.identity, false)
       setPopoutId((prev) => (prev === person.identity ? null : prev))
@@ -1783,6 +1898,7 @@ export default memo(function Voice({
                 onVolume={onVolume}
                 joined={!t.screen || isLocal || watchedStreams.includes(t.person.identity)}
                 poppedOut={t.screen && popoutPerson?.identity === t.person.identity}
+                streamPaused={t.screen && !isLocal && pausedStreams.includes(t.person.identity)}
                 streamVolume={volumes['s:' + t.person.identity] ?? 100}
                 streamMuted={mutedStreams.includes(t.person.identity)}
                 onJoinStream={t.screen && !isLocal ? joinStream : undefined}
@@ -1911,6 +2027,7 @@ export default memo(function Voice({
           name={popoutName}
           local={popoutPerson === local}
           track={popoutVideo}
+          streamPaused={popoutPerson !== local && pausedStreams.includes(popoutPerson.identity)}
           streamVolume={volumes['s:' + popoutPerson.identity] ?? 100}
           streamMuted={mutedStreams.includes(popoutPerson.identity)}
           onStreamVolume={(value) => onVolume('s:' + popoutPerson.identity, value)}

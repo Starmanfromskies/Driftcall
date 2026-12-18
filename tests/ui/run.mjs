@@ -333,9 +333,9 @@ try {
       const patchCard = $('.st-patch-card')
       await patchCard.waitFor()
       await shot('about-patch-notes')
+      assert.match(await patchCard.innerText(), /v1\.0\.32/)
+      assert.match(await patchCard.innerText(), /Screen Sharing Reliability/)
       assert.match(await patchCard.innerText(), /v1\.0\.31/)
-      assert.match(await patchCard.innerText(), /Smart Voice Upload/)
-      assert.match(await patchCard.innerText(), /v1\.0\.30/)
       await patchCard.getByRole('button', { name: /earlier updates/i }).click()
       assert.match(await patchCard.innerText(), /v1\.0\.22/)
       assert.ok(
@@ -693,8 +693,20 @@ try {
   await page.waitForFunction(() => window.__harness.ended === 2)
   await page.evaluate(() => window.__harness.stream(true))
   await button('Watch stream').waitFor()
+  // Room keeps dynacast off for single-layer hardware screen sharing and unsubscribes once on publish.
+  assert.deepEqual(await page.evaluate(() => window.__harness.roomOptions), {
+    dynacast: false,
+    adaptiveStream: false,
+  })
+  assert.deepEqual(await page.evaluate(() => window.__harness.subCalls), [false])
   await button('Watch stream').click()
   await page.getByText('Waiting for stream…').waitFor()
+  // Joining must subscribe cleanly once (even with synchronous TrackSubscribed) and ignore speaker churn.
+  await page.evaluate(() => {
+    window.__harness.bumpSpeakers()
+    window.__harness.bumpSpeakers()
+  })
+  assert.deepEqual(await page.evaluate(() => window.__harness.subCalls), [false, true])
   await page.locator('[aria-label="Mute stream audio"]').click()
   await page.locator('[aria-label="Unmute stream audio"]').waitFor()
   await page.locator('[aria-label="Adjust stream volume"]').click()
@@ -702,6 +714,7 @@ try {
   await page.locator('[aria-label="Open in another window"]').waitFor()
   await page.locator('[aria-label="Leave stream"]').click()
   await button('Watch stream').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.__harness.subCalls), [false, true, false])
   await page.evaluate(() => window.__harness.stream(false))
   await button('Watch stream').waitFor({ state: 'hidden' })
   await $('.vc-actions [title="Mute"]').click()

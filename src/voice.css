@@ -318,6 +318,18 @@
   padding: 5px 8px;
   font-size: 11px;
 }
+.vc-stream-paused {
+  position: absolute;
+  z-index: 2;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: #0e0e12e0;
+  border: 1px solid #ffc46652;
+  color: #ffd799;
+  font-size: 12px;
+  font-weight: 550;
+  pointer-events: none;
+}
 .vc-tile-tools {
   top: 10px;
   right: 10px;

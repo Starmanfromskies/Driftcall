@@ -6,6 +6,7 @@ import {
   Room,
   ConnectionState,
   RoomEvent,
+  Track,
 } from 'livekit-client'
 import { micOptions, setInputVolume, syncMicMode } from '../../src/microphone'
 import { enhance } from '../../src/enhance'
@@ -23,19 +24,68 @@ AudioBufferSourceNode.prototype.start = function (...args) {
 }
 async function connect(this: Room) {
   const room = this
+  harness.roomOptions = { dynacast: room.options.dynacast, adaptiveStream: room.options.adaptiveStream }
+  harness.subCalls = []
   harness.answer = () => {
+    let screenPub: any
     const peer = {
       identity: '2',
       sid: 'peer',
       isScreenShareEnabled: false,
       audioTrackPublications: new Map(),
-      getTrackPublication: () => undefined,
+      getTrackPublication: (source: Track.Source) =>
+        source === Track.Source.ScreenShare ? screenPub : undefined,
     }
     room.remoteParticipants.set(peer.identity, peer as any)
     room.emit(RoomEvent.ActiveSpeakersChanged, [])
     harness.stream = (enabled: boolean) => {
       peer.isScreenShareEnabled = enabled
+      if (enabled) {
+        let desired = true
+        let subscribed = false
+        const fakeTrack = { mediaStreamID: 'mock-screen', kind: Track.Kind.Video }
+        screenPub = {
+          source: Track.Source.ScreenShare,
+          isMuted: false,
+          videoTrack: undefined,
+          get isDesired() {
+            return desired
+          },
+          get isSubscribed() {
+            return subscribed
+          },
+          setSubscribed(next: boolean) {
+            harness.subCalls.push(next)
+            const wasSubscribed = subscribed
+            desired = next
+            subscribed = next
+            if (next) {
+              // Emit TrackSubscribed synchronously to guard against stale watchedRef races.
+              room.emit(RoomEvent.TrackSubscribed, fakeTrack as any, screenPub, peer as any)
+            } else if (wasSubscribed) {
+              room.emit(RoomEvent.TrackUnsubscribed, fakeTrack as any, screenPub, peer as any)
+            }
+          },
+        }
+        room.emit(RoomEvent.TrackPublished, screenPub, peer as any)
+      } else {
+        const old = screenPub
+        screenPub = undefined
+        if (old) room.emit(RoomEvent.TrackUnpublished, old, peer as any)
+      }
       room.emit(RoomEvent.ActiveSpeakersChanged, [])
+    }
+    harness.streamPaused = (paused: boolean) => {
+      if (!screenPub) return
+      room.emit(
+        RoomEvent.TrackStreamStateChanged,
+        screenPub,
+        paused ? Track.StreamState.Paused : Track.StreamState.Active,
+        peer as any,
+      )
+    }
+    harness.bumpSpeakers = () => {
+      room.emit(RoomEvent.ActiveSpeakersChanged, [peer as any])
     }
   }
   harness.quality = (level: 'excellent' | 'good' | 'poor' | 'lost') => {
