@@ -17,6 +17,7 @@ import {
   AtSign,
   Bell,
   BellOff,
+  ChevronDown,
   Download,
   ExternalLink,
   Eye,
@@ -55,6 +56,7 @@ import { ProfileBanner, themes as profileThemes } from './ProfileArt'
 import { RoleBadge } from './RoleBadge'
 import { FeatureGuard } from './FeatureGate'
 import { checkForUpdates, installEndsCall, installUpdate, megabytes, useInCall, useUpdates } from './updates'
+import { PATCH_NOTES, type PatchChangeKind } from './patchNotes'
 import { VoiceSettingsForm } from './VoiceSettings'
 import './settings.css'
 
@@ -1086,10 +1088,17 @@ function DesktopSection() {
   )
 }
 
+const patchKindLabels: Record<PatchChangeKind, string> = {
+  new: 'New',
+  improved: 'Improved',
+  fixed: 'Fixed',
+}
+
 function AboutSection() {
   const { version, available, message, checking, progress } = useUpdates()
   const inCall = useInCall()
   const [confirming, setConfirming] = useState(false)
+  const [showAllNotes, setShowAllNotes] = useState(false)
   const cancel = useRef<HTMLButtonElement>(null)
   const downloading = progress >= 0
   useEffect(() => {
@@ -1099,6 +1108,8 @@ function AboutSection() {
     if (!available || downloading) setConfirming(false)
   }, [available, downloading])
   const failed = message && message !== 'Up to date' && message !== 'Checking…'
+  const visibleNotes = showAllNotes ? PATCH_NOTES : PATCH_NOTES.slice(0, 4)
+  const hiddenCount = PATCH_NOTES.length - visibleNotes.length
   return (
     <>
       <section className="st-card st-about">
@@ -1188,6 +1199,50 @@ function AboutSection() {
           </div>
         )}
         {failed && <Note tone="error">{message}</Note>}
+      </Card>
+      <Card
+        title="Patch notes"
+        className="st-patch-card"
+        aside={<span className="st-count">Latest: v{PATCH_NOTES[0].version}</span>}
+      >
+        <p className="st-card-text">Highlights from the latest Lucid updates.</p>
+        <div className="st-patch-list" role="region" aria-label="Patch notes">
+          {visibleNotes.map((note, idx) => {
+            const isCurrent = !!version && version === note.version
+            return (
+              <details key={note.version} className="st-patch-item" open={idx < 2}>
+                <summary>
+                  <span className="st-patch-ver">v{note.version}</span>
+                  {isCurrent ? (
+                    <span className="st-patch-pill current">Current</span>
+                  ) : idx === 0 ? (
+                    <span className="st-patch-pill latest">Latest</span>
+                  ) : null}
+                  <strong className="st-patch-title">{note.title}</strong>
+                  <time className="st-patch-date" dateTime={note.date}>
+                    {note.date}
+                  </time>
+                  <ChevronDown size={15} className="st-patch-chevron" aria-hidden />
+                </summary>
+                <ul className="st-patch-changes">
+                  {note.changes.map((item, i) => (
+                    <li key={i}>
+                      <span className={'st-patch-tag ' + item.kind}>{patchKindLabels[item.kind]}</span>
+                      <span>{item.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )
+          })}
+        </div>
+        {PATCH_NOTES.length > 4 && (
+          <div className="st-patch-more">
+            <button type="button" className="st-link" onClick={() => setShowAllNotes((v) => !v)}>
+              {showAllNotes ? 'Show fewer updates' : `Show ${hiddenCount} earlier updates`}
+            </button>
+          </div>
+        )}
       </Card>
       <Card>
         <Row

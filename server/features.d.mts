@@ -32,6 +32,7 @@ export type FeatureKey =
   | 'audio.listeningEnhancement'
   | 'audio.soundboard'
   | 'audio.customSounds'
+  | 'audio.smartUpload'
   | 'chat.tenor'
   | 'chat.expressions'
   | 'chat.superReactions'

@@ -1,6 +1,7 @@
 import { Clearwave } from './Clearwave'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ConnectionQuality,
   ConnectionState,
   Room,
   RoomEvent,
@@ -12,6 +13,7 @@ import {
   type RemoteVideoTrack,
 } from 'livekit-client'
 import {
+  Activity,
   ArrowLeftToLine,
   Ban,
   Camera,
@@ -47,7 +49,16 @@ import { voicePing } from './voicePing'
 import { callCue, type CallSnapshot } from './cues'
 import { playCue } from './sounds'
 import { enhance } from './enhance'
-import { keyName, micOptions, setInputVolume, setMicBitrate, syncMicMode } from './microphone'
+import { applyMicEncoding, keyName, micOptions, setInputVolume, syncMicMode } from './microphone'
+import {
+  SmartAudioController,
+  VideoYieldController,
+  formatSmartAudioDetail,
+  publishSmartAudioState,
+  type LiveKitQuality,
+  type SmartAudioSnapshot,
+  type StatsReportLike,
+} from './smartAudio'
 import { VoiceSettingsForm } from './VoiceSettings'
 import Soundboard from './Soundboard'
 import { StreamPopout } from './StreamPopout'
@@ -108,6 +119,44 @@ type VideoTrack = LocalVideoTrack | RemoteVideoTrack
 
 function message(e: unknown) {
   return e instanceof Error ? e.message : String(e)
+}
+
+function mapConnectionQuality(quality: ConnectionQuality): LiveKitQuality {
+  if (quality === ConnectionQuality.Excellent) return 'excellent'
+  if (quality === ConnectionQuality.Good) return 'good'
+  if (quality === ConnectionQuality.Poor) return 'poor'
+  if (quality === ConnectionQuality.Lost) return 'lost'
+  return 'unknown'
+}
+
+function sameSmartDisplay(a: SmartAudioSnapshot | null, b: SmartAudioSnapshot | null) {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.enabled === b.enabled &&
+    a.adapted === b.adapted &&
+    a.health === b.health &&
+    a.targetKbps === b.targetKbps &&
+    a.ceilingKbps === b.ceilingKbps &&
+    a.adaptivePtime === b.adaptivePtime &&
+    a.videoYield === b.videoYield &&
+    a.reason === b.reason &&
+    a.rttMs === b.rttMs &&
+    a.queuingDelayMs === b.queuingDelayMs &&
+    a.packetLossPct === b.packetLossPct &&
+    a.jitterMs === b.jitterMs
+  )
+}
+
+function localVideoSenders(client: Room | undefined): RTCRtpSender[] {
+  const self = client?.localParticipant
+  if (!self) return []
+  const senders: RTCRtpSender[] = []
+  for (const source of [Track.Source.Camera, Track.Source.ScreenShare]) {
+    const sender = self.getTrackPublication(source)?.videoTrack?.sender
+    if (sender) senders.push(sender)
+  }
+  return senders
 }
 
 function Sound({
@@ -793,6 +842,7 @@ export default memo(function Voice({
   const noiseAiState = useFeature('audio.noiseAi')
   const noiseDfn3State = useFeature('audio.noiseDfn3')
   const enhanceState = useFeature('audio.listeningEnhancement')
+  const smartUploadState = useFeature('audio.smartUpload')
   const [watchedStreams, setWatchedStreams] = useState<string[]>([])
   const [mutedStreams, setMutedStreams] = useState<string[]>([])
   const [popoutId, setPopoutId] = useState<string | null>(null)
@@ -813,10 +863,11 @@ export default memo(function Voice({
         noiseMode,
         denoise: noiseMode !== 'off',
         enhancement: enhanceState === 'enabled' ? p.enhancement : 'off',
+        smartAudioUpload: smartUploadState === 'enabled' ? p.smartAudioUpload : false,
         background: cameraBgState === 'enabled' ? p.background : '',
       }
     },
-    [noiseAiState, noiseDfn3State, enhanceState, cameraBgState],
+    [noiseAiState, noiseDfn3State, enhanceState, smartUploadState, cameraBgState],
   )
   const activePrefs = sanitizePrefs(prefs)
   const [muted, setMuted] = micControl
@@ -834,6 +885,31 @@ export default memo(function Voice({
   speakerUpdate.current = onSpeakers
   const bitRate = useRef(audioBitrate)
   bitRate.current = audioBitrate
+  const smartUploadEnabled = activePrefs.smartAudioUpload
+  const smartControllerRef = useRef<SmartAudioController | null>(null)
+  if (!smartControllerRef.current) {
+    smartControllerRef.current = new SmartAudioController(audioBitrate, smartUploadEnabled)
+  }
+  const videoYieldRef = useRef<VideoYieldController | null>(null)
+  if (!videoYieldRef.current) {
+    videoYieldRef.current = new VideoYieldController()
+  }
+  const [smartAudio, setSmartAudio] = useState<SmartAudioSnapshot | null>(null)
+  const applySmartSnapshot = useCallback((client: Room | undefined, snap: SmartAudioSnapshot) => {
+    setSmartAudio((prev) => (sameSmartDisplay(prev, snap) ? prev : snap))
+    publishSmartAudioState(snap)
+    const sender = client?.localParticipant?.getTrackPublication(Track.Source.Microphone)?.audioTrack?.sender
+    if (sender) {
+      void applyMicEncoding(sender, {
+        kbps: snap.targetKbps,
+        adaptivePtime: snap.adaptivePtime,
+        priority: 'high',
+      }).catch(() => {})
+    }
+    void videoYieldRef.current?.apply(localVideoSenders(client), snap.videoYield).catch(() => {})
+  }, [])
+  const applySmartRef = useRef(applySmartSnapshot)
+  applySmartRef.current = applySmartSnapshot
   // `saved` mirrors the stored preferences (also in `prefs`). `live` is what the call's devices use.
   const saved = useRef(prefs)
   const live = useRef(prefs)
@@ -902,15 +978,71 @@ export default memo(function Voice({
   useEffect(() => () => speakerUpdate.current([]), [])
 
   useEffect(() => {
-    if (!connected || !micSender) return
+    const controller = smartControllerRef.current!
+    controller.setCeiling(audioBitrate)
+    const snap = controller.setEnabled(smartUploadEnabled)
+    if (!connected) {
+      setSmartAudio(null)
+      publishSmartAudioState(null)
+      return
+    }
+    setSmartAudio((prev) => (sameSmartDisplay(prev, snap) ? prev : snap))
+    publishSmartAudioState(snap)
+    if (!micSender) {
+      if (!smartUploadEnabled) void videoYieldRef.current?.restoreAll().catch(() => {})
+      return
+    }
     let active = true
-    void setMicBitrate(micSender, audioBitrate).catch((e) => {
+    void applyMicEncoding(micSender, {
+      kbps: snap.targetKbps,
+      adaptivePtime: snap.adaptivePtime,
+      priority: 'high',
+    }).catch((e) => {
       if (active) setProblem('Could not update microphone bitrate. ' + message(e))
     })
+    if (!smartUploadEnabled) {
+      void videoYieldRef.current?.restoreAll().catch(() => {})
+    }
     return () => {
       active = false
     }
-  }, [micSender, connected, audioBitrate])
+  }, [micSender, connected, audioBitrate, smartUploadEnabled])
+
+  // Real-time Smart Voice Upload monitor: runs throughout an active call (including in the tray)
+  // so packet loss, jitter, bufferbloat and bandwidth drops are handled before speech breaks up.
+  useEffect(() => {
+    if (!room || !connected || !smartUploadEnabled) return
+    let active = true
+    let timer: number
+    async function poll(client: Room) {
+      if (!active) return
+      const micTrack = client.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack
+      const micStats =
+        micTrack && typeof micTrack.getRTCStatsReport === 'function'
+          ? await micTrack.getRTCStatsReport().catch(() => undefined)
+          : undefined
+      const publisher = client.engine?.pcManager?.publisher
+      const transportStats =
+        publisher && typeof publisher.getStats === 'function'
+          ? await publisher.getStats()?.catch(() => undefined)
+          : undefined
+      if (!active) return
+      const videoSenders = localVideoSenders(client)
+      const snap = smartControllerRef.current!.updateFromReports(
+        micStats as StatsReportLike | undefined,
+        transportStats as StatsReportLike | undefined,
+        { videoActive: videoSenders.length > 0 },
+      )
+      applySmartRef.current(client, snap)
+      const cadence = !micTrack || micTrack.isMuted ? (videoSenders.length ? 1500 : 2500) : 1500
+      timer = window.setTimeout(() => void poll(client), cadence)
+    }
+    timer = window.setTimeout(() => void poll(room), 1500)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [room, connected, smartUploadEnabled])
 
   useEffect(() => {
     let disposed = false
@@ -964,6 +1096,24 @@ export default memo(function Voice({
       .on(RoomEvent.TrackUnmuted, update)
       .on(RoomEvent.ActiveSpeakersChanged, update)
       .on(RoomEvent.AudioPlaybackStatusChanged, playback)
+      .on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+        if (disposed || participant !== client.localParticipant) return
+        const snap = smartControllerRef.current!.setConnectionQuality(mapConnectionQuality(quality))
+        applySmartRef.current(client, snap)
+      })
+      .on(RoomEvent.Reconnecting, () => {
+        if (disposed) return
+        const snap = smartControllerRef.current!.onReconnect()
+        applySmartRef.current(client, snap)
+      })
+      .on(RoomEvent.Reconnected, () => {
+        if (disposed) return
+        const snap = smartControllerRef.current!.onReconnect()
+        applySmartRef.current(client, snap)
+      })
+    smartControllerRef.current!.reset()
+    setSmartAudio(null)
+    publishSmartAudioState(null)
     setConnection(ConnectionState.Connecting)
     setProblem('')
     setPlayBlocked(false)
@@ -1016,6 +1166,8 @@ export default memo(function Voice({
     return () => {
       disposed = true
       clearTimeout(start)
+      void videoYieldRef.current?.restoreAll().catch(() => {})
+      publishSmartAudioState(null)
       void client.dispose().finally(() => audioContext.close())
     }
   }, [url, token, attempt])
@@ -1130,7 +1282,12 @@ export default memo(function Voice({
             track.stop()
             return
           }
-          await local.publishTrack(track, { audioPreset: { maxBitrate: bitRate.current * 1000 } })
+          const initialKbps = smartControllerRef.current?.targetKbps ?? bitRate.current
+          await local.publishTrack(track, {
+            dtx: true,
+            red: true,
+            audioPreset: { maxBitrate: initialKbps * 1000, priority: 'high' },
+          })
         } catch (e) {
           track.stop()
           throw e
@@ -1527,10 +1684,22 @@ export default memo(function Voice({
             {topic}
           </span>
         )}
-        <span className={'vc-status' + (connected ? '' : ' off')}>
+        <span
+          className={'vc-status' + (connected ? '' : ' off')}
+          title={connected && smartAudio?.enabled ? formatSmartAudioDetail(smartAudio) : undefined}
+        >
           <Signal size={15} />
           {label}
         </span>
+        {connected && smartAudio?.enabled && smartAudio.adapted && (
+          <span
+            className={'vc-smart-pill' + (smartAudio.health === 'critical' ? ' critical' : '')}
+            title={formatSmartAudioDetail(smartAudio)}
+          >
+            <Activity size={13} />
+            Smart · {smartAudio.targetKbps} kbps
+          </span>
+        )}
         {toggleMembers && (
           <button title="Toggle members" onClick={toggleMembers}>
             <Users />

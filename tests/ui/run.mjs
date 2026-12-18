@@ -304,6 +304,13 @@ try {
       await button('Revert').click()
       assert.equal(await noise.inputValue(), 'rnnoise')
       assert.equal(await page.getByLabel('Listening enhancement').inputValue(), 'off')
+      const smartUpload = page.getByRole('switch', { name: 'Smart voice upload' })
+      assert.equal(await smartUpload.getAttribute('aria-checked'), 'true')
+      await smartUpload.click()
+      assert.equal(await smartUpload.getAttribute('aria-checked'), 'false')
+      await button('Revert').click()
+      assert.equal(await smartUpload.getAttribute('aria-checked'), 'true')
+      await smartUpload.click()
       await page.getByLabel('Push to talk', { exact: true }).check()
       const threshold = page.getByLabel('Microphone threshold')
       await threshold.fill('35')
@@ -312,9 +319,30 @@ try {
       await page.getByText('Changes saved.', { exact: true }).waitFor()
       assert.ok(await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).pushToTalk))
       assert.equal(await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).micThreshold), 35)
+      assert.equal(
+        await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).smartAudioUpload),
+        false,
+      )
+      await smartUpload.click()
+      await button('Apply changes').click()
+      await page.getByText('Changes saved.', { exact: true }).waitFor()
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage['driftcall.av']).smartAudioUpload), true)
     }
     if (label === 'About') {
       assert.match(await $('.st-about').innerText(), /Beta/)
+      const patchCard = $('.st-patch-card')
+      await patchCard.waitFor()
+      await shot('about-patch-notes')
+      assert.match(await patchCard.innerText(), /v1\.0\.31/)
+      assert.match(await patchCard.innerText(), /Smart Voice Upload/)
+      assert.match(await patchCard.innerText(), /v1\.0\.30/)
+      await patchCard.getByRole('button', { name: /earlier updates/i }).click()
+      assert.match(await patchCard.innerText(), /v1\.0\.22/)
+      assert.ok(
+        await $('.st-main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        'About overflows after expanding patch notes',
+      )
+      await patchCard.getByRole('button', { name: /Show fewer updates/i }).click()
       await page.evaluate(async () => {
         window.__harness.update = { version: '9.0.0', size: 200000 }
         const state = await import('/src/callState.ts')
@@ -605,6 +633,7 @@ try {
       'stream.uhd4k': 'locked',
       'stream.qhd1440': 'disabled',
       'stream.fps60': 'hidden',
+      'audio.smartUpload': 'locked',
     }
     window.__harness.emit({ type: 'state' })
   })
@@ -623,6 +652,15 @@ try {
   const fpsSelect = $('.sq-dialog select').nth(3)
   assert.doesNotMatch(await fpsSelect.innerText(), /60 FPS/)
   await page.keyboard.press('Escape')
+  await button('Settings').click()
+  await $('.st-tab').filter({ hasText: 'Voice & video' }).click()
+  assert.ok(await page.getByRole('switch', { name: 'Smart voice upload' }).isDisabled())
+  await page.evaluate(() => {
+    window.__harness.state.features['audio.smartUpload'] = 'hidden'
+    window.__harness.emit({ type: 'state' })
+  })
+  await page.getByRole('switch', { name: 'Smart voice upload' }).waitFor({ state: 'detached' })
+  await button('Close settings').click()
   console.log('Animated role badges and 4-state APP feature gates passed')
   await page.goto(url)
   await $('.dc-row').first().waitFor()
@@ -718,6 +756,12 @@ try {
   await page.evaluate(() => window.__harness.emit({ type: 'inviteVoice', userId: 2, channelId: 11 }))
   await button('Join voice').click()
   await $('.vc-call .vc-status:not(.off)').waitFor()
+  await page.evaluate(() => window.__harness.quality('poor'))
+  await $('.vc-smart-pill').waitFor()
+  assert.match(await $('.vc-smart-pill').innerText(), /Smart · 32 kbps/)
+  await page.evaluate(() => window.__harness.quality('lost'))
+  await page.waitForFunction(() => document.querySelector('.vc-smart-pill')?.classList.contains('critical'))
+  assert.match(await $('.vc-smart-pill').innerText(), /Smart · 16 kbps/)
   // The floating member panel stays as the user left it; open it for this check.
   if (!(await $('.roster').isVisible())) await $('.ld-people').click()
   await $('.roster').waitFor()

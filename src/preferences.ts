@@ -15,6 +15,7 @@ export const defaults = {
   denoise: true,
   noiseMode: 'rnnoise',
   enhancement: 'off',
+  smartAudioUpload: true,
   pushToTalk: false,
   pushToTalkKey: 'ControlRight',
   ...streamValues(sharpHD),

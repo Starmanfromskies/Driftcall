@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { MonitorUp, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Activity, MonitorUp, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { DeviceTests } from './DeviceTests'
 import { MicThreshold } from './MicThreshold'
 import { pictureBackground } from './cameraBackground'
 import { keyName, talkKey, subscribePreferences, type Preferences } from './preferences'
-import { FeatureGuard, FeatureNotice, optionLabel, useFeature } from './FeatureGate'
+import { FeatureBadge, FeatureGuard, FeatureNotice, optionLabel, useFeature } from './FeatureGate'
+import { getSmartAudioState, subscribeSmartAudioState, type SmartAudioSnapshot } from './smartAudio'
 import {
   entranceSoundGain,
   playCue,
@@ -29,6 +30,7 @@ const formFields = [
   'denoise',
   'noiseMode',
   'enhancement',
+  'smartAudioUpload',
   'pushToTalk',
 ] as const
 const sameForm = (a: Preferences, b: Preferences) => formFields.every((key) => a[key] === b[key])
@@ -63,6 +65,8 @@ export function VoiceSettingsForm({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [testAnalyser, setTestAnalyser] = useState<AnalyserNode | null>(null)
+  const [liveSmart, setLiveSmart] = useState<SmartAudioSnapshot | null>(getSmartAudioState)
+  const smartToggleId = useId()
   const [masterSound, setMasterSound] = useState(soundVolume)
   const [mix, setMix] = useState(soundMix)
   const lastNonZero = useRef<Record<'master' | SoundCategory, number>>({
@@ -81,6 +85,7 @@ export function VoiceSettingsForm({
     }
     return subscribeSoundSettings(sync)
   }, [])
+  useEffect(() => subscribeSmartAudioState(setLiveSmart), [])
   useEffect(
     () => () => {
       previewCancel.current?.()
@@ -91,6 +96,7 @@ export function VoiceSettingsForm({
   const noiseAiState = useFeature('audio.noiseAi')
   const noiseDfn3State = useFeature('audio.noiseDfn3')
   const enhanceState = useFeature('audio.listeningEnhancement')
+  const smartUploadState = useFeature('audio.smartUpload')
   const cameraBgState = useFeature('stream.cameraBackground')
   const effectiveNoise =
     prefs.noiseMode === 'dfn3' && noiseDfn3State !== 'enabled'
@@ -101,6 +107,7 @@ export function VoiceSettingsForm({
         ? 'system'
         : prefs.noiseMode
   const effectiveEnhancement = enhanceState === 'enabled' ? prefs.enhancement : 'off'
+  const effectiveSmartUpload = smartUploadState === 'enabled' && prefs.smartAudioUpload
   const image = customImage(prefs.background) || custom
   const dirty = !sameForm(prefs, saved)
   const load = useCallback(async () => {
@@ -270,6 +277,85 @@ export function VoiceSettingsForm({
       )}
       {(enhanceState === 'locked' || enhanceState === 'disabled') && (
         <FeatureNotice state={enhanceState} label="Listening enhancement" />
+      )}
+      {smartUploadState !== 'hidden' && (
+        <div
+          className={'vc-smart-card' + (smartUploadState !== 'enabled' ? ' restricted' : '')}
+          data-active={effectiveSmartUpload ? 'on' : 'off'}
+        >
+          <div className="vc-smart-head">
+            <div className="vc-smart-title">
+              <Activity size={15} aria-hidden />
+              <label htmlFor={smartToggleId}>Smart voice upload</label>
+              <FeatureBadge state={smartUploadState} compact />
+              {smartUploadState === 'enabled' && (
+                <span
+                  className="vc-smart-badge"
+                  data-state={
+                    !effectiveSmartUpload
+                      ? 'off'
+                      : liveSmart?.active && liveSmart.enabled
+                        ? liveSmart.adapted
+                          ? liveSmart.health === 'critical'
+                            ? 'critical'
+                            : 'adapting'
+                          : 'optimal'
+                        : 'ready'
+                  }
+                >
+                  {!effectiveSmartUpload
+                    ? 'Off'
+                    : liveSmart?.active && liveSmart.enabled
+                      ? liveSmart.adapted
+                        ? `Live · ${liveSmart.targetKbps} kbps`
+                        : `Live · ${liveSmart.targetKbps} kbps · Optimal`
+                      : 'Active'}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              id={smartToggleId}
+              role="switch"
+              className="vc-switch"
+              aria-checked={effectiveSmartUpload}
+              aria-describedby={smartToggleId + '-desc'}
+              disabled={smartUploadState !== 'enabled'}
+              onClick={() => setPrefs({ ...prefs, smartAudioUpload: !prefs.smartAudioUpload })}
+            >
+              <i />
+            </button>
+          </div>
+          <p id={smartToggleId + '-desc'} className="vc-help">
+            Monitors upload packet loss, latency spikes (bufferbloat), jitter and available bandwidth in real
+            time. Automatically lowers voice bitrate down to 12 kbps, adapts Opus packet framing, keeps DTX
+            &amp; RED/FEC protection active, and prioritizes voice over video when your connection weakens.
+          </p>
+          <div className="vc-smart-tags" aria-hidden="true">
+            <span>Adaptive Opus bitrate</span>
+            <span>Bufferbloat guard</span>
+            <span>Adaptive ptime</span>
+            <span>DTX + RED/FEC</span>
+            <span>Voice-first QoS</span>
+          </div>
+          {effectiveSmartUpload && liveSmart?.active && liveSmart.enabled && (
+            <div className="vc-smart-live" role="status">
+              <span>
+                {liveSmart.adapted
+                  ? `Adapting: ${liveSmart.targetKbps} / ${liveSmart.ceilingKbps} kbps${liveSmart.reason ? ' · ' + liveSmart.reason : ''}`
+                  : `Full quality: ${liveSmart.targetKbps} kbps`}
+              </span>
+              {liveSmart.rttMs !== null && <span>RTT {liveSmart.rttMs} ms</span>}
+              {liveSmart.queuingDelayMs >= 20 && <span>+{liveSmart.queuingDelayMs} ms queue</span>}
+              {liveSmart.packetLossPct > 0 && <span>Loss {liveSmart.packetLossPct.toFixed(1)}%</span>}
+              {liveSmart.adaptivePtime && <span>Adaptive framing</span>}
+              {liveSmart.videoYield !== 'none' && <span>Video yielded</span>}
+            </div>
+          )}
+          {(smartUploadState === 'locked' || smartUploadState === 'disabled') && (
+            <FeatureNotice state={smartUploadState} label="Smart voice upload" />
+          )}
+        </div>
       )}
       <p className="vc-help">
         Noise cancellation filters your mic. Listening enhancement only affects other voices on this device.

@@ -241,6 +241,14 @@ export const FEATURES = [
     description: 'Import custom audio clips and trigger automatic entrance sounds.',
     defaultUserState: 'enabled',
   },
+  {
+    key: 'audio.smartUpload',
+    group: 'audio',
+    label: 'Smart Voice Upload',
+    description:
+      'Automatically adapts microphone bitrate, packetization and media priority when upload quality drops.',
+    defaultUserState: 'enabled',
+  },
 
   // Chat, Expressions & Files
   {

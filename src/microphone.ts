@@ -204,10 +204,67 @@ export function keyName(code: string) {
   return code.replace(/([a-z])([A-Z0-9])/g, '$1 $2')
 }
 
-export async function setMicBitrate(sender: RTCRtpSender, kbps: number) {
+type ExtendedAudioEncoding = RTCRtpEncodingParameters & {
+  adaptivePtime?: boolean
+  networkPriority?: RTCPriorityType
+}
+
+export type MicEncodingOptions = {
+  kbps: number
+  adaptivePtime?: boolean
+  priority?: RTCPriorityType
+}
+
+const unsupportedExtendedParams = new WeakSet<RTCRtpSender>()
+
+export async function applyMicEncoding(sender: RTCRtpSender, options: MicEncodingOptions) {
   const params = sender.getParameters()
-  const maxBitrate = kbps * 1000
-  if (!params.encodings.length || params.encodings.every((e) => e.maxBitrate === maxBitrate)) return
-  for (const encoding of params.encodings) encoding.maxBitrate = maxBitrate
-  await sender.setParameters(params)
+  const maxBitrate = Math.round(options.kbps * 1000)
+  const priority = options.priority ?? 'high'
+  const useExtended = !unsupportedExtendedParams.has(sender)
+  const adaptivePtime = useExtended ? options.adaptivePtime : undefined
+  if (!params.encodings.length) return
+  const unchanged = params.encodings.every((e) => {
+    const ext = e as ExtendedAudioEncoding
+    return (
+      ext.maxBitrate === maxBitrate &&
+      (!useExtended || ext.priority === priority) &&
+      (!useExtended || ext.networkPriority === undefined || ext.networkPriority === priority) &&
+      (adaptivePtime === undefined || ext.adaptivePtime === adaptivePtime)
+    )
+  })
+  if (unchanged) return
+  for (const encoding of params.encodings) {
+    const ext = encoding as ExtendedAudioEncoding
+    ext.maxBitrate = maxBitrate
+    if (useExtended) {
+      ext.priority = priority
+      ext.networkPriority = priority
+      if (adaptivePtime !== undefined) ext.adaptivePtime = adaptivePtime
+    }
+  }
+  try {
+    await sender.setParameters(params)
+  } catch {
+    // Some WebRTC implementations reject adaptivePtime or networkPriority; remember and retry with core fields.
+    unsupportedExtendedParams.add(sender)
+    const fallback = sender.getParameters()
+    if (!fallback.encodings.length) return
+    for (const encoding of fallback.encodings) {
+      encoding.maxBitrate = maxBitrate
+      encoding.priority = priority
+    }
+    try {
+      await sender.setParameters(fallback)
+    } catch {
+      const minimal = sender.getParameters()
+      if (!minimal.encodings.length) return
+      for (const encoding of minimal.encodings) encoding.maxBitrate = maxBitrate
+      await sender.setParameters(minimal)
+    }
+  }
+}
+
+export async function setMicBitrate(sender: RTCRtpSender, kbps: number) {
+  await applyMicEncoding(sender, { kbps })
 }

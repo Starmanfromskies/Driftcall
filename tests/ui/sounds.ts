@@ -1,5 +1,12 @@
 // Observe real Web Audio nodes in the local fixture. No live call, camera or microphone.
-import { LocalAudioTrack, RemoteAudioTrack, Room, ConnectionState, RoomEvent } from 'livekit-client'
+import {
+  ConnectionQuality,
+  LocalAudioTrack,
+  RemoteAudioTrack,
+  Room,
+  ConnectionState,
+  RoomEvent,
+} from 'livekit-client'
 import { micOptions, setInputVolume, syncMicMode } from '../../src/microphone'
 import { enhance } from '../../src/enhance'
 const harness = (window as any).__harness
@@ -30,6 +37,15 @@ async function connect(this: Room) {
       peer.isScreenShareEnabled = enabled
       room.emit(RoomEvent.ActiveSpeakersChanged, [])
     }
+  }
+  harness.quality = (level: 'excellent' | 'good' | 'poor' | 'lost') => {
+    const map = {
+      excellent: ConnectionQuality.Excellent,
+      good: ConnectionQuality.Good,
+      poor: ConnectionQuality.Poor,
+      lost: ConnectionQuality.Lost,
+    }
+    room.emit(RoomEvent.ConnectionQualityChanged, map[level], room.localParticipant)
   }
   room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.Connected)
 }
