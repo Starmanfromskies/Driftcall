@@ -37,6 +37,16 @@ type DesktopNotificationAction = {
   userId?: number
   messageId?: number
 }
+type LaunchUpdateStatus = {
+  stage: 'idle' | 'checking' | 'downloading' | 'resetting' | 'installing' | 'error'
+  version?: string
+  percent?: number
+  message?: string
+}
+type StreamOverlaySyncPayload = {
+  items: unknown[]
+  now?: number
+}
 interface ImportMetaEnv {
   // package.json version, defined in vite.config.mjs.
   readonly LUCID_VERSION: string
@@ -47,6 +57,7 @@ interface Window {
     signalReady?(): void
     waitForScreen?(): Promise<void>
     expand?(): Promise<void>
+    onUpdateStatus?(cb: (status: LaunchUpdateStatus) => void): () => void
     zoom?(factor: number): void
     tenor(
       command: { id: string } & (
@@ -56,7 +67,7 @@ interface Window {
       ),
     ): void
     onTenor(cb: (event: TenorEvent) => void): () => void
-    sources(): Promise<{ id: string; name: string; thumbnail: string }[]>
+    sources(): Promise<{ id: string; name: string; thumbnail: string; displayId?: string }[]>
     select(id: string, audio: boolean): Promise<void>
     save(name: string, base64: string): Promise<boolean>
     download(id: number, name: string, token: string): Promise<void>
@@ -102,5 +113,10 @@ interface Window {
     onNotificationAction?(cb: (event: DesktopNotificationAction) => void): () => void
     appSettings(): Promise<AppSettings>
     setAppSettings(changes: Partial<AppSettings>): Promise<AppSettings>
+    streamOverlay?: {
+      start(opts: { displayId?: string; enabled: boolean }): void
+      sync(payload: StreamOverlaySyncPayload): void
+      stop(): void
+    }
   }
 }

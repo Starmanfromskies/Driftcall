@@ -1,7 +1,20 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { LocalVideoTrack, RemoteVideoTrack } from 'livekit-client'
-import { ArrowLeftToLine, LogOut, Maximize, Minimize, Volume2, VolumeX } from 'lucide-react'
+import { ArrowLeftToLine } from 'lucide-react'
+import {
+  type AudiencePacket,
+  type AudiencePermissions,
+  type AudienceStore,
+  type AudienceTool,
+  type TextSize,
+  type TextStyle,
+} from './audienceTools'
+import { AudienceCanvas } from './AudienceCanvas'
+import { AudiencePalette, HostAudiencePopover } from './AudienceToolbar'
+import { StreamDock } from './StreamDock'
+import streamDockCss from './streamDock.css?raw'
+import audienceToolsCss from './audienceTools.css?raw'
 
 type VideoTrack = LocalVideoTrack | RemoteVideoTrack
 
@@ -15,7 +28,7 @@ const popoutCss = `
     overflow: hidden;
     background: #090a0d;
     color: #f2f3f6;
-    font-family: 'Inter Variable', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter Variable', 'Inter', 'Rubik Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
     font-size: 13px;
     user-select: none;
   }
@@ -51,23 +64,22 @@ const popoutCss = `
     gap: 8px;
     transition: opacity 0.2s ease, transform 0.2s ease;
     pointer-events: none;
+    z-index: 14;
   }
   .sp-bar > * {
     pointer-events: auto;
   }
   .sp-top {
     top: 12px;
-    justify-content: space-between;
+    justify-content: flex-start;
   }
-  .sp-bottom {
-    bottom: 12px;
-    justify-content: center;
-  }
-  .sp-wrap[data-idle="true"] .sp-bar {
+  .sp-wrap[data-idle="true"] .sp-bar,
+  .sp-wrap[data-full="true"] .sp-bar {
     opacity: 0;
     pointer-events: none;
   }
-  .sp-wrap[data-idle="true"] .sp-bar > * {
+  .sp-wrap[data-idle="true"] .sp-bar > *,
+  .sp-wrap[data-full="true"] .sp-bar > * {
     pointer-events: none;
   }
   .sp-pill {
@@ -76,9 +88,9 @@ const popoutCss = `
     gap: 7px;
     padding: 6px 10px;
     border-radius: 10px;
-    background: rgba(14, 15, 20, 0.84);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    backdrop-filter: blur(10px);
+    background: rgba(16, 17, 21, 0.88);
+    border: 1px solid rgba(181, 243, 105, 0.14);
+    backdrop-filter: blur(14px);
     color: #f2f3f6;
     font-size: 12px;
     font-weight: 550;
@@ -87,11 +99,11 @@ const popoutCss = `
   .sp-live {
     font-size: 10px;
     font-weight: 750;
-    padding: 2px 5px;
-    border-radius: 4px;
-    background: #df4859;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: linear-gradient(135deg, #ff3b5c, #df304c);
     color: #fff;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
   }
   .sp-stats {
     font-variant-numeric: tabular-nums;
@@ -100,7 +112,7 @@ const popoutCss = `
   }
   .sp-paused {
     position: absolute;
-    z-index: 2;
+    z-index: 12;
     padding: 8px 14px;
     border-radius: 10px;
     background: rgba(14, 15, 20, 0.88);
@@ -109,67 +121,34 @@ const popoutCss = `
     font-size: 12px;
     font-weight: 550;
   }
-  .sp-controls {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 6px 8px;
-    border-radius: 12px;
-    background: rgba(14, 15, 20, 0.88);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    backdrop-filter: blur(12px);
-  }
-  .sp-btn {
-    border: 0;
-    border-radius: 8px;
+  .sp-return-btn {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 7px 10px;
-    background: rgba(255, 255, 255, 0.07);
+    padding: 6px 10px;
+    background: rgba(20, 22, 27, 0.88);
     color: #e8e9ef;
     font: inherit;
     font-size: 12px;
-    font-weight: 550;
+    font-weight: 580;
     cursor: pointer;
-    white-space: nowrap;
-    transition: background 0.14s, color 0.14s;
+    backdrop-filter: blur(14px);
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
   }
-  .sp-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
+  .sp-return-btn:hover {
+    background: rgba(181, 243, 105, 0.14);
+    border-color: rgba(181, 243, 105, 0.35);
     color: #fff;
   }
-  .sp-btn.muted {
-    background: rgba(223, 72, 89, 0.24);
-    color: #ff9aa5;
+  .sp-wrap .sd-shell.sd-inline {
+    opacity: 1;
+    transform: translateY(0);
   }
-  .sp-btn.danger {
-    background: rgba(223, 72, 89, 0.22);
-    color: #ff9aa5;
-  }
-  .sp-btn.danger:hover {
-    background: #c93748;
-    color: #fff;
-  }
-  .sp-btn svg {
-    width: 15px;
-    height: 15px;
-    flex: none;
-  }
-  .sp-vol {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 0 6px;
-    font-variant-numeric: tabular-nums;
-    font-size: 12px;
-    color: #d6d8e0;
-  }
-  .sp-vol input {
-    width: 96px;
-    accent-color: #b5f369;
-    cursor: pointer;
+  .sp-wrap[data-idle="true"] .sd-shell.sd-inline:not(:has(.sd-popover)):not(:has(.sd-popover-host)):not(:has(.sd-audience-btn.sd-active)) {
+    opacity: 0;
+    pointer-events: none;
   }
 `
 
@@ -177,15 +156,17 @@ function PopoutVideo({
   track,
   local,
   streamPaused,
+  videoRef,
+  onStats,
 }: {
   track: VideoTrack
   local: boolean
   streamPaused?: boolean
+  videoRef: RefObject<HTMLVideoElement | null>
+  onStats: (stats: string) => void
 }) {
-  const ref = useRef<HTMLVideoElement>(null)
-  const [stats, showStats] = useState('')
   useEffect(() => {
-    const el = ref.current
+    const el = videoRef.current
     if (!el) return
     track.attach(el)
     const ensurePlay = () => {
@@ -220,7 +201,7 @@ function PopoutVideo({
         ]
           .filter(Boolean)
           .join(' · ')
-        showStats((prev) => (prev === next ? prev : next))
+        onStats(next)
       })
     }
     const timer = window.setInterval(read, 1400)
@@ -231,24 +212,22 @@ function PopoutVideo({
       mediaTrack?.removeEventListener?.('unmute', ensurePlay)
       track.detach(el)
     }
-  }, [track, local, streamPaused])
+  }, [track, local, streamPaused, videoRef, onStats])
   useEffect(() => {
-    if (!streamPaused && ref.current?.paused) void ref.current.play().catch(() => {})
-  }, [streamPaused])
+    if (!streamPaused && videoRef.current?.paused) void videoRef.current.play().catch(() => {})
+  }, [streamPaused, videoRef])
   return (
     <>
-      <video ref={ref} autoPlay playsInline muted />
+      <video ref={videoRef} autoPlay playsInline muted />
       {streamPaused && !local && <div className="sp-paused">Stream paused — waiting for bandwidth…</div>}
-      {stats && (
-        <div className="sp-bar sp-top" style={{ justifyContent: 'flex-end', pointerEvents: 'none' }}>
-          <span className="sp-pill sp-stats">{stats}</span>
-        </div>
-      )}
     </>
   )
 }
 
 export function StreamPopout({
+  hostId,
+  selfId,
+  selfName,
   name,
   local,
   track,
@@ -259,9 +238,30 @@ export function StreamPopout({
   onToggleStreamMute,
   onReturn,
   onLeave,
+  onStopSharing,
   onError,
   focusRef,
+  audienceStore,
+  audiencePermissions,
+  audienceState,
+  audienceCount,
+  audienceTool,
+  audienceColor,
+  audienceWidth,
+  audienceTextStyle,
+  audienceTextSize,
+  onAudienceTool,
+  onAudienceColor,
+  onAudienceWidth,
+  onAudienceTextStyle,
+  onAudienceTextSize,
+  onSendAudiencePacket,
+  onUpdateHostPermissions,
+  showDesktopOverlayToggle,
 }: {
+  hostId: string
+  selfId: string
+  selfName: string
   name: string
   local: boolean
   track?: VideoTrack
@@ -272,13 +272,35 @@ export function StreamPopout({
   onToggleStreamMute: () => void
   onReturn: () => void
   onLeave?: () => void
+  onStopSharing?: () => void
   onError: (msg: string) => void
   focusRef: MutableRefObject<(() => void) | null>
+  audienceStore: AudienceStore
+  audiencePermissions: AudiencePermissions
+  audienceState: 'enabled' | 'locked' | 'disabled' | 'hidden'
+  audienceCount: number
+  audienceTool: AudienceTool
+  audienceColor: string
+  audienceWidth: number
+  audienceTextStyle: TextStyle
+  audienceTextSize: TextSize
+  onAudienceTool: (tool: AudienceTool) => void
+  onAudienceColor: (color: string) => void
+  onAudienceWidth: (width: number) => void
+  onAudienceTextStyle: (style: TextStyle) => void
+  onAudienceTextSize: (size: TextSize) => void
+  onSendAudiencePacket: (packet: AudiencePacket) => void
+  onUpdateHostPermissions?: (next: AudiencePermissions) => void
+  showDesktopOverlayToggle?: boolean
 }) {
   const [mount, setMount] = useState<HTMLElement | null>(null)
   const [idle, setIdle] = useState(false)
   const [isFull, setIsFull] = useState(false)
+  const [stats, setStats] = useState('')
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const winRef = useRef<Window | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const idleTimer = useRef<number>(0)
   const returnRef = useRef(onReturn)
   returnRef.current = onReturn
@@ -302,7 +324,7 @@ export function StreamPopout({
     }
     child.document.title = name + ' · Stream — Lucid'
     const style = child.document.createElement('style')
-    style.textContent = popoutCss
+    style.textContent = popoutCss + '\n' + streamDockCss + '\n' + audienceToolsCss
     child.document.head.appendChild(style)
     const root = child.document.createElement('div')
     root.id = 'lucid-popout-root'
@@ -360,82 +382,144 @@ export function StreamPopout({
     else void doc.documentElement.requestFullscreen().catch(() => {})
   }
 
+  const canAnnotate = audienceState === 'enabled' && paletteOpen
+  const handleToggleAudience = () => {
+    if (audienceState !== 'enabled') return
+    if (local) {
+      setHostMenuOpen((v) => !v)
+    } else {
+      setPaletteOpen((v) => !v)
+    }
+  }
+
   if (!mount) return null
   return createPortal(
     <div
       className="sp-wrap"
-      data-idle={idle ? 'true' : 'false'}
+      data-idle={idle && !paletteOpen && !hostMenuOpen ? 'true' : 'false'}
+      data-full={isFull ? 'true' : 'false'}
       onMouseMove={bumpActivity}
       onMouseEnter={bumpActivity}
       onFocus={bumpActivity}
-      onDoubleClick={toggleFullscreen}
+      onDoubleClick={() => {
+        if (!canAnnotate) toggleFullscreen()
+      }}
     >
       {track ? (
-        <PopoutVideo track={track} local={local} streamPaused={streamPaused} />
+        <PopoutVideo
+          track={track}
+          local={local}
+          streamPaused={streamPaused}
+          videoRef={videoRef}
+          onStats={setStats}
+        />
       ) : (
         <div className="sp-empty">Waiting for stream…</div>
       )}
-      <div className="sp-bar sp-top" style={{ justifyContent: 'flex-start' }}>
+
+      {track && (
+        <AudienceCanvas
+          hostId={hostId}
+          isHost={local}
+          selfId={selfId}
+          selfName={selfName}
+          store={audienceStore}
+          permissions={audiencePermissions}
+          active={canAnnotate}
+          tool={audienceTool}
+          color={audienceColor}
+          width={audienceWidth}
+          textStyle={audienceTextStyle}
+          textSize={audienceTextSize}
+          videoRef={videoRef}
+          onSendPacket={onSendAudiencePacket}
+        />
+      )}
+
+      <div className="sp-bar sp-top">
         <span className="sp-pill">
           <span className="sp-live">LIVE</span>
           <span>
             {name}
             {local ? ' (you)' : ''} · Screen
           </span>
+          {stats && <span className="sp-stats">{stats}</span>}
         </span>
+        <button type="button" className="sp-return-btn" title="Return stream to stage" onClick={onReturn}>
+          <ArrowLeftToLine size={14} />
+          Return to stage
+        </button>
       </div>
-      <div className="sp-bar sp-bottom" onDoubleClick={(e) => e.stopPropagation()}>
-        <div className="sp-controls">
-          {!local && (
-            <>
-              <button
-                type="button"
-                className={'sp-btn' + (streamMuted || streamVolume === 0 ? ' muted' : '')}
-                title={streamMuted ? 'Unmute stream audio' : 'Mute stream audio'}
-                aria-label={streamMuted ? 'Unmute stream audio' : 'Mute stream audio'}
-                onClick={onToggleStreamMute}
-              >
-                {streamMuted || streamVolume === 0 ? <VolumeX /> : <Volume2 />}
-                {streamMuted || streamVolume === 0 ? 'Stream muted' : 'Stream audio'}
-              </button>
-              <label className="sp-vol" aria-label="Stream audio volume">
-                <input
-                  type="range"
-                  min={0}
-                  max={200}
-                  value={streamMuted ? 0 : streamVolume}
-                  aria-label="Stream volume"
-                  onChange={(e) => {
-                    const next = Number(e.currentTarget.value)
-                    if (streamMuted && next > 0) onToggleStreamMute()
-                    onStreamVolume(next)
-                  }}
-                />
-                <span>{streamMuted ? 0 : streamVolume}%</span>
-              </label>
-            </>
-          )}
-          <button
-            type="button"
-            className="sp-btn"
-            title={isFull ? 'Exit full screen' : 'Toggle full screen'}
-            onClick={toggleFullscreen}
-          >
-            {isFull ? <Minimize /> : <Maximize />}
-            {isFull ? 'Exit full screen' : 'Full screen'}
-          </button>
-          <button type="button" className="sp-btn" title="Return stream to stage" onClick={onReturn}>
-            <ArrowLeftToLine />
-            Return to stage
-          </button>
-          {!local && onLeave && (
-            <button type="button" className="sp-btn danger" title="Leave stream" onClick={onLeave}>
-              <LogOut />
-              Leave stream
-            </button>
-          )}
-        </div>
-      </div>
+
+      <StreamDock
+        name={name}
+        local={local}
+        isFullscreen={isFull}
+        stats={stats}
+        streamVolume={streamVolume}
+        streamMuted={streamMuted}
+        onStreamVolume={onStreamVolume}
+        onToggleStreamMute={onToggleStreamMute}
+        popoutState="hidden"
+        onToggleFullscreen={toggleFullscreen}
+        onLeaveStream={!local ? onLeave : undefined}
+        onStopSharing={local ? onStopSharing : undefined}
+        audienceState={audienceState}
+        audienceEnabledByHost={audiencePermissions.enabled}
+        audienceOpen={local ? hostMenuOpen || paletteOpen : paletteOpen}
+        activeAnnotationCount={audienceCount}
+        onToggleAudience={handleToggleAudience}
+        keepOpen={hostMenuOpen}
+        targetDocument={winRef.current?.document}
+        popover={
+          local && hostMenuOpen && onUpdateHostPermissions ? (
+            <HostAudiencePopover
+              permissions={audiencePermissions}
+              onChange={onUpdateHostPermissions}
+              onOpenPalette={() => {
+                setHostMenuOpen(false)
+                setPaletteOpen((v) => !v)
+              }}
+              onClearAll={() => {
+                audienceStore.applyPacket({ t: 'c', h: hostId }, selfId)
+                onSendAudiencePacket({ t: 'c', h: hostId })
+              }}
+              paletteOpen={paletteOpen}
+              activeCount={audienceCount}
+              showOverlayOption={showDesktopOverlayToggle}
+              onClose={() => setHostMenuOpen(false)}
+            />
+          ) : null
+        }
+      />
+
+      {canAnnotate && (
+        <AudiencePalette
+          isHost={local}
+          permissions={audiencePermissions}
+          tool={audienceTool}
+          color={audienceColor}
+          width={audienceWidth}
+          textStyle={audienceTextStyle}
+          textSize={audienceTextSize}
+          canUndo={audienceStore.getActiveItems(hostId).some((item) => item.authorId === selfId)}
+          onToolChange={onAudienceTool}
+          onColorChange={onAudienceColor}
+          onWidthChange={onAudienceWidth}
+          onTextStyleChange={onAudienceTextStyle}
+          onTextSizeChange={onAudienceTextSize}
+          onUndo={() => {
+            const removedId = audienceStore.undoLast(hostId, selfId)
+            if (removedId) onSendAudiencePacket({ t: 'd', h: hostId, id: removedId })
+          }}
+          onClear={() => {
+            const packet: AudiencePacket = local ? { t: 'c', h: hostId } : { t: 'c', h: hostId, own: true }
+            audienceStore.applyPacket(packet, selfId)
+            onSendAudiencePacket(packet)
+          }}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
     </div>,
     mount,
   )

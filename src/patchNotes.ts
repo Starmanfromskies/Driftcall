@@ -14,6 +14,29 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.36',
+    date: '2026-12-19',
+    title: 'Audience Tools, Fullscreen Stream Dock & Seamless Launch Updater',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Added Audience Tools for live screen shares: draw point-by-point in real time with classic and animated brushes (Neon, Sparkle, Plasma, Rainbow, Highlighter, Chalk, Pen), place Arrows, Rectangles, Circles, Lines and styled Text callouts, erase or undo, and automatically fade markings after 3 seconds by default.',
+      },
+      {
+        kind: 'new',
+        text: 'Added live author name tags beside every stroke, shape and text callout, plus live mid-stream Host controls (toggle Audience Tools, brushes, shapes, text, textures, auto-fade timer or Clear All without stopping the stream) and a capture-excluded click-through desktop overlay so hosts see drawings right on their screen.',
+      },
+      {
+        kind: 'improved',
+        text: 'Redesigned stream controls in the Lucid theme palette with a red-highlighted Audience Tools button and a top-center auto-hiding fullscreen dock with an initial top-edge cursor hint so nothing obstructs fullscreen streams.',
+      },
+      {
+        kind: 'improved',
+        text: 'Replaced legacy Windows update and setup dialogs with Lucid’s dark launch card: Lucid now checks, downloads with live percentage, animates a reset to 0%, installs silently with Lucid’s taskbar icon and relaunches automatically.',
+      },
+    ],
+  },
+  {
     version: '1.0.35',
     date: '2026-12-19',
     title: 'Diagnostics Engine, Streaming Stability & Smart Voice Upload Tuning',

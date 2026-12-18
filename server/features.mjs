@@ -197,6 +197,14 @@ export const FEATURES = [
     description: 'Open a live stream in its own resizable window separate from the stage.',
     defaultUserState: 'enabled',
   },
+  {
+    key: 'stream.audienceTools',
+    group: 'stream',
+    label: 'Audience Tools (Live Stream Annotations)',
+    description:
+      'Draw live strokes with animated textures, shapes and text callouts over active screen shares.',
+    defaultUserState: 'enabled',
+  },
 
   // Voice & Audio
   {

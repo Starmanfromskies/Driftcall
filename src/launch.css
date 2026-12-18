@@ -75,6 +75,10 @@
   line-height: 22px;
   margin-top: 6px;
 }
+.launch-status {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
 .launch-progress {
   width: 136px;
   height: 3px;
@@ -90,6 +94,17 @@
   border-radius: inherit;
   transform-origin: left;
 }
+.launch[data-update='downloading'] .launch-progress i {
+  animation: none;
+  transform: none;
+}
+.launch[data-update='resetting'] .launch-progress i {
+  animation: none;
+  transform: none;
+}
+.launch[data-update='installing'] .launch-progress i {
+  width: 38%;
+}
 .launch:is([data-phase='expanding'], [data-phase='revealing']) {
   -webkit-app-region: no-drag;
 }
@@ -103,16 +118,26 @@
   .launch-tools {
     transition: opacity 180ms ease-out;
   }
-  .launch-phrase span {
+  .launch-phrase span:not(.launch-status) {
     display: block;
     animation: launch-line 1700ms ease both;
   }
-  .launch[data-phase='loading'] .launch-progress i {
+  .launch[data-phase='loading']:not([data-update]) .launch-progress i {
     width: 38%;
     animation: launch-wait 1250ms ease-in-out infinite alternate;
   }
-  .launch[data-phase='ready'] .launch-progress i {
+  .launch[data-phase='ready']:not([data-update]) .launch-progress i {
     animation: launch-fill 5s linear both;
+  }
+  .launch[data-update='downloading'] .launch-progress i {
+    transition: width 200ms ease-out;
+  }
+  .launch[data-update='resetting'] .launch-progress i {
+    transition: width 360ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .launch[data-update='installing'] .launch-progress i {
+    width: 38%;
+    animation: launch-install-sweep 1150ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
   .launch:is([data-phase='expanding'], [data-phase='revealing']) .launch-center {
     transform: translateY(23px) scale(1.14);
@@ -155,6 +180,14 @@
 @keyframes launch-fill {
   from {
     transform: scaleX(0);
+  }
+}
+@keyframes launch-install-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(275%);
   }
 }
 

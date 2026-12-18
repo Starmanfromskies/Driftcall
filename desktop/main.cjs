@@ -23,6 +23,8 @@ const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
 const { trayAnimator, trayMenu } = require('./tray.cjs')
 const { createNotificationCenter } = require('./notifications.cjs')
+const { createStreamOverlay } = require('./stream-overlay.cjs')
+const { createLaunchUpdater, isCompactUpdater, cardOrigin } = require('./launch-updater.cjs')
 const { normal, minimum, destination, splashOptions } = require('./launch.cjs')
 const network = require('./network.cjs')
 const { appId, taskbarDetails, brandWindow } = require('./identity.cjs')
@@ -284,11 +286,25 @@ async function start() {
       }
     },
   })
+  const streamOverlay = createStreamOverlay({
+    BrowserWindow,
+    screen,
+    ipcMain,
+    iconPath: path.join(__dirname, 'icon.png'),
+  })
+  let lastSharedDisplayId = ''
   win.on('focus', () => notifications.clearAll())
-  win.webContents.on('render-process-gone', () => notifications.clearAll())
-  win.webContents.on('did-start-loading', () => notifications.clearAll())
+  win.webContents.on('render-process-gone', () => {
+    notifications.clearAll()
+    streamOverlay.stop()
+  })
+  win.webContents.on('did-start-loading', () => {
+    notifications.clearAll()
+    streamOverlay.stop()
+  })
   app.on('before-quit', () => {
     notifications.destroy()
+    streamOverlay.destroy()
     for (const child of popouts) {
       if (!child.isDestroyed()) child.destroy()
     }
@@ -367,14 +383,42 @@ async function start() {
       if (!layer.isDestroyed()) layer.destroy()
       if (focus && !dismissed && !win.isDestroyed() && win.isVisible()) win.focus()
     }
+    const launchUpdater = createLaunchUpdater({
+      updates,
+      app,
+      spawn,
+      isLinux: Boolean(linux),
+      currentVersion: app.getVersion(),
+      getTempDir: () => app.getPath('temp'),
+      sendToSplash: (status) => {
+        if (!layer.isDestroyed() && !layer.webContents.isDestroyed()) {
+          layer.webContents.send('intro-update', status)
+        }
+      },
+      getSplashBounds: () => (!layer.isDestroyed() ? layer.getBounds() : null),
+      quitApp: () => {
+        quitting = true
+        app.quit()
+      },
+    })
     layer.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     layer.webContents.on('will-navigate', (e) => e.preventDefault())
     layer.webContents.once('did-finish-load', () => {
       if (!layer.isDestroyed()) layer.show()
+      if (app.isPackaged && !linux) {
+        void routing.then(() => launchUpdater.runStartupCheck({ timeoutMs: 3500 }))
+      }
     })
-    layer.once('closed', reveal)
-    layer.webContents.once('render-process-gone', finish)
+    layer.once('closed', () => {
+      launchUpdater.cancel()
+      reveal()
+    })
+    layer.webContents.once('render-process-gone', () => {
+      launchUpdater.cancel()
+      finish()
+    })
     layer.on('close', () => {
+      launchUpdater.cancel()
       if (!quitting && !revealed) {
         dismissed = true
         win.close()
@@ -397,6 +441,7 @@ async function start() {
       else if (action === 'close') layer.close()
     })
     intro('intro-expand', async () => {
+      launchUpdater.cancel()
       if (!reducedMotion() && !layer.isMinimized()) await new Promise((resolve) => setTimeout(resolve, 620))
       setTimeout(finish, 300)
       reveal()
@@ -571,13 +616,29 @@ async function start() {
       thumbnailSize: { width: 384, height: 216 },
     })
     availableTimer = setTimeout(clearSources, 120_000)
-    return available.map(({ id, name, thumbnail }) => ({ id, name, thumbnail: thumbnail.toDataURL() }))
+    return available.map(({ id, name, thumbnail, display_id }) => ({
+      id,
+      name,
+      thumbnail: thumbnail.toDataURL(),
+      displayId: display_id || '',
+    }))
   })
   handle('select', (id, audio) => {
     const source = available.find((s) => s.id === id)
     clearSources()
     if (!source) throw Error('Choose a window or screen again.')
+    lastSharedDisplayId = source.display_id || ''
     selection = { source, audio: !linux && audio }
+  })
+  on('stream-overlay:start', (opts) => {
+    const displayId = (opts && typeof opts.displayId === 'string' && opts.displayId) || lastSharedDisplayId
+    streamOverlay.start({ displayId, enabled: opts?.enabled !== false })
+  })
+  on('stream-overlay:sync', (payload) => {
+    streamOverlay.sync(payload)
+  })
+  on('stream-overlay:stop', () => {
+    streamOverlay.stop()
   })
   handle('check', async () => {
     latest = await (linux || updates).check(app.getVersion())
@@ -596,13 +657,18 @@ async function start() {
         return
       }
       const file = await updates.install(latest, app.getPath('temp'), sendProgress)
-      // The compact updater and NSIS show their own progress and prompts, so keep them visible.
-      const child = spawn(file, [], { detached: true, stdio: 'ignore', windowsHide: false })
+      const compact = isCompactUpdater(file)
+      const origin = !win.isDestroyed() ? cardOrigin(win.getBounds()) : null
+      const args = compact
+        ? ['--auto', '--wait-pid=' + process.pid, ...(origin ? ['--x=' + origin.x, '--y=' + origin.y] : [])]
+        : ['/S', '--updated', '--force-run']
+      const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: !compact })
       await new Promise((resolve, reject) => {
         child.once('spawn', resolve)
         child.once('error', reject)
       })
       child.unref()
+      quitting = true
       app.quit()
     } finally {
       updating = false

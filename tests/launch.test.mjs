@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { normal, destination, splashOptions } from '../desktop/launch.cjs'
+import { cardOrigin } from '../desktop/launch-updater.cjs'
 import { phrases, shufflePhrases } from '../src/launchPhrases.ts'
 
 test('the opening phrases include the three originals and 50 distinct short alternatives', () => {
@@ -36,4 +37,5 @@ test('the opening layer is transparent with no native border or shadow', () => {
 test('the normal window keeps its bounds after a centered reveal', () => {
   const bounds = { ...normal, x: 200, y: 90 }
   assert.deepEqual(destination(bounds, { x: 0, y: 0, width: 1920, height: 1080 }), bounds)
+  assert.deepEqual(cardOrigin(bounds), { x: 620, y: 347 })
 })

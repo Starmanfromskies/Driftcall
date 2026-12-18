@@ -380,4 +380,15 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
   progress: () => () => {},
   appSettings: async () => settings,
   setAppSettings: async (c: any) => (settings = { ...settings, ...c }),
+  streamOverlay: {
+    start: (opts: unknown) => {
+      ;(window as any).__harness.overlayStart = opts
+    },
+    sync: (payload: unknown) => {
+      ;(window as any).__harness.overlaySync = payload
+    },
+    stop: () => {
+      ;(window as any).__harness.overlayStopped = true
+    },
+  },
 }

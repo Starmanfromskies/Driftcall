@@ -244,6 +244,11 @@ export const webBridge: Window['drift'] = {
   async setAppSettings() {
     throw Error('Desktop options are not available in the browser.')
   },
+  streamOverlay: {
+    start() {},
+    sync() {},
+    stop() {},
+  },
 }
 
 export const isWeb = import.meta.env.MODE === 'web'

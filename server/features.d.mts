@@ -26,6 +26,7 @@ export type FeatureKey =
   | 'stream.camera'
   | 'stream.cameraBackground'
   | 'stream.popout'
+  | 'stream.audienceTools'
   | 'audio.highBitrate'
   | 'audio.noiseAi'
   | 'audio.noiseDfn3'

@@ -768,6 +768,12 @@ try {
   await page.locator('[aria-label="Adjust stream volume"]').click()
   await page.locator('[aria-label="Stream volume"]').waitFor()
   await page.locator('[aria-label="Open in another window"]').waitFor()
+  // Redesigned StreamDock Audience Tools button (with red circular highlight) opens studio palette.
+  await page.locator('[data-audience-btn="true"] .sd-red-halo').waitFor({ state: 'attached' })
+  await page.locator('[aria-label="Audience Tools"]').click()
+  await page.locator('.aud-palette[role="toolbar"]').waitFor()
+  await shot('stream-audience-tools')
+  await page.locator('[aria-label="Exit drawing mode"]').click()
   await page.locator('[aria-label="Leave stream"]').click()
   await button('Watch stream').waitFor()
   assert.deepEqual(await page.evaluate(() => window.__harness.subCalls), [false, true, false])

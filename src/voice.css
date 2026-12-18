@@ -405,6 +405,61 @@
   background: #c8ff85;
   color: var(--vc-ink);
 }
+.vc-host-aud-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.vc-call .vc-actions button.vc-host-aud-btn {
+  background: rgba(255, 59, 92, 0.14);
+  border: 1px solid rgba(255, 77, 109, 0.42);
+  color: #fff2f5;
+  padding: 0 14px 0 10px;
+  gap: 8px;
+}
+.vc-call .vc-actions button.vc-host-aud-btn:hover:not(:disabled) {
+  background: rgba(255, 59, 92, 0.24);
+  border-color: rgba(255, 92, 120, 0.72);
+  color: #fff;
+}
+.vc-call .vc-actions button.vc-host-aud-btn.active {
+  background: linear-gradient(135deg, rgba(181, 243, 105, 0.22), rgba(255, 59, 92, 0.22));
+  border-color: var(--vc-lime);
+}
+.vc-call .vc-actions button.vc-host-aud-btn.paused {
+  opacity: 0.78;
+}
+.vc-host-aud-circle {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, #ff5c79, #e12648 75%);
+  color: #fff;
+  box-shadow:
+    0 0 0 2px rgba(255, 77, 109, 0.35),
+    0 0 12px rgba(255, 59, 92, 0.55);
+  flex-shrink: 0;
+}
+.vc-host-aud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7c818f;
+}
+.vc-host-aud-dot.on {
+  background: var(--vc-lime);
+  box-shadow: 0 0 8px rgba(181, 243, 105, 0.85);
+}
+.vc-host-aud-pop {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+}
 .vc-call button.vc-primary {
   padding: 12px 16px;
   width: 100%;

@@ -75,4 +75,9 @@ contextBridge.exposeInMainWorld('drift', {
     ipc.on('progress', f)
     return () => ipc.off('progress', f)
   },
+  streamOverlay: {
+    start: (opts) => ipc.send('stream-overlay:start', opts),
+    sync: (payload) => ipc.send('stream-overlay:sync', payload),
+    stop: () => ipc.send('stream-overlay:stop'),
+  },
 })

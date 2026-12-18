@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -18,6 +19,16 @@ const Ready = createContext<(() => void) | undefined>(undefined)
 const holdMs = 5000
 type Phase = 'loading' | 'ready' | 'expanding' | 'revealing' | 'done'
 
+export type LaunchUpdateStage = 'idle' | 'downloading' | 'resetting' | 'installing'
+export type LaunchUpdateStatus = {
+  stage: LaunchUpdateStage
+  version?: string
+  percent?: number
+}
+type SplashBridge = typeof window.drift & {
+  onUpdateStatus?: (cb: (status: LaunchUpdateStatus) => void) => () => void
+}
+
 // Signal only after the actual first screen has committed, including a usable retry screen.
 export function useLaunchReady(ready: boolean) {
   const finish = useContext(Ready)
@@ -26,15 +37,16 @@ export function useLaunchReady(ready: boolean) {
   }, [ready, finish])
 }
 
-function Splash({ phase }: { phase: Exclude<Phase, 'done'> }) {
+function Splash({ phase, update }: { phase: Exclude<Phase, 'done'>; update: LaunchUpdateStatus }) {
   const [lines] = useState(shufflePhrases)
   const [index, setIndex] = useState(0)
   const expanding = phase === 'expanding' || phase === 'revealing'
+  const updating = update.stage !== 'idle'
   useEffect(() => {
-    if (expanding) return
+    if (expanding || updating) return
     const timer = window.setInterval(() => setIndex((n) => (n + 1) % lines.length), 1700)
     return () => clearInterval(timer)
-  }, [expanding, lines])
+  }, [expanding, updating, lines])
   useLayoutEffect(() => {
     const root = document.getElementById('root')!
     root.inert = true
@@ -42,8 +54,23 @@ function Splash({ phase }: { phase: Exclude<Phase, 'done'> }) {
       root.inert = false
     }
   }, [])
+  const percent = Math.max(0, Math.min(100, Math.round(update.percent ?? 0)))
+  const statusText =
+    update.stage === 'downloading'
+      ? `Downloading Lucid ${update.version ? update.version + '…' : 'update…'} ${percent}%`
+      : update.stage === 'resetting'
+        ? 'Download complete'
+        : update.stage === 'installing'
+          ? 'Installing Lucid update…'
+          : null
+  const barStyle =
+    update.stage === 'downloading'
+      ? { width: `${percent}%` }
+      : update.stage === 'resetting'
+        ? { width: '0%' }
+        : undefined
   return createPortal(
-    <div className="launch" data-phase={phase}>
+    <div className="launch" data-phase={phase} data-update={updating ? update.stage : undefined}>
       <div className="launch-tools">
         <button aria-label="Minimize" onClick={() => window.drift.chrome('min')}>
           <Minus size={15} />
@@ -52,7 +79,7 @@ function Splash({ phase }: { phase: Exclude<Phase, 'done'> }) {
           <X size={15} />
         </button>
       </div>
-      <div className="launch-center" role="status" aria-label="Opening Lucid">
+      <div className="launch-center" role="status" aria-label={updating ? 'Updating Lucid' : 'Opening Lucid'}>
         <div className="launch-mark" aria-hidden="true">
           <Clearwave size={80} speaking />
         </div>
@@ -61,10 +88,14 @@ function Splash({ phase }: { phase: Exclude<Phase, 'done'> }) {
           <span className="launch-beta">BETA</span>
         </div>
         <div className="launch-phrase">
-          <span key={index}>{lines[index]}</span>
+          {statusText ? (
+            <span className="launch-status">{statusText}</span>
+          ) : (
+            <span key={index}>{lines[index]}</span>
+          )}
         </div>
         <div className="launch-progress" aria-hidden="true">
-          <i />
+          <i style={barStyle} />
         </div>
       </div>
     </div>,
@@ -74,6 +105,10 @@ function Splash({ phase }: { phase: Exclude<Phase, 'done'> }) {
 
 export function Launch({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Phase>(window.drift.expand ? 'loading' : 'done')
+  const [update, setUpdate] = useState<LaunchUpdateStatus>({ stage: 'idle' })
+  const phaseRef = useRef<Phase>(phase)
+  phaseRef.current = phase
+  const updating = update.stage !== 'idle'
   const ready = useCallback(() => {
     window.drift.signalReady?.()
     setPhase((old) => (old === 'loading' ? 'ready' : old))
@@ -85,10 +120,32 @@ export function Launch({ children }: { children: ReactNode }) {
     void window.drift.waitForScreen().then(ready)
   }, [ready])
   useEffect(() => {
-    if (phase === 'ready') {
-      const timer = window.setTimeout(() => setPhase('expanding'), holdMs)
-      return () => clearTimeout(timer)
-    }
+    const bridge = window.drift as SplashBridge
+    return bridge.onUpdateStatus?.((next) => {
+      if (!next || typeof next !== 'object') return
+      if (phaseRef.current === 'expanding' || phaseRef.current === 'revealing' || phaseRef.current === 'done')
+        return
+      const stage: LaunchUpdateStage =
+        next.stage === 'downloading' || next.stage === 'resetting' || next.stage === 'installing'
+          ? next.stage
+          : 'idle'
+      const percent =
+        typeof next.percent === 'number' && Number.isFinite(next.percent)
+          ? Math.max(0, Math.min(100, Math.round(next.percent)))
+          : 0
+      setUpdate({
+        stage,
+        version: typeof next.version === 'string' ? next.version : undefined,
+        percent,
+      })
+    })
+  }, [])
+  useEffect(() => {
+    if (phase !== 'ready' || updating) return
+    const timer = window.setTimeout(() => setPhase('expanding'), holdMs)
+    return () => clearTimeout(timer)
+  }, [phase, updating])
+  useEffect(() => {
     if (phase === 'expanding') {
       const reveal = () => setPhase('revealing')
       void window.drift.expand!().then(reveal, reveal)
@@ -102,7 +159,7 @@ export function Launch({ children }: { children: ReactNode }) {
   return (
     <Ready.Provider value={phase === 'loading' || window.drift.signalReady ? ready : undefined}>
       {children}
-      {phase !== 'done' && <Splash phase={phase} />}
+      {phase !== 'done' && <Splash phase={phase} update={update} />}
     </Ready.Provider>
   )
 }

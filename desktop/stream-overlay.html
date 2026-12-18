@@ -1,0 +1,899 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'"
+    />
+    <title>Lucid Stream Overlay</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+      #canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="canvas" aria-hidden="true"></canvas>
+    <script>
+      ;(() => {
+        const canvas = document.getElementById('canvas')
+        const ctx = canvas.getContext('2d', { alpha: true })
+        if (!ctx) return
+
+        const DEFAULT_TTL_MS = 3000
+        const FADE_MS = 650
+        const VIEWPORT_MARGIN = 10
+        const FONT_STACK =
+          "'Inter Variable', 'Inter', 'Rubik', 'Vazirmatn', 'Segoe UI', 'Tahoma', system-ui, -apple-system, sans-serif"
+        const RTL_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/
+
+        const motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
+        let reducedMotion = motionQuery ? motionQuery.matches : false
+        if (motionQuery) {
+          const onMotionChange = (e) => {
+            reducedMotion = !!e.matches
+          }
+          if (motionQuery.addEventListener) motionQuery.addEventListener('change', onMotionChange)
+          else if (motionQuery.addListener) motionQuery.addListener(onMotionChange)
+        }
+
+        let viewW = 1
+        let viewH = 1
+        let dpr = 1
+        let items = []
+        let syncBaseNow = Date.now()
+        let syncPerfAt = performance.now()
+        let rafId = 0
+
+        function resizeCanvas() {
+          const nextW = Math.max(1, window.innerWidth || 1)
+          const nextH = Math.max(1, window.innerHeight || 1)
+          const nextDpr = Math.min(Math.max(1, window.devicePixelRatio || 1), 3)
+          if (nextW === viewW && nextH === viewH && nextDpr === dpr) return
+          viewW = nextW
+          viewH = nextH
+          dpr = nextDpr
+          canvas.width = Math.max(1, Math.round(viewW * dpr))
+          canvas.height = Math.max(1, Math.round(viewH * dpr))
+        }
+
+        function clamp(v, min, max) {
+          return v < min ? min : v > max ? max : v
+        }
+
+        function mulberry32(seed) {
+          let a = seed >>> 0 || 0x9e3779b9
+          return function () {
+            a |= 0
+            a = (a + 0x6d2b79f5) | 0
+            let t = Math.imul(a ^ (a >>> 15), 1 | a)
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+          }
+        }
+
+        function roundedRectPath(x, y, w, h, r) {
+          const radius = Math.max(0, Math.min(r, w / 2, h / 2))
+          ctx.beginPath()
+          ctx.moveTo(x + radius, y)
+          ctx.arcTo(x + w, y, x + w, y + h, radius)
+          ctx.arcTo(x + w, y + h, x, y + h, radius)
+          ctx.arcTo(x, y + h, x, y, radius)
+          ctx.arcTo(x, y, x + w, y, radius)
+          ctx.closePath()
+        }
+
+        function computeAlpha(item, now) {
+          if (item.ttlMs === 0 || typeof item.finishedAt !== 'number' || item.finishedAt <= 0) return 1
+          const ttl = typeof item.ttlMs === 'number' && item.ttlMs > 0 ? item.ttlMs : DEFAULT_TTL_MS
+          const remaining = item.finishedAt + ttl - now
+          if (remaining <= 0) return 0
+          if (remaining >= FADE_MS) return 1
+          const t = remaining / FADE_MS
+          return t * t * (3 - 2 * t)
+        }
+
+        function resolveStrokeWidth(rawWidth, scale) {
+          const w = typeof rawWidth === 'number' && Number.isFinite(rawWidth) ? rawWidth : 2.2
+          const px = w <= 6 ? w * 2.7 : w
+          return Math.max(1.8, px * scale)
+        }
+
+        function resolveFontPx(fontSize, scale) {
+          const base =
+            fontSize === 'lg'
+              ? 24
+              : fontSize === 'sm'
+                ? 14
+                : fontSize === 'md'
+                  ? 18
+                  : typeof fontSize === 'number' && Number.isFinite(fontSize)
+                    ? clamp(fontSize, 10, 72)
+                    : 18
+          return Math.round(clamp(base * scale, 11, 96))
+        }
+
+        function traceSmoothStroke(pts) {
+          ctx.beginPath()
+          if (pts.length === 1) {
+            ctx.moveTo(pts[0][0], pts[0][1])
+            ctx.lineTo(pts[0][0] + 0.01, pts[0][1] + 0.01)
+            return
+          }
+          ctx.moveTo(pts[0][0], pts[0][1])
+          if (pts.length === 2) {
+            ctx.lineTo(pts[1][0], pts[1][1])
+            return
+          }
+          for (let i = 1; i < pts.length - 1; i++) {
+            const mx = (pts[i][0] + pts[i + 1][0]) * 0.5
+            const my = (pts[i][1] + pts[i + 1][1]) * 0.5
+            ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my)
+          }
+          const last = pts[pts.length - 1]
+          ctx.lineTo(last[0], last[1])
+        }
+
+        function samplePolyline(pts, spacing) {
+          const samples = []
+          if (!pts.length) return samples
+          if (pts.length === 1) {
+            samples.push({ x: pts[0][0], y: pts[0][1], nx: 0, ny: -1, dist: 0 })
+            return samples
+          }
+          const step = Math.max(2, spacing)
+          let totalDist = 0
+          let nextEmit = 0
+          let lastNx = 0
+          let lastNy = -1
+          for (let i = 1; i < pts.length; i++) {
+            const ax = pts[i - 1][0]
+            const ay = pts[i - 1][1]
+            const bx = pts[i][0]
+            const by = pts[i][1]
+            const dx = bx - ax
+            const dy = by - ay
+            const segLen = Math.hypot(dx, dy)
+            if (segLen < 0.001) continue
+            const nx = -dy / segLen
+            const ny = dx / segLen
+            lastNx = nx
+            lastNy = ny
+            while (nextEmit <= totalDist + segLen) {
+              const t = (nextEmit - totalDist) / segLen
+              samples.push({
+                x: ax + dx * t,
+                y: ay + dy * t,
+                nx,
+                ny,
+                dist: nextEmit,
+              })
+              nextEmit += step
+            }
+            totalDist += segLen
+          }
+          const end = pts[pts.length - 1]
+          if (samples.length === 0) {
+            samples.push({ x: end[0], y: end[1], nx: lastNx, ny: lastNy, dist: totalDist })
+          } else if (totalDist - samples[samples.length - 1].dist > 0.5) {
+            samples.push({ x: end[0], y: end[1], nx: lastNx, ny: lastNy, dist: totalDist })
+          }
+          return samples
+        }
+
+        function drawFourPointStar(x, y, outerR, innerR, rotation) {
+          ctx.save()
+          ctx.translate(x, y)
+          ctx.rotate(rotation)
+          ctx.beginPath()
+          for (let i = 0; i < 8; i++) {
+            const r = i % 2 === 0 ? outerR : innerR
+            const angle = (i * Math.PI) / 4
+            const sx = Math.cos(angle) * r
+            const sy = Math.sin(angle) * r
+            if (i === 0) ctx.moveTo(sx, sy)
+            else ctx.lineTo(sx, sy)
+          }
+          ctx.closePath()
+          ctx.fill()
+          ctx.restore()
+        }
+
+        function drawAuthorPill(name, accentColor, anchorX, anchorY, alpha, scale) {
+          if (!name) return
+          ctx.save()
+          const isRtl = RTL_RE.test(name)
+          const fontSize = Math.round(11.5 * scale)
+          const padX = Math.round(9 * scale)
+          const dotR = Math.max(2.8, 3.2 * scale)
+          const dotGap = Math.round(6 * scale)
+          const pillH = Math.round(22 * scale)
+
+          ctx.font = `600 ${fontSize}px ${FONT_STACK}`
+          ctx.direction = isRtl ? 'rtl' : 'ltr'
+          const metrics = ctx.measureText(name)
+          const textW = Math.ceil(metrics.width)
+          const pillW = Math.ceil(padX * 2 + dotR * 2 + dotGap + textW)
+
+          const x = clamp(
+            Math.round(anchorX),
+            VIEWPORT_MARGIN,
+            Math.max(VIEWPORT_MARGIN, viewW - pillW - VIEWPORT_MARGIN),
+          )
+          const y = clamp(
+            Math.round(anchorY),
+            VIEWPORT_MARGIN,
+            Math.max(VIEWPORT_MARGIN, viewH - pillH - VIEWPORT_MARGIN),
+          )
+
+          ctx.globalAlpha = alpha * 0.94
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
+          ctx.shadowBlur = 10 * scale
+          ctx.shadowOffsetY = 2 * scale
+          ctx.fillStyle = 'rgba(14, 16, 23, 0.88)'
+          roundedRectPath(x, y, pillW, pillH, pillH / 2)
+          ctx.fill()
+
+          ctx.shadowColor = 'transparent'
+          ctx.shadowBlur = 0
+          ctx.shadowOffsetY = 0
+          ctx.lineWidth = Math.max(1, 1.15 * scale)
+          ctx.strokeStyle = accentColor
+          ctx.globalAlpha = alpha * 0.58
+          roundedRectPath(x + 0.5, y + 0.5, pillW - 1, pillH - 1, pillH / 2)
+          ctx.stroke()
+
+          // Colored presence dot
+          const dotX = isRtl ? x + pillW - padX - dotR : x + padX + dotR
+          const centerY = y + pillH * 0.5
+          ctx.globalAlpha = alpha
+          ctx.fillStyle = accentColor
+          ctx.shadowColor = accentColor
+          ctx.shadowBlur = 6 * scale
+          ctx.beginPath()
+          ctx.arc(dotX, centerY, dotR, 0, Math.PI * 2)
+          ctx.fill()
+
+          // Author label
+          ctx.shadowColor = 'transparent'
+          ctx.shadowBlur = 0
+          ctx.fillStyle = '#f4f6fc'
+          ctx.textBaseline = 'middle'
+          ctx.textAlign = isRtl ? 'right' : 'left'
+          const textX = isRtl ? dotX - dotR - dotGap : dotX + dotR + dotGap
+          ctx.fillText(name, textX, centerY + 0.5)
+          ctx.restore()
+        }
+
+        function drawStrokeItem(item, alpha, tSec, scale) {
+          const rawPts = item.points
+          if (!Array.isArray(rawPts) || rawPts.length === 0) return
+
+          const pts = new Array(rawPts.length)
+          for (let i = 0; i < rawPts.length; i++) {
+            pts[i] = [rawPts[i][0] * viewW, rawPts[i][1] * viewH]
+          }
+
+          const strokeW = resolveStrokeWidth(item.width, scale)
+          const tool = item.tool || 'pen'
+          const color = item.color || '#b5f369'
+          let pillColor = color
+
+          ctx.save()
+          ctx.lineCap = 'round'
+          ctx.lineJoin = 'round'
+
+          if (tool === 'neon') {
+            const pulse = reducedMotion ? 1 : 0.86 + 0.14 * Math.sin(tSec * 6.5 + (item.seed % 11))
+            traceSmoothStroke(pts)
+            ctx.globalAlpha = alpha * 0.42
+            ctx.strokeStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = strokeW * 3.8 * pulse
+            ctx.lineWidth = strokeW * 2.1
+            ctx.stroke()
+
+            ctx.globalAlpha = alpha * 0.94
+            ctx.shadowBlur = strokeW * 1.8 * pulse
+            ctx.lineWidth = strokeW * 1.15
+            ctx.stroke()
+
+            ctx.globalAlpha = alpha * 0.96
+            ctx.strokeStyle = '#ffffff'
+            ctx.shadowColor = '#ffffff'
+            ctx.shadowBlur = strokeW * 0.55
+            ctx.lineWidth = Math.max(1.4, strokeW * 0.42)
+            ctx.stroke()
+          } else if (tool === 'sparkle') {
+            traceSmoothStroke(pts)
+            ctx.globalAlpha = alpha * 0.35
+            ctx.strokeStyle = 'rgba(10, 12, 18, 0.55)'
+            ctx.lineWidth = strokeW + 2.4 * scale
+            ctx.stroke()
+
+            ctx.globalAlpha = alpha * 0.92
+            ctx.strokeStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = strokeW * 1.6
+            ctx.lineWidth = strokeW
+            ctx.stroke()
+
+            ctx.globalAlpha = alpha * 0.65
+            ctx.strokeStyle = '#ffffff'
+            ctx.shadowBlur = 0
+            ctx.lineWidth = Math.max(1.1, strokeW * 0.32)
+            ctx.stroke()
+
+            const samples = samplePolyline(pts, Math.max(13 * scale, strokeW * 2.6))
+            const rand = mulberry32(item.seed || 1)
+            for (let i = 0; i < samples.length; i++) {
+              const s = samples[i]
+              const offset = (rand() - 0.5) * strokeW * 3.2
+              const along = (rand() - 0.5) * strokeW * 1.4
+              const phase = rand() * Math.PI * 2
+              const speed = 4.2 + rand() * 4.5
+              const sizeBase = (0.65 + rand() * 0.95) * Math.max(4.5 * scale, strokeW * 1.15)
+              const twinkle = reducedMotion
+                ? 0.85
+                : 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(tSec * speed + phase), 1.6)
+              const px = s.x + s.nx * offset - s.ny * along
+              const py = s.y + s.ny * offset + s.nx * along
+
+              ctx.globalAlpha = alpha * twinkle
+              ctx.fillStyle = '#ffffff'
+              ctx.shadowColor = color
+              ctx.shadowBlur = sizeBase * 1.3
+              drawFourPointStar(
+                px,
+                py,
+                sizeBase * (0.65 + 0.35 * twinkle),
+                sizeBase * 0.22,
+                phase + (reducedMotion ? 0 : tSec * 0.7),
+              )
+
+              // Secondary colored micro-glint
+              const gx = s.x - s.nx * offset * 0.7
+              const gy = s.y - s.ny * offset * 0.7
+              ctx.globalAlpha = alpha * (0.35 + 0.65 * (1 - twinkle))
+              ctx.fillStyle = color
+              ctx.beginPath()
+              ctx.arc(gx, gy, Math.max(1.2, strokeW * 0.28), 0, Math.PI * 2)
+              ctx.fill()
+            }
+          } else if (tool === 'plasma') {
+            const samples = samplePolyline(pts, Math.max(6 * scale, strokeW * 1.15))
+
+            // Outer glowing plasma sheath
+            traceSmoothStroke(pts)
+            ctx.globalAlpha = alpha * 0.4
+            ctx.strokeStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = strokeW * 3.1
+            ctx.lineWidth = strokeW * 1.9
+            ctx.stroke()
+
+            // Two electric harmonic wave arcs traveling along the stroke
+            if (samples.length >= 2) {
+              const phaseSpeed = reducedMotion ? 0 : tSec * 12
+              for (let strand = 0; strand < 2; strand++) {
+                ctx.beginPath()
+                const sign = strand === 0 ? 1 : -1
+                const freq = strand === 0 ? 0.11 : 0.165
+                const amp = strokeW * (strand === 0 ? 0.75 : 0.52)
+                for (let i = 0; i < samples.length; i++) {
+                  const s = samples[i]
+                  const taper =
+                    i === 0 || i === samples.length - 1
+                      ? 0
+                      : Math.min(1, Math.min(i, samples.length - 1 - i) / 3)
+                  const wave =
+                    Math.sin(s.dist * freq - phaseSpeed + strand * 2.1 + (item.seed % 7)) * amp * sign * taper
+                  const px = s.x + s.nx * wave
+                  const py = s.y + s.ny * wave
+                  if (i === 0) ctx.moveTo(px, py)
+                  else ctx.lineTo(px, py)
+                }
+                ctx.globalAlpha = alpha * (strand === 0 ? 0.92 : 0.75)
+                ctx.strokeStyle = strand === 0 ? color : '#d8f6ff'
+                ctx.shadowColor = color
+                ctx.shadowBlur = strokeW * 1.8
+                ctx.lineWidth = Math.max(1.3, strokeW * (strand === 0 ? 0.62 : 0.36))
+                ctx.stroke()
+              }
+            }
+
+            // Traveling energy core shimmer
+            traceSmoothStroke(pts)
+            ctx.globalAlpha = alpha * 0.9
+            ctx.strokeStyle = '#ffffff'
+            ctx.shadowColor = color
+            ctx.shadowBlur = strokeW * 1.1
+            ctx.lineWidth = Math.max(1.2, strokeW * 0.36)
+            ctx.stroke()
+
+            // Drifting plasma embers
+            const rand = mulberry32((item.seed || 1) ^ 0x51a5)
+            const emberStride = Math.max(2, Math.floor(samples.length / 26) || 1)
+            for (let i = 0; i < samples.length; i += emberStride) {
+              const s = samples[i]
+              const phase = rand() * Math.PI * 2
+              const travel = reducedMotion ? 0.5 : s.dist * 0.045 - tSec * 6.5 + phase
+              const pulse = 0.5 + 0.5 * Math.sin(travel)
+              const orbit = (rand() - 0.5) * strokeW * 2.8
+              const ex = s.x + s.nx * orbit
+              const ey = s.y + s.ny * orbit
+              ctx.globalAlpha = alpha * (0.35 + 0.65 * pulse)
+              ctx.fillStyle = pulse > 0.62 ? '#ffffff' : color
+              ctx.shadowColor = color
+              ctx.shadowBlur = strokeW * 1.4
+              ctx.beginPath()
+              ctx.arc(ex, ey, Math.max(1.4, strokeW * (0.26 + 0.24 * pulse)), 0, Math.PI * 2)
+              ctx.fill()
+            }
+          } else if (tool === 'rainbow') {
+            const speedOffset = reducedMotion ? 0 : tSec * 165
+            const baseHue = (item.seed || 0) % 360
+            pillColor = `hsl(${Math.round((((baseHue - speedOffset) % 360) + 360) % 360)}, 95%, 64%)`
+
+            // Contrast backing so rainbow pops on light and dark games
+            traceSmoothStroke(pts)
+            ctx.globalAlpha = alpha * 0.42
+            ctx.strokeStyle = 'rgba(10, 12, 18, 0.65)'
+            ctx.lineWidth = strokeW + 2.6 * scale
+            ctx.stroke()
+
+            const samples = samplePolyline(pts, Math.max(5 * scale, strokeW * 0.85))
+            if (samples.length <= 1) {
+              ctx.globalAlpha = alpha
+              ctx.fillStyle = pillColor
+              ctx.shadowColor = pillColor
+              ctx.shadowBlur = strokeW * 1.2
+              ctx.beginPath()
+              ctx.arc(pts[0][0], pts[0][1], strokeW * 0.55, 0, Math.PI * 2)
+              ctx.fill()
+            } else {
+              ctx.lineWidth = strokeW
+              for (let i = 1; i < samples.length; i++) {
+                const prev = samples[i - 1]
+                const curr = samples[i]
+                const hue = (((curr.dist * 0.55 - speedOffset + baseHue) % 360) + 360) % 360
+                const segColor = `hsl(${hue.toFixed(1)}, 96%, 62%)`
+                ctx.beginPath()
+                ctx.moveTo(prev.x, prev.y)
+                ctx.lineTo(curr.x, curr.y)
+                ctx.globalAlpha = alpha * 0.96
+                ctx.strokeStyle = segColor
+                ctx.shadowColor = segColor
+                ctx.shadowBlur = strokeW * 0.9
+                ctx.stroke()
+              }
+            }
+          } else if (tool === 'highlighter') {
+            traceSmoothStroke(pts)
+            ctx.lineCap = 'butt'
+            ctx.lineJoin = 'round'
+            ctx.globalAlpha = alpha * 0.38
+            ctx.strokeStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = 4 * scale
+            ctx.lineWidth = Math.max(strokeW * 2.6, 15 * scale)
+            ctx.stroke()
+
+            ctx.globalAlpha = alpha * 0.14
+            ctx.strokeStyle = '#ffffff'
+            ctx.shadowBlur = 0
+            ctx.lineWidth = Math.max(2, strokeW * 0.75)
+            ctx.stroke()
+          } else if (tool === 'chalk') {
+            traceSmoothStroke(pts)
+            ctx.globalAlpha = alpha * 0.36
+            ctx.strokeStyle = color
+            ctx.lineWidth = strokeW * 1.15
+            ctx.stroke()
+
+            const samples = samplePolyline(pts, Math.max(2.6 * scale, strokeW * 0.42))
+            const rand = mulberry32((item.seed || 1) ^ 0xc4a1)
+            const grainsPerStep = Math.min(7, Math.max(3, Math.round(strokeW * 0.65)))
+            for (let i = 0; i < samples.length; i++) {
+              const s = samples[i]
+              for (let g = 0; g < grainsPerStep; g++) {
+                const spread = (rand() - 0.5) * strokeW * 1.35
+                const jitter = (rand() - 0.5) * strokeW * 0.65
+                const gx = s.x + s.nx * spread - s.ny * jitter
+                const gy = s.y + s.ny * spread + s.nx * jitter
+                const r = Math.max(0.8, (0.4 + rand() * 0.95) * Math.min(2.6 * scale, strokeW * 0.28))
+                ctx.globalAlpha = alpha * (0.28 + rand() * 0.58)
+                ctx.fillStyle = rand() > 0.76 ? 'rgba(255, 255, 255, 0.85)' : color
+                ctx.fillRect(gx - r * 0.5, gy - r * 0.5, r, r)
+              }
+            }
+          } else {
+            // Standard smooth pen
+            traceSmoothStroke(pts)
+            ctx.globalAlpha = alpha * 0.46
+            ctx.strokeStyle = 'rgba(10, 12, 18, 0.6)'
+            ctx.lineWidth = strokeW + 2.4 * scale
+            ctx.stroke()
+
+            ctx.globalAlpha = alpha * 0.98
+            ctx.strokeStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = 4 * scale
+            ctx.lineWidth = strokeW
+            ctx.stroke()
+          }
+
+          ctx.restore()
+
+          const tip = pts[pts.length - 1]
+          drawAuthorPill(item.authorName, pillColor, tip[0] + 12 * scale, tip[1] - 12 * scale, alpha, scale)
+        }
+
+        function drawShapeItem(item, alpha, scale) {
+          const x1 = item.x1 * viewW
+          const y1 = item.y1 * viewH
+          const x2 = item.x2 * viewW
+          const y2 = item.y2 * viewH
+          const strokeW = resolveStrokeWidth(item.width, scale)
+          const color = item.color || '#b5f369'
+          const tool = item.tool || 'arrow'
+
+          ctx.save()
+          ctx.lineCap = 'round'
+          ctx.lineJoin = 'round'
+
+          const strokeWithHalo = (drawPath) => {
+            drawPath()
+            ctx.globalAlpha = alpha * 0.52
+            ctx.strokeStyle = 'rgba(10, 12, 18, 0.72)'
+            ctx.shadowBlur = 0
+            ctx.lineWidth = strokeW + 2.8 * scale
+            ctx.stroke()
+
+            drawPath()
+            ctx.globalAlpha = alpha * 0.98
+            ctx.strokeStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = 8 * scale
+            ctx.lineWidth = strokeW
+            ctx.stroke()
+          }
+
+          let pillX = x2 + 10 * scale
+          let pillY = y2 - 12 * scale
+
+          if (tool === 'line') {
+            strokeWithHalo(() => {
+              ctx.beginPath()
+              ctx.moveTo(x1, y1)
+              ctx.lineTo(x2, y2)
+            })
+          } else if (tool === 'arrow') {
+            const dx = x2 - x1
+            const dy = y2 - y1
+            const len = Math.hypot(dx, dy)
+            const angle = Math.atan2(dy, dx)
+            const headLen = Math.min(Math.max(12 * scale, len * 0.38), Math.max(16 * scale, strokeW * 3.8))
+            const spread = 0.48
+            const shaftEndX = len > headLen * 0.6 ? x2 - Math.cos(angle) * (headLen * 0.55) : x2
+            const shaftEndY = len > headLen * 0.6 ? y2 - Math.sin(angle) * (headLen * 0.55) : y2
+
+            strokeWithHalo(() => {
+              ctx.beginPath()
+              ctx.moveTo(x1, y1)
+              ctx.lineTo(shaftEndX, shaftEndY)
+            })
+
+            if (len >= 2) {
+              const leftX = x2 - Math.cos(angle - spread) * headLen
+              const leftY = y2 - Math.sin(angle - spread) * headLen
+              const rightX = x2 - Math.cos(angle + spread) * headLen
+              const rightY = y2 - Math.sin(angle + spread) * headLen
+              const notchX = x2 - Math.cos(angle) * (headLen * 0.72)
+              const notchY = y2 - Math.sin(angle) * (headLen * 0.72)
+
+              ctx.beginPath()
+              ctx.moveTo(x2, y2)
+              ctx.lineTo(leftX, leftY)
+              ctx.lineTo(notchX, notchY)
+              ctx.lineTo(rightX, rightY)
+              ctx.closePath()
+
+              ctx.globalAlpha = alpha * 0.52
+              ctx.strokeStyle = 'rgba(10, 12, 18, 0.75)'
+              ctx.shadowBlur = 0
+              ctx.lineWidth = Math.max(2, strokeW * 0.6)
+              ctx.stroke()
+
+              ctx.globalAlpha = alpha * 0.98
+              ctx.fillStyle = color
+              ctx.shadowColor = color
+              ctx.shadowBlur = 8 * scale
+              ctx.fill()
+            }
+          } else if (tool === 'rect') {
+            const rx = Math.min(x1, x2)
+            const ry = Math.min(y1, y2)
+            const rw = Math.abs(x2 - x1)
+            const rh = Math.abs(y2 - y1)
+            const radius = Math.min(12 * scale, rw * 0.25, rh * 0.25)
+
+            roundedRectPath(rx, ry, rw, rh, radius)
+            ctx.globalAlpha = alpha * 0.1
+            ctx.fillStyle = color
+            ctx.fill()
+
+            strokeWithHalo(() => {
+              roundedRectPath(rx, ry, rw, rh, radius)
+            })
+
+            pillX = rx
+            pillY = ry > 34 * scale ? ry - 28 * scale : ry + rh + 6 * scale
+          } else if (tool === 'ellipse') {
+            const cx = (x1 + x2) * 0.5
+            const cy = (y1 + y2) * 0.5
+            const radX = Math.max(0.5, Math.abs(x2 - x1) * 0.5)
+            const radY = Math.max(0.5, Math.abs(y2 - y1) * 0.5)
+
+            ctx.beginPath()
+            ctx.ellipse(cx, cy, radX, radY, 0, 0, Math.PI * 2)
+            ctx.globalAlpha = alpha * 0.1
+            ctx.fillStyle = color
+            ctx.fill()
+
+            strokeWithHalo(() => {
+              ctx.beginPath()
+              ctx.ellipse(cx, cy, radX, radY, 0, 0, Math.PI * 2)
+            })
+
+            const topY = cy - radY
+            pillX = cx - radX
+            pillY = topY > 34 * scale ? topY - 28 * scale : cy + radY + 6 * scale
+          }
+
+          ctx.restore()
+          drawAuthorPill(item.authorName, color, pillX, pillY, alpha, scale)
+        }
+
+        function drawTextItem(item, alpha, currentNow, scale) {
+          const rawText = typeof item.text === 'string' ? item.text : ''
+          if (!rawText) return
+          const showCaret =
+            item.finishedAt === null && (reducedMotion || Math.floor(currentNow / 450) % 2 === 0)
+          const displayText = showCaret ? rawText + '|' : rawText
+          const lines = displayText.split('\n').slice(0, 6)
+          const color = item.color || '#b5f369'
+          const style = item.textStyle === 'neon' ? 'neon' : 'pill'
+          const fontPx = resolveFontPx(item.fontSize, scale)
+          const lineH = Math.round(fontPx * 1.28)
+          const isRtl = RTL_RE.test(rawText)
+
+          ctx.save()
+          ctx.font = `${style === 'neon' ? 700 : 600} ${fontPx}px ${FONT_STACK}`
+          ctx.direction = isRtl ? 'rtl' : 'ltr'
+          ctx.textBaseline = 'top'
+
+          let maxLineW = 0
+          for (let i = 0; i < lines.length; i++) {
+            const w = ctx.measureText(lines[i]).width
+            if (w > maxLineW) maxLineW = w
+          }
+          maxLineW = Math.ceil(maxLineW)
+
+          let boxX = 0
+          let boxY = 0
+          let boxW = 0
+          let boxH = 0
+
+          if (style === 'pill') {
+            const padL = Math.round(16 * scale)
+            const padR = Math.round(14 * scale)
+            const padY = Math.round(7 * scale)
+            const barW = Math.max(3, Math.round(3.5 * scale))
+            boxW = Math.min(viewW - VIEWPORT_MARGIN * 2, Math.ceil(maxLineW + padL + padR))
+            boxH = Math.ceil(lines.length * lineH + padY * 2)
+            boxX = clamp(
+              Math.round(item.x * viewW),
+              VIEWPORT_MARGIN,
+              Math.max(VIEWPORT_MARGIN, viewW - boxW - VIEWPORT_MARGIN),
+            )
+            boxY = clamp(
+              Math.round(item.y * viewH),
+              VIEWPORT_MARGIN,
+              Math.max(VIEWPORT_MARGIN, viewH - boxH - VIEWPORT_MARGIN),
+            )
+
+            const radius = Math.min(14 * scale, boxH * 0.45)
+
+            // Dark glass capsule
+            ctx.globalAlpha = alpha * 0.94
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.52)'
+            ctx.shadowBlur = 18 * scale
+            ctx.shadowOffsetY = 4 * scale
+            ctx.fillStyle = 'rgba(14, 16, 23, 0.88)'
+            roundedRectPath(boxX, boxY, boxW, boxH, radius)
+            ctx.fill()
+
+            ctx.shadowColor = 'transparent'
+            ctx.shadowBlur = 0
+            ctx.shadowOffsetY = 0
+
+            // Subtle glass rim
+            ctx.globalAlpha = alpha * 0.24
+            ctx.strokeStyle = '#ffffff'
+            ctx.lineWidth = Math.max(1, 1.1 * scale)
+            roundedRectPath(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1, radius)
+            ctx.stroke()
+
+            // Colored left bar
+            const barInset = Math.round(7 * scale)
+            ctx.globalAlpha = alpha
+            ctx.fillStyle = color
+            ctx.shadowColor = color
+            ctx.shadowBlur = 8 * scale
+            roundedRectPath(
+              boxX + 4 * scale,
+              boxY + barInset,
+              barW,
+              Math.max(8, boxH - barInset * 2),
+              barW / 2,
+            )
+            ctx.fill()
+
+            // Text lines
+            ctx.shadowColor = 'transparent'
+            ctx.shadowBlur = 0
+            ctx.fillStyle = '#f6f8ff'
+            ctx.textAlign = isRtl ? 'right' : 'left'
+            const textAnchorX = isRtl ? boxX + boxW - padR : boxX + padL
+            for (let i = 0; i < lines.length; i++) {
+              ctx.fillText(lines[i], textAnchorX, boxY + padY + i * lineH, boxW - padL - padR)
+            }
+          } else {
+            // Neon glowing text with crisp dark stroke halo
+            const pad = Math.round(8 * scale)
+            boxW = Math.min(viewW - VIEWPORT_MARGIN * 2, maxLineW + pad * 2)
+            boxH = Math.ceil(lines.length * lineH + pad * 2)
+            boxX = clamp(
+              Math.round(item.x * viewW),
+              VIEWPORT_MARGIN,
+              Math.max(VIEWPORT_MARGIN, viewW - boxW - VIEWPORT_MARGIN),
+            )
+            boxY = clamp(
+              Math.round(item.y * viewH),
+              VIEWPORT_MARGIN,
+              Math.max(VIEWPORT_MARGIN, viewH - boxH - VIEWPORT_MARGIN),
+            )
+
+            ctx.lineJoin = 'round'
+            ctx.miterLimit = 2
+            ctx.textAlign = isRtl ? 'right' : 'left'
+            const textAnchorX = isRtl ? boxX + boxW - pad : boxX + pad
+
+            for (let i = 0; i < lines.length; i++) {
+              const ly = boxY + pad + i * lineH
+              const line = lines[i]
+
+              // Crisp dark halo for guaranteed readability on bright games
+              ctx.globalAlpha = alpha * 0.92
+              ctx.strokeStyle = 'rgba(10, 12, 18, 0.92)'
+              ctx.shadowColor = 'rgba(0, 0, 0, 0.65)'
+              ctx.shadowBlur = 6 * scale
+              ctx.lineWidth = Math.max(4, fontPx * 0.22)
+              ctx.strokeText(line, textAnchorX, ly, boxW - pad * 2)
+
+              // Outer neon bloom
+              ctx.globalAlpha = alpha * 0.95
+              ctx.fillStyle = color
+              ctx.shadowColor = color
+              ctx.shadowBlur = fontPx * 0.72
+              ctx.fillText(line, textAnchorX, ly, boxW - pad * 2)
+
+              // Hot luminous core tint
+              ctx.globalAlpha = alpha * 0.52
+              ctx.fillStyle = '#ffffff'
+              ctx.shadowBlur = fontPx * 0.2
+              ctx.fillText(line, textAnchorX, ly, boxW - pad * 2)
+            }
+          }
+
+          ctx.restore()
+
+          const pillY = boxY > 34 * scale ? boxY - 28 * scale : boxY + boxH + 6 * scale
+          drawAuthorPill(item.authorName, color, boxX, pillY, alpha, scale)
+        }
+
+        function stopLoop() {
+          if (rafId) {
+            cancelAnimationFrame(rafId)
+            rafId = 0
+          }
+        }
+
+        function render(perfNow) {
+          rafId = 0
+          resizeCanvas()
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.clearRect(0, 0, viewW, viewH)
+
+          if (!items.length) return
+
+          const currentNow = syncBaseNow + (perfNow - syncPerfAt)
+          const tSec = perfNow / 1000
+          const scale = clamp(Math.min(viewW, viewH) / 720, 0.55, 2.5)
+
+          const alive = []
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i]
+            const alpha = computeAlpha(item, currentNow)
+            if (alpha <= 0) continue
+            alive.push(item)
+            if (item.kind === 'stroke') drawStrokeItem(item, alpha, tSec, scale)
+            else if (item.kind === 'shape') drawShapeItem(item, alpha, scale)
+            else if (item.kind === 'text') drawTextItem(item, alpha, currentNow, scale)
+          }
+
+          items = alive
+          if (items.length > 0) {
+            rafId = requestAnimationFrame(render)
+          }
+        }
+
+        function ensureLoop() {
+          if (!rafId && items.length > 0) {
+            rafId = requestAnimationFrame(render)
+          }
+        }
+
+        window.addEventListener('resize', () => {
+          resizeCanvas()
+          if (items.length > 0) ensureLoop()
+        })
+
+        resizeCanvas()
+
+        if (window.streamOverlay) {
+          window.streamOverlay.onSync((payload) => {
+            const list = payload && Array.isArray(payload.items) ? payload.items : []
+            syncBaseNow =
+              payload && typeof payload.now === 'number' && Number.isFinite(payload.now)
+                ? payload.now
+                : Date.now()
+            syncPerfAt = performance.now()
+            items = list
+            if (!items.length) {
+              stopLoop()
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+              ctx.clearRect(0, 0, viewW, viewH)
+              return
+            }
+            ensureLoop()
+          })
+          window.streamOverlay.ready()
+        }
+      })()
+    </script>
+  </body>
+</html>
