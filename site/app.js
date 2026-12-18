@@ -13,9 +13,24 @@
       "published_at": "2026-12-15T19:41:08Z",
       "assets": [
         {
+          "name": "Lucid-Setup-1.0.30.exe",
+          "size": 150823847,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-Setup-1.0.30.exe"
+        },
+        {
           "name": "Lucid-1.0.30-linux-amd64.deb",
           "size": 131617740,
           "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-1.0.30-linux-amd64.deb"
+        },
+        {
+          "name": "Lucid-1.0.30-linux-x86_64.AppImage",
+          "size": 159157217,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-1.0.30-linux-x86_64.AppImage"
+        },
+        {
+          "name": "Lucid-Update-1.0.30.exe",
+          "size": 28516352,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-Update-1.0.30.exe"
         },
         {
           "name": "Lucid-1.0.30-linux-SHA256SUMS.txt",
@@ -26,21 +41,6 @@
           "name": "Lucid-1.0.30-linux-update.json",
           "size": 541,
           "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-1.0.30-linux-update.json"
-        },
-        {
-          "name": "Lucid-1.0.30-linux-x86_64.AppImage",
-          "size": 159157217,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-1.0.30-linux-x86_64.AppImage"
-        },
-        {
-          "name": "Lucid-Setup-1.0.30.exe",
-          "size": 150823847,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-Setup-1.0.30.exe"
-        },
-        {
-          "name": "Lucid-Update-1.0.30.exe",
-          "size": 28516352,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.30/Lucid-Update-1.0.30.exe"
         }
       ]
     }
