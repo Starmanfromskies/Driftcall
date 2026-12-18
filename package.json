@@ -1,6 +1,6 @@
 {
   "name": "driftcall",
-  "version": "1.0.32",
+  "version": "1.0.33",
   "private": true,
   "homepage": "https://github.com/Starmanfromskies/Lucid",
   "desktopName": "lucid.desktop",
@@ -30,6 +30,7 @@
     "files": [
       "dist/**/*",
       "desktop/*.cjs",
+      "desktop/*.html",
       "desktop/*.json",
       "desktop/*.png",
       "!node_modules/**/*",

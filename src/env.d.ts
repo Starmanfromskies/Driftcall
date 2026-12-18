@@ -7,6 +7,36 @@ type TenorEvent = { id: string } & (
 type LucidRoute = { via?: string; ms?: number; reachable: boolean }
 type VoiceRelay = { host: string; port: number; username: string; credential: string }
 type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
+type DesktopNotificationPayload = {
+  id: string
+  kind: 'call' | 'invite' | 'mention' | 'message' | 'friend'
+  title: string
+  subtitle?: string
+  body?: string
+  badge?: string
+  avatarText?: string
+  avatarColor?: string
+  avatarImage?: string
+  userId?: number
+  channelId?: number
+  serverId?: number
+  messageId?: number
+  persistent?: boolean
+  durationMs?: number
+  acceptLabel?: string
+  declineLabel?: string
+  forceDesktop?: boolean
+  createdAt?: number
+}
+type DesktopNotificationAction = {
+  id: string
+  kind: 'call' | 'invite' | 'mention' | 'message' | 'friend'
+  action: 'open' | 'answer' | 'decline' | 'join' | 'accept' | 'dismiss'
+  channelId?: number
+  serverId?: number
+  userId?: number
+  messageId?: number
+}
 interface Window {
   drift: {
     platform?: string
@@ -63,7 +93,9 @@ interface Window {
     onTrayAction(
       cb: (action: 'mute' | 'deafen' | 'leave' | 'stop-share' | 'show-call' | 'settings') => void,
     ): () => void
-    notify(title: string, body: string): void
+    notify(payload: string | DesktopNotificationPayload, body?: string): void
+    dismissNotification?(id?: string): void
+    onNotificationAction?(cb: (event: DesktopNotificationAction) => void): () => void
     appSettings(): Promise<AppSettings>
     setAppSettings(changes: Partial<AppSettings>): Promise<AppSettings>
   }

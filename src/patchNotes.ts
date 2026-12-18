@@ -14,6 +14,29 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.33',
+    date: '2026-12-18',
+    title: 'Custom Bottom-Right Notifications for Calls, Invites & Mentions',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Added custom Lucid bottom-right notification cards — both inside Lucid and as a frameless desktop pop-up overlay when Lucid is minimized or in the background.',
+      },
+      {
+        kind: 'new',
+        text: 'Incoming call notifications feature an animated call ring and one-click Answer and Decline buttons directly on the card (even from the desktop overlay without interrupting active apps).',
+      },
+      {
+        kind: 'new',
+        text: 'Voice invitations now appear as dedicated bottom-right cards with Join voice and Decline actions, and friend requests include Accept and Decline controls.',
+      },
+      {
+        kind: 'new',
+        text: 'Added distinct @mention, reply, direct message and new channel message notifications with message previews, click-to-jump navigation, pause-on-hover timers, new audio chimes and customizable controls in Settings → Notifications.',
+      },
+    ],
+  },
+  {
     version: '1.0.32',
     date: '2026-12-18',
     title: 'Screen Sharing Reliability & Anti-1-FPS Protection',

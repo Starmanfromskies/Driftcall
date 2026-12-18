@@ -17,6 +17,8 @@ export const cueNames = {
   outgoing: 'Outgoing call',
   lost: 'Connection lost',
   message: 'New message',
+  mention: 'Mention or reply',
+  invite: 'Voice invitation',
   member: 'New server member',
   friend: 'Friend request',
 }
@@ -95,6 +97,16 @@ const scores: Record<Cue, Note[]> = {
   message: [
     [0, 739.99, 0.26, 0.6, -0.15],
     [0.06, 987.77, 0.23, 0.36],
+  ],
+  mention: [
+    [0, 659.25, 0.22, 0.72],
+    [0.075, 880, 0.24, 0.68],
+    [0.155, 1174.66, 0.32, 0.56],
+  ],
+  invite: [
+    [0, 440, 0.28, 0.7],
+    [0.085, 554.37, 0.3, 0.66],
+    [0.17, 659.25, 0.38, 0.62],
   ],
   member: [
     [0, 392, 0.35, 0.72],

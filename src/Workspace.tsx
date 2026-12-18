@@ -29,7 +29,6 @@ import {
   MicOff,
   MonitorUp,
   PanelLeft,
-  PhoneCall,
   PhoneOff,
   Plus,
   Settings,
@@ -62,6 +61,19 @@ import { playBuiltinSound, shouldPlayEntrance } from './soundPlayer'
 import type { Channel, Panel, Server, State, Status, User } from './model'
 import { FeatureProvider } from './FeatureGate'
 import { RoleBadge } from './RoleBadge'
+import { NotificationStack } from './NotificationStack'
+import {
+  avatarColorFor,
+  avatarInitialFor,
+  detectMessageMention,
+  formatMessagePreview,
+  getNotificationPrefs,
+  upsertNotification,
+  type NotificationActionEvent,
+  type NotificationActionType,
+  type NotificationPayload,
+} from './notifications'
+import { cachedPictureDataUrl } from './pictures'
 import { featureMessage, getFeatureState, isFeatureEnabled } from '../server/features.mjs'
 
 // Servers older than 1.0.7 answer new actions with this message.
@@ -151,7 +163,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   const [profileServerId, setProfileServerId] = useState<number>()
   const [menu, setMenu] = useState<MemberAnchor>()
   const [channelMenu, showChannelMenu] = useState<ChannelAnchor>()
-  const [invitation, inviteTo] = useState<{ channelId: number; userId: number }>()
+  const [invitation, inviteTo] = useState<{ channelId: number; userId: number; receivedAt: number }>()
   useEffect(() => {
     if (invitation) {
       const timer = setTimeout(() => inviteTo(undefined), 60000)
@@ -361,8 +373,19 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       }),
     [call, status.sharing, deafened],
   )
-  const latest = useRef({ state, active, watch, call, status, volumes })
-  latest.current = { state, active, watch, call, status, volumes }
+  const [toasts, setToasts] = useState<NotificationPayload[]>([])
+  const latest = useRef({ state, active, watch, call, status, volumes, chatOpen, settings, dms, invitation })
+  latest.current = { state, active, watch, call, status, volumes, chatOpen, settings, dms, invitation }
+  const sendDesktop = useCallback((payload: NotificationPayload, avatarId?: string) => {
+    if (localStorage.silent === 'true' || !getNotificationPrefs().desktopPopups) return
+    if (!avatarId) {
+      window.drift.notify(payload)
+      return
+    }
+    void cachedPictureDataUrl(avatarId)
+      .then((avatarImage) => window.drift.notify(avatarImage ? { ...payload, avatarImage } : payload))
+      .catch(() => window.drift.notify(payload))
+  }, [])
   const send = useCallback((data: unknown) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
   }, [])
@@ -453,10 +476,36 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           if (latest.current.state?.nodes) void measure()
         }
         if (event.type === 'inviteVoice') {
-          inviteTo({ channelId: event.channelId, userId: event.userId })
-          const name = latest.current.state?.users.find((u) => u.id === event.userId)?.displayName
-          if (!document.hasFocus() && localStorage.silent !== 'true')
-            window.drift.notify('Voice invitation', (name ?? 'A member') + ' invited you to voice.')
+          const receivedAt = Date.now()
+          inviteTo({ channelId: event.channelId, userId: event.userId, receivedAt })
+          const cur = latest.current
+          const inviter = cur.state?.users.find((u) => u.id === event.userId)
+          const invSrv = cur.state?.servers.find((s) => s.channels.some((c) => c.id === event.channelId))
+          const invCh = invSrv?.channels.find((c) => c.id === event.channelId)
+          const inviterName = inviter?.displayName ?? 'A member'
+          if (localStorage.silent !== 'true') {
+            if (!cur.status.deafened) playCue('invite')
+            sendDesktop(
+              {
+                id: 'invite:' + event.channelId + ':' + event.userId,
+                kind: 'invite',
+                badge: 'VOICE INVITE',
+                title: inviterName,
+                subtitle: invSrv && invCh ? invSrv.name + ' · ' + invCh.name : 'Voice channel',
+                body: 'Invited you to join voice',
+                avatarText: avatarInitialFor(inviterName),
+                avatarColor: inviter?.color || avatarColorFor(String(event.userId)),
+                userId: event.userId,
+                channelId: event.channelId,
+                serverId: invSrv?.id,
+                durationMs: 18000,
+                acceptLabel: 'Join voice',
+                declineLabel: 'Decline',
+                createdAt: Date.now(),
+              },
+              inviter?.avatar,
+            )
+          }
         }
         if (event.type === 'moveVoice') {
           const current = latest.current
@@ -503,20 +552,111 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           }
         }
         if (event.type === 'messages' && event.action === 'send' && event.userId !== state?.me) {
-          if (watch || event.channelId !== active?.id)
+          if (watch || !latest.current.chatOpen || event.channelId !== active?.id)
             unread((n) => ({ ...n, [event.channelId]: (n[event.channelId] || 0) + 1 }))
           if (
+            state &&
             localStorage.silent !== 'true' &&
-            localStorage.getItem('silent:' + state?.me + ':' + event.channelId) !== 'true' &&
-            !state?.blocked?.includes(event.userId)
+            localStorage.getItem('silent:' + state.me + ':' + event.channelId) !== 'true' &&
+            !state.blocked?.includes(event.userId)
           ) {
-            if (!status.deafened && (watch || event.channelId !== active?.id || !document.hasFocus()))
-              playCue('message')
-            window.drift.notify(
-              'Lucid',
-              (state?.users.find((u) => u.id === event.userId)?.displayName || 'Someone') +
-                ' sent a message.',
-            )
+            const cur = latest.current
+            const dmInfo = state.dms.find((d) => d.channelId === event.channelId)
+            const srvInfo = !dmInfo
+              ? state.servers.find((srv) => srv.channels.some((ch) => ch.id === event.channelId))
+              : undefined
+            const chInfo = srvInfo?.channels.find((ch) => ch.id === event.channelId)
+            const memberLook = srvInfo?.members.find((m) => m.userId === event.userId)?.look
+            const rawSender = state.users.find((u) => u.id === event.userId)
+            const sender = rawSender ? (memberLook ? { ...rawSender, ...memberLook } : rawSender) : undefined
+            const senderName = sender?.displayName || 'Someone'
+            const selfUser = state.users.find((u) => u.id === state.me)
+            const notifyPrefs = getNotificationPrefs()
+
+            const deliverMessageAlert = (
+              textVal: string | undefined,
+              fileVal: string | undefined,
+              replyToUserId?: number | null,
+            ) => {
+              const mention = selfUser
+                ? detectMessageMention(textVal, selfUser, replyToUserId)
+                : { isMention: false, isReply: false, reason: null }
+              const focusedSameChannel =
+                document.hasFocus() &&
+                !cur.watch &&
+                cur.chatOpen &&
+                !cur.settings &&
+                cur.active?.id === event.channelId
+
+              if (!cur.status.deafened && !focusedSameChannel) {
+                playCue(mention.isMention ? 'mention' : 'message')
+              }
+              if (notifyPrefs.mentionsOnly && !dmInfo && !mention.isMention) return
+
+              const kind = mention.isMention ? 'mention' : 'message'
+              const badge = mention.isMention
+                ? mention.isReply
+                  ? 'REPLIED TO YOU'
+                  : mention.reason === 'everyone'
+                    ? 'EVERYONE'
+                    : 'MENTIONED YOU'
+                : dmInfo
+                  ? 'DIRECT MESSAGE'
+                  : 'NEW MESSAGE'
+              const subtitle = dmInfo
+                ? 'Direct message'
+                : chInfo && srvInfo
+                  ? '#' + chInfo.name + ' · ' + srvInfo.name
+                  : chInfo
+                    ? '#' + chInfo.name
+                    : 'Message'
+              const payload: NotificationPayload = {
+                id: 'msg:' + event.channelId + ':' + (event.messageId ?? Date.now()),
+                kind,
+                badge,
+                title: senderName,
+                subtitle,
+                body: formatMessagePreview(textVal, fileVal, notifyPrefs.showPreview),
+                avatarText: avatarInitialFor(senderName),
+                avatarColor: sender?.color || avatarColorFor(String(event.userId ?? senderName)),
+                userId: event.userId,
+                channelId: event.channelId,
+                serverId: dmInfo ? 0 : srvInfo?.id,
+                messageId: event.messageId,
+                durationMs: mention.isMention ? 9000 : 6500,
+                createdAt: Date.now(),
+              }
+              if (notifyPrefs.desktopPopups) sendDesktop(payload, sender?.avatar)
+              if (notifyPrefs.inAppToasts && !focusedSameChannel && document.hasFocus()) {
+                setToasts((prev) => upsertNotification(prev, payload))
+              }
+            }
+
+            if (typeof event.preview === 'string' || typeof event.filename === 'string') {
+              deliverMessageAlert(event.preview, event.filename, event.replyToUserId)
+            } else if (event.messageId) {
+              // Backwards-compatible fallback for servers that do not yet include preview metadata in WS events.
+              void api<{
+                messages: {
+                  id: number
+                  userId: number
+                  text?: string
+                  replyTo?: number | null
+                  file?: { name?: string } | null
+                }[]
+              }>('messages', {
+                channelId: event.channelId,
+                after: Math.max(0, event.messageId - 1),
+              })
+                .then(({ messages }) => {
+                  const found = messages.find((m) => m.id === event.messageId) ?? messages.at(-1)
+                  const parent = found?.replyTo ? messages.find((m) => m.id === found.replyTo) : undefined
+                  deliverMessageAlert(found?.text, found?.file?.name, parent?.userId)
+                })
+                .catch(() => deliverMessageAlert(undefined, undefined, undefined))
+            } else {
+              deliverMessageAlert(undefined, undefined, undefined)
+            }
           }
         }
         window.dispatchEvent(new CustomEvent('drift-event', { detail: event }))
@@ -567,8 +707,35 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     const before = previousState.current
     previousState.current = online ? state : undefined
     if (!state || !before || !online || status.deafened || localStorage.silent === 'true') return
-    if (state.incoming.some((id) => !before.incoming.includes(id) && !state.blocked?.includes(id))) {
+    const newRequests = state.incoming.filter(
+      (id) => !before.incoming.includes(id) && !state.blocked?.includes(id),
+    )
+    if (newRequests.length) {
       playCue('friend')
+      const notifyPrefs = getNotificationPrefs()
+      for (const uid of newRequests) {
+        const sender = state.users.find((u) => u.id === uid)
+        const senderName = sender?.displayName || 'Someone'
+        const payload: NotificationPayload = {
+          id: 'friend:' + uid,
+          kind: 'friend',
+          badge: 'FRIEND REQUEST',
+          title: senderName,
+          subtitle: sender ? '@' + sender.username : undefined,
+          body: 'Sent you a friend request',
+          avatarText: avatarInitialFor(senderName),
+          avatarColor: sender?.color || avatarColorFor(String(uid)),
+          userId: uid,
+          durationMs: 12000,
+          acceptLabel: 'Accept',
+          declineLabel: 'Decline',
+          createdAt: Date.now(),
+        }
+        if (notifyPrefs.desktopPopups) sendDesktop(payload, sender?.avatar)
+        if (notifyPrefs.inAppToasts && document.hasFocus()) {
+          setToasts((prev) => upsertNotification(prev, payload))
+        }
+      }
       return
     }
     const current = state.servers.find((s) => s.id === server?.id)
@@ -593,16 +760,88 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       localStorage.getItem('silent:' + state?.me + ':' + incoming?.id) !== 'true',
   )
   const alert = incoming && online && audible ? incoming : undefined
+  const ringingCallerId = incoming ? state?.dms.find((m) => m.channelId === incoming.id)?.userId : undefined
+  const ringingCaller =
+    ringingCallerId != null ? state?.users.find((u) => u.id === ringingCallerId) : undefined
+  const callNotification = useMemo<NotificationPayload | null>(() => {
+    if (!incoming) return null
+    return {
+      id: 'call:' + incoming.id,
+      kind: 'call',
+      badge: 'INCOMING CALL',
+      title: incoming.name,
+      subtitle: 'Direct voice call',
+      body: 'is calling you…',
+      avatarText: avatarInitialFor(incoming.name),
+      avatarColor: ringingCaller?.color || avatarColorFor(String(ringingCallerId ?? incoming.id)),
+      userId: ringingCallerId,
+      channelId: incoming.id,
+      persistent: true,
+      acceptLabel: 'Answer',
+      declineLabel: 'Decline',
+      createdAt: 0,
+    }
+  }, [incoming?.id, incoming?.name, ringingCaller?.color, ringingCallerId])
+  const inviteNotification = useMemo<NotificationPayload | null>(() => {
+    if (!invitation || !invited || !invitedServer || !state) return null
+    const inviter = state.users.find((u) => u.id === invitation.userId)
+    const inviterName = inviter?.displayName ?? 'A member'
+    return {
+      id: 'invite:' + invited.id + ':' + invitation.userId,
+      kind: 'invite',
+      badge: 'VOICE INVITE',
+      title: inviterName,
+      subtitle: invitedServer.name + ' · ' + invited.name,
+      body: 'Invited you to join voice',
+      avatarText: avatarInitialFor(inviterName),
+      avatarColor: inviter?.color || avatarColorFor(String(invitation.userId)),
+      userId: invitation.userId,
+      channelId: invited.id,
+      serverId: invitedServer.id,
+      durationMs: 18000,
+      acceptLabel: 'Join voice',
+      declineLabel: 'Decline',
+      createdAt: invitation.receivedAt,
+    }
+  }, [
+    invitation?.channelId,
+    invitation?.userId,
+    invitation?.receivedAt,
+    invited?.id,
+    invited?.name,
+    invitedServer?.id,
+    invitedServer?.name,
+    state,
+  ])
   useEffect(() => {
-    if (alert) window.drift.notify('Incoming call', alert.name + ' is calling.')
-  }, [alert?.id])
+    if (!alert || !callNotification) return
+    const pushCall = () => sendDesktop({ ...callNotification, createdAt: Date.now() }, ringingCaller?.avatar)
+    pushCall()
+    window.addEventListener('blur', pushCall)
+    return () => {
+      window.removeEventListener('blur', pushCall)
+      window.drift.dismissNotification?.(callNotification.id)
+    }
+  }, [alert?.id, callNotification, ringingCaller?.avatar, sendDesktop])
+  useEffect(() => {
+    if (!inviteNotification) return
+    return () => {
+      window.drift.dismissNotification?.(inviteNotification.id)
+    }
+  }, [inviteNotification?.id])
   useEffect(() => {
     if (alert && !status.deafened) return playCue('incoming', connected ? 'once' : 'ring')
   }, [alert?.id, connected, status.deafened])
   useEffect(() => {
     const id = active?.id
-    if (id && !watch) unread((old) => (old[id] ? { ...old, [id]: 0 } : old))
-  }, [active?.id, watch])
+    if (id && !watch && chatOpen) {
+      unread((old) => (old[id] ? { ...old, [id]: 0 } : old))
+      setToasts((prev) => {
+        const next = prev.filter((item) => item.channelId !== id)
+        return next.length === prev.length ? prev : next
+      })
+    }
+  }, [active?.id, watch, chatOpen])
   useEffect(() => {
     if (!state) return
     if (
@@ -778,6 +1017,115 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     else actionsRef.current.open('user', uid)
   }, [])
   const openSelfProfile = useCallback(() => actionsRef.current.open('profile'), [])
+  const handleNotificationAction = useCallback(
+    (
+      event: Pick<
+        NotificationActionEvent,
+        'id' | 'kind' | 'action' | 'channelId' | 'serverId' | 'userId' | 'messageId'
+      >,
+    ) => {
+      window.drift.dismissNotification?.(event.id)
+      setToasts((prev) => prev.filter((item) => item.id !== event.id))
+      const cur = latest.current
+      if (event.kind === 'call') {
+        if (event.action === 'answer' && event.channelId != null) {
+          closeSettings()
+          modal(null)
+          const dm = cur.dms.find((d) => d.id === event.channelId)
+          if (dm) void actionsRef.current.join(dm)
+        } else if ((event.action === 'decline' || event.action === 'dismiss') && event.channelId != null) {
+          const cid = event.channelId
+          ignore((a) => (a.includes(cid) ? a : [...a, cid]))
+        }
+        return
+      }
+      if (event.kind === 'invite') {
+        inviteTo(undefined)
+        if (event.action === 'join' && event.channelId != null) {
+          closeSettings()
+          modal(null)
+          const srv = cur.state?.servers.find(
+            (s) =>
+              (event.serverId == null || s.id === event.serverId) &&
+              s.channels.some((c) => c.id === event.channelId),
+          )
+          const ch = srv?.channels.find((c) => c.id === event.channelId)
+          if (srv && ch) {
+            switchServer(srv.id)
+            void actionsRef.current.join(ch)
+          }
+        }
+        return
+      }
+      if (event.kind === 'friend' && event.userId != null) {
+        const sender = cur.state?.users.find((u) => u.id === event.userId)
+        if (event.action === 'accept' && sender) {
+          void api('friend', { username: sender.username })
+            .then(() => refresh())
+            .catch(() => {})
+        } else if (event.action === 'decline') {
+          void api('unfriend', { userId: event.userId })
+            .then(() => refresh())
+            .catch(() => {})
+        }
+        return
+      }
+      if (event.action === 'open' && event.channelId != null) {
+        closeSettings()
+        modal(null)
+        const isDm = cur.state?.dms.some((d) => d.channelId === event.channelId)
+        if (isDm) {
+          actionsRef.current.navigate(0, event.channelId)
+        } else {
+          const srvId =
+            event.serverId ??
+            cur.state?.servers.find((s) => s.channels.some((c) => c.id === event.channelId))?.id
+          if (srvId != null) actionsRef.current.navigate(srvId, event.channelId)
+        }
+      }
+    },
+    [],
+  )
+  const onInAppNotificationAction = useCallback(
+    (item: NotificationPayload, act: NotificationActionType) => {
+      handleNotificationAction({
+        id: item.id,
+        kind: item.kind,
+        action: act,
+        channelId: item.channelId,
+        serverId: item.serverId,
+        userId: item.userId,
+        messageId: item.messageId,
+      })
+    },
+    [handleNotificationAction],
+  )
+  useEffect(() => window.drift.onNotificationAction?.(handleNotificationAction), [handleNotificationAction])
+  useEffect(() => {
+    const onTest = () => {
+      const cur = latest.current
+      const selfUser = cur.state?.users.find((u) => u.id === cur.state?.me)
+      const name = selfUser?.displayName || 'Lucid'
+      if (!cur.status.deafened) playCue('mention')
+      const sample: NotificationPayload = {
+        id: 'test:' + Date.now(),
+        kind: 'mention',
+        badge: 'MENTIONED YOU',
+        title: name,
+        subtitle: '#general · Lucid',
+        body: `@${selfUser?.username || 'you'} This is how calls, invites and mentions appear in the bottom-right corner.`,
+        avatarText: avatarInitialFor(name),
+        avatarColor: selfUser?.color || avatarColorFor(name),
+        userId: selfUser?.id,
+        durationMs: 7000,
+        createdAt: Date.now(),
+      }
+      setToasts((prev) => upsertNotification(prev, sample))
+    }
+    window.addEventListener('lucid-test-notification', onTest)
+    return () => window.removeEventListener('lucid-test-notification', onTest)
+  }, [])
+
   const openDMByUser = useCallback((uid: number) => {
     const dm = latest.current.state?.dms.find((d) => d.userId === uid)
     if (dm) actionsRef.current.navigate(0, dm.channelId)
@@ -867,7 +1215,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     })
   }
   const sum = (list: Channel[]) => list.reduce((a, c) => a + (counts[c.id] || 0), 0)
-  const ringing = incoming
+  const visibleNotifications: NotificationPayload[] = [
+    ...toasts,
+    ...(inviteNotification ? [inviteNotification] : []),
+    ...(callNotification ? [callNotification] : []),
+  ]
   const panelTitle =
     panel &&
     {
@@ -1259,22 +1611,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
               {entranceToast}
             </div>
           )}
-          {invitation && invited && invitedServer && (
-            <div className="strip" role="status">
-              {st.users.find((u) => u.id === invitation.userId)?.displayName} invited you to{' '}
-              {invitedServer.name} · {invited.name}
-              <button
-                onClick={() => {
-                  inviteTo(undefined)
-                  switchServer(invitedServer.id)
-                  void join(invited)
-                }}
-              >
-                Join voice
-              </button>
-              <button onClick={() => inviteTo(undefined)}>Dismiss</button>
-            </div>
-          )}
           {!online && started && <div className="strip">Reconnecting…</div>}
           {error && (
             <div className="strip">
@@ -1290,13 +1626,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             </div>
           )}
           {pending && <div className="strip">Joining voice…</div>}
-          {ringing && (
-            <div className="strip">
-              <PhoneCall size={17} />
-              {ringing.name} is calling <button onClick={() => join(ringing)}>Join call</button>
-              <button onClick={() => ignore((a) => [...a, ringing.id])}>Dismiss</button>
-            </div>
-          )}
           <div className="ld-panes">
             {stagePane.mounted && (
               <section
@@ -1945,6 +2274,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             </form>
           </div>
         )}
+        <NotificationStack
+          items={visibleNotifications}
+          users={serverUserById}
+          onAction={onInAppNotificationAction}
+        />
       </div>
     </FeatureProvider>
   )

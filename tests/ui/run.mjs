@@ -333,9 +333,9 @@ try {
       const patchCard = $('.st-patch-card')
       await patchCard.waitFor()
       await shot('about-patch-notes')
+      assert.match(await patchCard.innerText(), /v1\.0\.33/)
+      assert.match(await patchCard.innerText(), /Custom Bottom-Right Notifications/)
       assert.match(await patchCard.innerText(), /v1\.0\.32/)
-      assert.match(await patchCard.innerText(), /Screen Sharing Reliability/)
-      assert.match(await patchCard.innerText(), /v1\.0\.31/)
       await patchCard.getByRole('button', { name: /earlier updates/i }).click()
       assert.match(await patchCard.innerText(), /v1\.0\.22/)
       assert.ok(
@@ -366,10 +366,14 @@ try {
         await import('/tests/ui/sounds.ts')
       })
       const choices = page.getByLabel('Choose sound')
-      assert.equal(await choices.locator('option').count(), 18)
+      assert.equal(await choices.locator('option').count(), 20)
       await choices.selectOption('stream')
       await button('Preview').click()
       await page.waitForFunction(() => window.__harness.starts.length === 1)
+      await button('Test card').click()
+      await $('.ln-card[data-kind="mention"]').waitFor()
+      await $('.ln-card[data-kind="mention"] .ln-close').click()
+      await $('.ln-card[data-kind="mention"]').waitFor({ state: 'detached' })
       const volume = page.getByLabel('Sound volume')
       await volume.press('Home')
       assert.ok(await button('Preview').isDisabled())
@@ -670,19 +674,65 @@ try {
     window.__harness.state.users[1].voiceId = 30
     window.__harness.emit({ type: 'state' })
   })
-  await button('Join call').waitFor()
+  await $('.ln-card[data-kind="call"]').waitFor()
+  await button('Answer', $('.ln-card[data-kind="call"]')).waitFor()
+  await button('Decline', $('.ln-card[data-kind="call"]')).waitFor()
   assert.equal(await page.evaluate(() => window.__harness.starts.length), 0)
   await page.evaluate(() => {
     localStorage.removeItem('silent:1:30')
     window.dispatchEvent(new Event('lucid-alerts'))
   })
   await page.waitForFunction(() => window.__harness.starts.some((node) => node.loop))
-  await button('Dismiss').click()
+  await shot('notify-call')
+  await button('Decline', $('.ln-card[data-kind="call"]')).click()
+  await $('.ln-card[data-kind="call"]').waitFor({ state: 'detached' })
   await page.waitForFunction(() => window.__harness.ended === 1)
   await page.evaluate(() => {
     window.__harness.state.users[1].voiceId = null
     window.__harness.emit({ type: 'state' })
   })
+  // Verify mention & direct message bottom-right cards and click-to-jump navigation
+  await page.evaluate(() => {
+    localStorage.removeItem('silent:1:12')
+    window.__harness.emit({
+      type: 'messages',
+      action: 'send',
+      channelId: 12,
+      userId: 2,
+      messageId: 901,
+      preview: 'Hey @owner check out this clip!',
+    })
+    window.__harness.emit({
+      type: 'messages',
+      action: 'send',
+      channelId: 30,
+      userId: 2,
+      messageId: 902,
+      preview: 'سلام! آماده بازی هستی؟',
+    })
+  })
+  await $('.ln-card[data-kind="mention"]').waitFor()
+  await $('.ln-card[data-kind="message"]').waitFor()
+  assert.match(await $('.ln-card[data-kind="mention"]').innerText(), /MENTIONED YOU/)
+  assert.match(await $('.ln-card[data-kind="message"]').innerText(), /DIRECT MESSAGE/)
+  await shot('notify-mention-dm')
+  await $('.ln-card[data-kind="mention"]').click()
+  await $('.ln-card[data-kind="mention"]').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.querySelector('.dc-header')?.textContent?.includes('clips'))
+  await $('.ln-card[data-kind="message"]').click()
+  await $('.ln-card[data-kind="message"]').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.querySelector('.dc-header')?.textContent?.includes('Mina'))
+  // Verify desktop overlay action IPC opens the requested channel directly
+  await page.evaluate(() => {
+    window.__harness.notificationAction?.({
+      id: 'desktop-test',
+      kind: 'mention',
+      action: 'open',
+      serverId: 1,
+      channelId: 10,
+    })
+  })
+  await page.waitForFunction(() => document.querySelector('.dc-header')?.textContent?.includes('general'))
   await $('.spaces [title="Friends and direct messages"]').click()
   await $('.sidebar .person[data-member-id="2"]').click()
   await button('Start a voice call').click()
@@ -767,7 +817,10 @@ try {
   })
   await $('[data-channel-id="15"]').waitFor()
   await page.evaluate(() => window.__harness.emit({ type: 'inviteVoice', userId: 2, channelId: 11 }))
-  await button('Join voice').click()
+  await $('.ln-card[data-kind="invite"]').waitFor()
+  await button('Decline', $('.ln-card[data-kind="invite"]')).waitFor()
+  await shot('notify-invite')
+  await button('Join voice', $('.ln-card[data-kind="invite"]')).click()
   await $('.vc-call .vc-status:not(.off)').waitFor()
   await page.evaluate(() => window.__harness.quality('poor'))
   await $('.vc-smart-pill').waitFor()

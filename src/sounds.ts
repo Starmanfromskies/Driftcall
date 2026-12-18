@@ -69,7 +69,9 @@ export function setSoundCategoryVolume(category: SoundCategory, volume: number) 
 }
 
 export function cueCategory(cue: Cue): SoundCategory {
-  return cue === 'message' || cue === 'member' || cue === 'friend' ? 'notifications' : 'call'
+  return cue === 'message' || cue === 'mention' || cue === 'invite' || cue === 'member' || cue === 'friend'
+    ? 'notifications'
+    : 'call'
 }
 
 export function entranceSoundGain(userVolume = 100) {

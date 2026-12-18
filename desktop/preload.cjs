@@ -63,7 +63,13 @@ contextBridge.exposeInMainWorld('drift', {
     ipc.on('tray-action', listener)
     return () => ipc.off('tray-action', listener)
   },
-  notify: (title, body) => ipc.send('notify', title, body),
+  notify: (payload, body) => ipc.send('notify', payload, body),
+  dismissNotification: (id) => ipc.send('notify-dismiss', id),
+  onNotificationAction: (cb) => {
+    const listener = (_, event) => cb(event)
+    ipc.on('notify-action', listener)
+    return () => ipc.off('notify-action', listener)
+  },
   progress: (cb) => {
     const f = (_, n) => cb(n)
     ipc.on('progress', f)

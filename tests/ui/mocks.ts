@@ -352,7 +352,20 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
       delete (window as any).__harness.trayAction
     }
   },
-  notify: () => {},
+  notify: (payload: unknown, body?: unknown) => {
+    ;((window as any).__harness.notifications ??= []).push(
+      typeof payload === 'string' ? { title: payload, body } : payload,
+    )
+  },
+  dismissNotification: (id?: string) => {
+    ;((window as any).__harness.dismissedNotifications ??= []).push(id ?? '*')
+  },
+  onNotificationAction: (cb: unknown) => {
+    ;(window as any).__harness.notificationAction = cb
+    return () => {
+      delete (window as any).__harness.notificationAction
+    }
+  },
   progress: () => () => {},
   appSettings: async () => settings,
   setAppSettings: async (c: any) => (settings = { ...settings, ...c }),

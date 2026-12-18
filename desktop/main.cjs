@@ -8,7 +8,6 @@ const {
   ipcMain,
   clipboard,
   safeStorage,
-  Notification,
   Tray,
   Menu,
   nativeImage,
@@ -23,6 +22,7 @@ const { spawn } = require('node:child_process')
 const updates = require('./update.cjs')
 const appSettings = require('./settings.cjs')
 const { trayAnimator, trayMenu } = require('./tray.cjs')
+const { createNotificationCenter } = require('./notifications.cjs')
 const { normal, minimum, destination, splashOptions } = require('./launch.cjs')
 const network = require('./network.cjs')
 const { appId, taskbarDetails, brandWindow } = require('./identity.cjs')
@@ -272,7 +272,23 @@ async function start() {
     brandWindow(child, identity, () => currentIcon)
     child.once('closed', () => popouts.delete(child))
   })
+  const notifications = createNotificationCenter({
+    BrowserWindow,
+    screen,
+    ipcMain,
+    iconPath: path.join(__dirname, 'icon.png'),
+    showMainWindow: showWindow,
+    onAction(action) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send('notify-action', action)
+      }
+    },
+  })
+  win.on('focus', () => notifications.clearAll())
+  win.webContents.on('render-process-gone', () => notifications.clearAll())
+  win.webContents.on('did-start-loading', () => notifications.clearAll())
   app.on('before-quit', () => {
+    notifications.destroy()
     for (const child of popouts) {
       if (!child.isDestroyed()) child.destroy()
     }
@@ -597,12 +613,18 @@ async function start() {
     if (what === 'max') win.isMaximized() ? win.unmaximize() : win.maximize()
     if (what === 'close') win.close()
   })
-  on('notify', (title, body) => {
-    if (win.isFocused() || typeof title !== 'string' || typeof body !== 'string') return
-    // The renderer plays Lucid's own sounds on the selected output.
-    const note = new Notification({ title, body, silent: true, icon: path.join(__dirname, 'icon.png') })
-    note.on('click', showWindow)
-    note.show()
+  on('notify', (payload, body) => {
+    const force = !!(payload && typeof payload === 'object' && payload.forceDesktop)
+    if (!force && win.isFocused() && win.isVisible() && !win.isMinimized()) return
+    if (typeof payload === 'string' && typeof body === 'string') {
+      notifications.show({ kind: 'message', title: payload, body })
+      return
+    }
+    if (payload && typeof payload === 'object') notifications.show(payload)
+  })
+  on('notify-dismiss', (id) => {
+    if (typeof id === 'string') notifications.dismiss(id)
+    else notifications.clearAll()
   })
   win.loadFile(path.join(__dirname, '../dist/index.html'))
 }

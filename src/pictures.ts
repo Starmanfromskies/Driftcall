@@ -262,3 +262,24 @@ export async function uploadPicture(data: string) {
   }
   return id
 }
+
+/**
+ * Returns a data URL for an already-cached avatar picture so the desktop
+ * notification overlay can display it without making network requests.
+ */
+export async function cachedPictureDataUrl(id?: string): Promise<string | undefined> {
+  if (!id) return undefined
+  if (id.startsWith('data:image/')) return id.length <= 240_000 ? id : undefined
+  try {
+    const blob = await readDisk(id)
+    if (!blob || !blob.type.startsWith('image/') || blob.size > 180_000) return undefined
+    return await new Promise<string | undefined>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined)
+      reader.onerror = () => resolve(undefined)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    return undefined
+  }
+}

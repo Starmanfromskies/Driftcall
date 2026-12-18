@@ -129,8 +129,8 @@ export function start(config) {
     entrance(uid, sid) {
       announceEntrance(uid, sid, undefined, false)
     },
-    message(channelId, userId, messageId, action) {
-      broadcast({ type: 'messages', channelId, userId, messageId, action }, channelId)
+    message(channelId, userId, messageId, action, meta) {
+      broadcast({ type: 'messages', channelId, userId, messageId, action, ...(meta || {}) }, channelId)
     },
     moveCall(cid, old, nodeId) {
       if (old) store.fleet.command(old, { type: 'close', cid })

@@ -41,6 +41,7 @@ import {
 import { api } from './api'
 import { cueNames, type Cue } from './cues'
 import { playCue, setSoundVolume, soundVolume, subscribeSoundSettings } from './sounds'
+import { getNotificationPrefs, saveNotificationPrefs, subscribeNotificationPrefs } from './notifications'
 import { Avatar, DisplayName, lightColor } from './Avatar'
 import { AppearancePage, type useAppearance } from './Appearance'
 import type { State, User } from './model'
@@ -745,6 +746,8 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
   const cancel = useRef<(() => void) | undefined>(undefined)
   useEffect(() => () => cancel.current?.(), [])
   useEffect(() => subscribeSoundSettings(rerender), [])
+  useEffect(() => subscribeNotificationPrefs(rerender), [])
+  const notifyPrefs = getNotificationPrefs()
   const volume = soundVolume()
   const key = (channelId: number) => 'silent:' + me.id + ':' + channelId
   const muted = (channelId: number) => localStorage.getItem(key(channelId)) === 'true'
@@ -822,6 +825,44 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
               <Play size={14} fill="currentColor" aria-hidden /> Preview
             </button>
           </div>
+        </Row>
+      </Card>
+      <Card title="Notification cards">
+        <Toggle
+          title="Desktop pop-up alerts"
+          detail="Show Lucid's bottom-right notification cards for calls, voice invites, mentions and messages when Lucid is in the background."
+          checked={notifyPrefs.desktopPopups}
+          onChange={(desktopPopups) => saveNotificationPrefs({ desktopPopups })}
+        />
+        <Toggle
+          title="In-app notification cards"
+          detail="Show bottom-right alert cards inside Lucid for incoming calls, voice invites, mentions and activity in other channels."
+          checked={notifyPrefs.inAppToasts}
+          onChange={(inAppToasts) => saveNotificationPrefs({ inAppToasts })}
+        />
+        <Toggle
+          title="Mentions and direct messages only"
+          detail="Skip notification cards for regular server messages unless someone @mentions or replies to you."
+          checked={notifyPrefs.mentionsOnly}
+          onChange={(mentionsOnly) => saveNotificationPrefs({ mentionsOnly })}
+        />
+        <Toggle
+          title="Show message previews"
+          detail="Display a short snippet of incoming messages and mentions inside notification cards."
+          checked={notifyPrefs.showPreview}
+          onChange={(showPreview) => saveNotificationPrefs({ showPreview })}
+        />
+        <Row
+          title="Preview notification"
+          detail="Show a sample Lucid notification card in the bottom-right corner."
+        >
+          <button
+            type="button"
+            className="st-button"
+            onClick={() => window.dispatchEvent(new CustomEvent('lucid-test-notification'))}
+          >
+            <Bell size={14} aria-hidden /> Test card
+          </button>
         </Row>
       </Card>
       <Card>

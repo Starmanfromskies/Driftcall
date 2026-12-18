@@ -481,11 +481,12 @@ export function createStore(config, events) {
     const cid = c.id
     const value = text(body.text ?? '', 4000, body.file ? 0 : 1)
     const reply = body.replyTo == null ? null : id(body.replyTo)
-    if (reply)
-      requireValue(
-        get('SELECT id FROM messages WHERE id=? AND channelId=?', reply, cid),
-        'Reply target unavailable.',
-      )
+    let replyToUserId = null
+    if (reply) {
+      const target = get('SELECT id, userId FROM messages WHERE id=? AND channelId=?', reply, cid)
+      requireValue(target, 'Reply target unavailable.')
+      replyToUserId = target.userId
+    }
     let name = null,
       bytes = null
     if (body.file) {
@@ -516,7 +517,12 @@ export function createStore(config, events) {
       if (large) run('INSERT INTO large_files VALUES(?,?,?)', mid, large.storageKey, large.size)
       return mid
     })
-    events.message(cid, me, mid, 'send')
+    const preview = value ? value.slice(0, 240) : ''
+    events.message(cid, me, mid, 'send', {
+      ...(preview ? { preview } : {}),
+      ...(name ? { filename: name } : {}),
+      ...(replyToUserId ? { replyToUserId } : {}),
+    })
     return { message: expandMessages([get(`SELECT ${messageFields} FROM messages WHERE id=?`, mid)])[0] }
   }
   // Checked before a large upload streams to disk. The returned function
