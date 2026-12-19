@@ -1013,6 +1013,47 @@
   background: rgba(242, 84, 102, 0.2);
   color: #ff9aa6;
 }
+.st-diag-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.st-diag-cat {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: rgba(181, 243, 105, 0.14);
+  color: #c7f789;
+}
+.st-diag-cat.network {
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+}
+.st-diag-cat.hardware {
+  background: rgba(192, 132, 252, 0.16);
+  color: #d8b4fe;
+}
+.st-diag-cat.mixed {
+  background: rgba(255, 200, 87, 0.16);
+  color: #ffd57a;
+}
+.st-diag-gpu {
+  margin: -2px 0 8px;
+  font-size: 11.5px;
+  color: var(--quiet);
+}
+.st-diag-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .st-diag-actions {
   display: flex;
   align-items: center;

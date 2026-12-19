@@ -14,6 +14,25 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.43',
+    date: '2026-12-19',
+    title: 'Universal AMD/NVIDIA/Intel GPU Encoding & Lucid Diagnostic',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Added universal hardware video encoding support across AMD, NVIDIA, and Intel GPUs on Windows (MediaFoundation + AcceleratedVideoEncoder) and Linux (VA-API + NVIDIA VA-API bridge), with parallel MediaCapabilities probing (HW H.264 → HW VP9 → HW AV1 on >=1080p → VP9 SW fallback) and live GPU detection (window.drift.gpuInfo()).',
+      },
+      {
+        kind: 'new',
+        text: 'Upgraded and renamed diagnostics to Lucid Diagnostic, expanding automated detection across outbound/inbound streams, GPU drivers, encoder latency, keyframe bursts, adaptation thrashing, recovery traps, viewer jitter/downlink loss, and high RTT/jitter — with clear 3-way root-cause attribution (App, Network / ISP, Hardware) in both Settings and Lucid Admin.',
+      },
+      {
+        kind: 'new',
+        text: 'Added a restricted read-only SSH diagnostic reader (ops/diag-fetch.cjs) and persisted multi-GPU & Iran ISP diagnostic policies for future maintenance.',
+      },
+    ],
+  },
+  {
     version: '1.0.42',
     date: '2026-12-19',
     title: 'iPhone Screen Sharing & Background Call Continuity',

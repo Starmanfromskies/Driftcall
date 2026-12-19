@@ -42,14 +42,16 @@ if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? appId :
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 // Route Chromium's AEC through the audio service so Web Audio playback
 // (webAudioMix, Soundboard and cues) is cancelled on open microphones.
-// Enable platform hardware encoding for H.264 Constrained Baseline (42e01f)
-// on Windows MediaFoundation so GPUs (AMD AMF / Intel / NVIDIA) do not
-// silently fall back to CPU OpenH264 when negotiating with LiveKit.
+// Enable platform hardware video encoding across AMD, NVIDIA, and Intel GPUs:
+// - Windows MediaFoundation (including H.264 CBP 42e01f)
+// - Linux VA-API (including NVIDIA libva-nvidia-driver bridge)
 app.commandLine.appendSwitch(
   'enable-features',
   process.platform === 'win32'
-    ? 'ChromeWideEchoCancellation,PlatformH264CbpEncoding,MediaFoundationH264CbpEncoding'
-    : 'ChromeWideEchoCancellation',
+    ? 'ChromeWideEchoCancellation,AcceleratedVideoEncoder,PlatformH264CbpEncoding,MediaFoundationH264CbpEncoding'
+    : process.platform === 'linux'
+      ? 'ChromeWideEchoCancellation,AcceleratedVideoEncoder,VaapiVideoEncoder,VaapiVideoDecoder,VaapiOnNvidiaGPUs,VaapiIgnoreDriverChecks,PlatformH264CbpEncoding'
+      : 'ChromeWideEchoCancellation,PlatformH264CbpEncoding',
 )
 // Keep voice, WebRTC keepalives and chat sockets responsive when Lucid is
 // minimized, in the tray or behind fullscreen games on Windows 11.
@@ -532,6 +534,49 @@ async function start() {
       invite = fs.readFileSync(inviteFile, 'utf8').trim()
     } catch {}
     return { version: app.getVersion(), token, invite }
+  })
+  handle('gpuInfo', async () => {
+    try {
+      const status = app.getGPUFeatureStatus()
+      const basic = await app.getGPUInfo('basic').catch(() => null)
+      const devices = Array.isArray(basic?.gpuDevice) ? basic.gpuDevice : []
+      const dev =
+        devices.find((d) => d && d.active && d.vendorId !== 0x1414) ??
+        devices.find((d) => d && d.vendorId !== 0x1414) ??
+        devices.find((d) => d && d.active) ??
+        devices[0]
+      const vendorMap = {
+        0x1002: 'AMD',
+        0x10de: 'NVIDIA',
+        0x8086: 'Intel',
+        0x106b: 'Apple',
+        0x1414: 'Microsoft',
+      }
+      const model = typeof dev?.deviceString === 'string' ? dev.deviceString : ''
+      const mapped = dev?.vendorId ? vendorMap[dev.vendorId] : undefined
+      const vendor =
+        mapped ??
+        (/nvidia|geforce|rtx|gtx/i.test(model)
+          ? 'NVIDIA'
+          : /amd|radeon/i.test(model)
+            ? 'AMD'
+            : /intel|arc|uhd|iris/i.test(model)
+              ? 'Intel'
+              : /apple/i.test(model)
+                ? 'Apple'
+                : 'Unknown')
+      return {
+        vendor,
+        model,
+        driver: typeof dev?.driverVersion === 'string' ? dev.driverVersion : '',
+        videoEncode: status.video_encode || 'unknown',
+        videoDecode: status.video_decode || 'unknown',
+        compositor: status.gpu_compositing || 'unknown',
+        deviceCount: devices.length,
+      }
+    } catch {
+      return null
+    }
   })
   handle('session', (token) => {
     if (token) {

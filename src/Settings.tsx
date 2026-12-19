@@ -1207,7 +1207,24 @@ function DiagnosticsCard() {
   const latest = history[0]
   const displayFindings = live.findings.length ? live.findings : (latest?.findings ?? [])
   const displaySeverity = live.samples.length ? live.severity : (latest?.severity ?? live.severity)
+  const displayAttribution = live.samples.length
+    ? live.attribution
+    : (latest?.attribution ?? live.attribution)
   const displaySummary = live.samples.length ? live.summary : (latest?.summary ?? live.summary)
+  const gpuInfo = (live.env?.gpu ?? undefined) as
+    { vendor?: string; model?: string; videoEncode?: string } | undefined
+  const categoryLabel = (cat?: string) =>
+    cat === 'network' ? 'Network / ISP' : cat === 'hardware' ? 'Hardware' : 'App'
+  const attributionLabel =
+    displayAttribution === 'network'
+      ? 'Network / ISP'
+      : displayAttribution === 'hardware'
+        ? 'Hardware'
+        : displayAttribution === 'app'
+          ? 'App issue'
+          : displayAttribution === 'mixed'
+            ? 'Mixed'
+            : null
   const activeNotice: DiagFeedback | null =
     feedback ??
     (latest && !latest.uploaded && latest.uploadError ? formatDiagUploadError(latest.uploadError) : null)
@@ -1247,24 +1264,36 @@ function DiagnosticsCard() {
 
   return (
     <Card
-      title="Diagnostics & analysis"
+      title="Lucid Diagnostic"
       className="st-diag-card"
       aside={
-        <span className={'st-diag-pill ' + displaySeverity}>
-          <Activity size={12} aria-hidden />
-          {displaySeverity === 'critical'
-            ? 'Issue detected'
-            : displaySeverity === 'warning'
-              ? 'Warning'
-              : 'Healthy'}
-        </span>
+        <div className="st-diag-pills">
+          {attributionLabel && (
+            <span className={'st-diag-cat ' + displayAttribution}>{attributionLabel}</span>
+          )}
+          <span className={'st-diag-pill ' + displaySeverity}>
+            <Activity size={12} aria-hidden />
+            {displaySeverity === 'critical'
+              ? 'Issue detected'
+              : displaySeverity === 'warning'
+                ? 'Warning'
+                : 'Healthy'}
+          </span>
+        </div>
       }
     >
       <p className="st-card-text">
-        Monitors call transport, Smart Voice Upload and screen-share encoder telemetry (FPS, bitrate, PLI,
-        packet loss and codec) without capturing chats or screen contents.
+        Monitors call transport, Smart Voice Upload, GPU encoder/decoder and screen-share telemetry — clearly
+        separating Lucid app bugs from ISP/network limits and hardware constraints, without capturing chats or
+        screen contents.
       </p>
-      {blocked && <FeatureNotice state={diagState} label="Diagnostics & telemetry reports" />}
+      {gpuInfo?.vendor && (
+        <p className="st-diag-gpu">
+          GPU: {gpuInfo.model || gpuInfo.vendor}
+          {gpuInfo.videoEncode ? ` · Video encode: ${gpuInfo.videoEncode}` : ''}
+        </p>
+      )}
+      {blocked && <FeatureNotice state={diagState} label="Lucid Diagnostic" />}
       <Toggle
         title="Automatically send issue reports"
         detail="Uploads a compact technical report to the Lucid server whenever a call or screen share hits low FPS, freezes or repeated voice adaptation."
@@ -1291,10 +1320,15 @@ function DiagnosticsCard() {
         </div>
       </Row>
       {displayFindings.length > 0 && (
-        <ul className="st-diag-findings" aria-label="Diagnostic findings">
+        <ul className="st-diag-findings" aria-label="Lucid Diagnostic findings">
           {displayFindings.map((f, i) => (
             <li key={f.code + i} className={'st-diag-item ' + f.severity}>
-              <strong>{f.title}</strong>
+              <div className="st-diag-item-head">
+                <strong>{f.title}</strong>
+                {f.category && (
+                  <span className={'st-diag-cat ' + f.category}>{categoryLabel(f.category)}</span>
+                )}
+              </div>
               <span>{f.detail}</span>
             </li>
           ))}

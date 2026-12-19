@@ -179,6 +179,27 @@ export const webBridge: Window['drift'] = {
   async init() {
     return { version, token: readSession(), invite: '' }
   },
+  async gpuInfo(): Promise<GpuInfo | null> {
+    try {
+      const canvas = document.createElement('canvas')
+      const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl')
+      if (!gl || !('getExtension' in gl)) return null
+      const ext = gl.getExtension('WEBGL_debug_renderer_info')
+      const raw = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
+      const vendor = /nvidia|geforce|rtx|gtx/i.test(raw)
+        ? 'NVIDIA'
+        : /amd|radeon/i.test(raw)
+          ? 'AMD'
+          : /intel|arc|uhd|iris/i.test(raw)
+            ? 'Intel'
+            : /apple/i.test(raw)
+              ? 'Apple'
+              : 'Unknown'
+      return { vendor, model: raw.slice(0, 140), videoEncode: 'web', videoDecode: 'web' }
+    } catch {
+      return null
+    }
+  },
   async session(token) {
     try {
       if (token) localStorage.setItem(sessionKey, token)

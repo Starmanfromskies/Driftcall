@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('drift', {
   ...Object.fromEntries(
     [
       'init',
+      'gpuInfo',
       'probeNodes',
       'route',
       'mediaUrl',

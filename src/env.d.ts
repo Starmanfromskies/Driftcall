@@ -7,6 +7,15 @@ type TenorEvent = { id: string } & (
 type LucidRoute = { via?: string; ms?: number; reachable: boolean }
 type VoiceRelay = { host: string; port: number; username: string; credential: string }
 type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
+type GpuInfo = {
+  vendor: string
+  model?: string
+  driver?: string
+  videoEncode?: string
+  videoDecode?: string
+  compositor?: string
+  deviceCount?: number
+}
 type DesktopNotificationPayload = {
   id: string
   kind: 'call' | 'invite' | 'mention' | 'message' | 'friend'
@@ -78,6 +87,7 @@ interface Window {
     onRoute?(cb: (value: LucidRoute) => void): () => void
     probeNodes?(): Promise<Record<string, number>>
     init(): Promise<{ version: string; token: string; invite: string }>
+    gpuInfo?(): Promise<GpuInfo | null>
     session(token: string): Promise<void>
     copy(text: string): Promise<void>
     paste?(): Promise<string>

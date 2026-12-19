@@ -396,6 +396,12 @@ export function App() {
         setVersion(info.version)
         setAppVersion(info.version)
         diagnostics.setVersion(info.version)
+        void bridge
+          .gpuInfo?.()
+          .then((gpu) => {
+            if (gpu) diagnostics.setGpu(gpu)
+          })
+          .catch(() => {})
         void checkForUpdates(false)
       },
       () => setInitFailed(true),

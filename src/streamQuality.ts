@@ -43,9 +43,12 @@ export type ScreenVideoCodec = 'h264' | 'vp9' | 'vp8' | 'av1'
 export type CodecProbeResult = { supported: boolean; powerEfficient?: boolean; smooth?: boolean }
 
 /**
- * Picks the best available screen-share codec: prefers hardware-accelerated H.264,
- * falls back to VP9 on >=1080p when H.264 would drop to software OpenH264, and
- * defaults cleanly to H.264 / VP8 when capability probes are unavailable.
+ * Picks the best available screen-share codec across AMD, NVIDIA, and Intel GPUs:
+ * 1. Hardware-accelerated H.264 (universal decode, lowest CPU usage)
+ * 2. Hardware-accelerated VP9 (universal decode, high efficiency)
+ * 3. Hardware-accelerated AV1 on >=1080p (RTX 40/50, RX 7000/9000, Intel Arc)
+ * 4. VP9 software fallback on >=1080p when H.264 falls back to CPU OpenH264
+ * 5. H.264 / VP8 default when capability probes are unavailable.
  */
 export function chooseScreenCodec(
   quality: Pick<StreamQuality, 'height' | 'fps' | 'mbps'>,
@@ -54,8 +57,12 @@ export function chooseScreenCodec(
 ): ScreenVideoCodec {
   const mimes = new Set(availableMimeTypes.map((m) => m.toLowerCase()))
   const has = (mime: string) => mimes.has(mime)
+  if (has('video/h264') && probes?.h264?.supported && probes.h264.powerEfficient) return 'h264'
+  if (has('video/vp9') && probes?.vp9?.supported && probes.vp9.powerEfficient) return 'vp9'
+  if (quality.height >= 1080 && has('video/av1') && probes?.av1?.supported && probes.av1.powerEfficient)
+    return 'av1'
   if (has('video/h264')) {
-    if (!probes?.h264 || (probes.h264.supported && probes.h264.powerEfficient)) return 'h264'
+    if (!probes?.h264) return 'h264'
     if (quality.height >= 1080 && has('video/vp9') && (!probes.vp9 || probes.vp9.supported)) return 'vp9'
     return 'h264'
   }

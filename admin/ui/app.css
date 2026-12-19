@@ -1169,3 +1169,53 @@ progress {
   color: var(--muted);
   font-size: 13px;
 }
+.diag-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 8px 10px;
+}
+.diag-filters button {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #171a22;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  width: auto;
+}
+.diag-filters button.active {
+  background: #b5f36922;
+  border-color: #b5f36966;
+  color: #d6ff9f;
+}
+.diag-finding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.diag-cat {
+  display: inline-flex;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: #b5f36922;
+  color: #c7f789;
+}
+.diag-cat.network {
+  background: #60a5fa26;
+  color: #93c5fd;
+}
+.diag-cat.hardware {
+  background: #c084fc26;
+  color: #d8b4fe;
+}
+.diag-gpu {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 4px 0 0;
+}

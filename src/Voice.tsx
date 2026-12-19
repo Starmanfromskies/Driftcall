@@ -1501,7 +1501,10 @@ export default memo(function Voice({
     if (!room || !connected) return
     let active = true
     let prevOut: { bytes: number; time: number; pli: number; nack: number } | undefined
-    const prevIn = new Map<string, { bytes: number; time: number }>()
+    const prevIn = new Map<
+      string,
+      { bytes: number; time: number; lost: number; recv: number; nack: number; pli: number }
+    >()
     let sampleCounter = 0
 
     async function captureSample(client: Room) {
@@ -1601,17 +1604,37 @@ export default memo(function Voice({
           if (r?.type !== 'inbound-rtp' || r.kind !== 'video') return
           const bytes = typeof r.bytesReceived === 'number' ? r.bytesReceived : 0
           const ts = typeof r.timestamp === 'number' ? r.timestamp : Date.now()
+          const lost = typeof r.packetsLost === 'number' ? Math.max(0, r.packetsLost) : 0
+          const recv = typeof r.packetsReceived === 'number' ? Math.max(0, r.packetsReceived) : 0
+          const nack = typeof r.nackCount === 'number' ? Math.max(0, r.nackCount) : 0
+          const pli = typeof r.pliCount === 'number' ? Math.max(0, r.pliCount) : 0
           const p = prevIn.get(id)
           const recvKbps = p && ts > p.time ? Math.round(((bytes - p.bytes) * 8) / (ts - p.time)) : undefined
-          prevIn.set(id, { bytes, time: ts })
+          const lostDelta = p && lost >= p.lost ? lost - p.lost : 0
+          const recvDelta = p && recv >= p.recv ? recv - p.recv : 0
+          const lossPct =
+            p && lostDelta + recvDelta >= 10
+              ? Math.round((lostDelta / (lostDelta + recvDelta)) * 1000) / 10
+              : undefined
+          const nackDelta = p && nack >= p.nack ? nack - p.nack : 0
+          const pliDelta = p && pli >= p.pli ? pli - p.pli : 0
+          prevIn.set(id, { bytes, time: ts, lost, recv, nack, pli })
+          const codecObj = r.codecId ? rep.get(r.codecId) : undefined
           inScreens.push({
             peer: id,
+            codec: codecObj?.mimeType,
+            decoder: r.decoderImplementation,
+            hwDecode: typeof r.powerEfficientDecoder === 'boolean' ? r.powerEfficientDecoder : undefined,
             w: r.frameWidth,
             h: r.frameHeight,
             fps: typeof r.framesPerSecond === 'number' ? Math.round(r.framesPerSecond) : undefined,
             recvKbps,
             dropped: r.framesDropped,
             freezes: r.freezeCount,
+            freezeDurSec:
+              typeof r.totalFreezesDuration === 'number'
+                ? Math.round(r.totalFreezesDuration * 100) / 100
+                : undefined,
             jitterBufMs:
               typeof r.jitterBufferDelay === 'number' &&
               typeof r.jitterBufferEmittedCount === 'number' &&
@@ -1619,6 +1642,9 @@ export default memo(function Voice({
                 ? Math.round((r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000)
                 : undefined,
             loss: r.packetsLost,
+            lossPct,
+            nackDelta,
+            pliDelta,
             paused: pub?.isSubscribed === true && pub?.track?.streamState === Track.StreamState.Paused,
           })
         })
@@ -2217,14 +2243,19 @@ export default memo(function Voice({
           if (timer !== undefined) window.clearTimeout(timer)
         }
       }
-      if (mimeTypes.some((m) => m.toLowerCase() === 'video/h264')) {
-        const h264Probe = await probeCodec('video/H264; profile-level-id=42e01f; packetization-mode=1')
-        if (h264Probe) probes.h264 = h264Probe
-        if (h264Probe && !h264Probe.powerEfficient && height >= 1080) {
-          const vp9Probe = await probeCodec('video/VP9; profile-id=0')
-          if (vp9Probe) probes.vp9 = vp9Probe
-        }
-      }
+      const hasMime = (mime: string) => mimeTypes.some((m) => m.toLowerCase() === mime)
+      const [h264Probe, vp9Probe, av1Probe] = await Promise.all([
+        hasMime('video/h264')
+          ? probeCodec('video/H264; profile-level-id=42e01f; packetization-mode=1')
+          : Promise.resolve(undefined),
+        hasMime('video/vp9') ? probeCodec('video/VP9; profile-id=0') : Promise.resolve(undefined),
+        hasMime('video/av1') && height >= 1080
+          ? probeCodec('video/AV1; profile=0; level-idx=5; tier=0')
+          : Promise.resolve(undefined),
+      ])
+      if (h264Probe) probes.h264 = h264Probe
+      if (vp9Probe) probes.vp9 = vp9Probe
+      if (av1Probe) probes.av1 = av1Probe
       const videoCodec = chooseScreenCodec(options, mimeTypes, probes)
       const pub = await local.setScreenShareEnabled(
         true,
@@ -2271,6 +2302,7 @@ export default memo(function Voice({
         videoCodec,
         h264: videoCodec === 'h264',
         h264PowerEfficient: probes.h264?.powerEfficient,
+        probes,
         systemAudio,
         captured: { w: captured.width, h: captured.height, fps: captured.frameRate },
         effective: { w: afterCap.width, h: afterCap.height, fps: afterCap.frameRate },

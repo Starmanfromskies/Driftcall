@@ -244,7 +244,7 @@ try {
   await page.getByRole('tab', { name: /Per-User Access/ }).click()
   await page.getByLabel('Assigned role').selectOption('pro')
   await shot('app-users')
-  await button('Diagnostics').click()
+  await button('Lucid Diagnostic').click()
   await page.getByText('Screen share dropped below 15 FPS').first().waitFor()
   await button('Load full telemetry').click()
   await page.locator('.diag-json').waitFor()

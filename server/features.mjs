@@ -334,9 +334,9 @@ export const FEATURES = [
   {
     key: 'app.diagnostics',
     group: 'app',
-    label: 'Diagnostics & Telemetry Reports',
+    label: 'Lucid Diagnostic',
     description:
-      'Analyze call, voice upload and screen-share quality and upload diagnostic reports to the server.',
+      'Analyze call, voice upload, GPU encoder and screen-share quality and upload Lucid Diagnostic reports to the server.',
     defaultUserState: 'enabled',
   },
 ]

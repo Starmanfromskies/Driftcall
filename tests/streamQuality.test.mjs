@@ -536,6 +536,25 @@ test('chooseScreenCodec prefers hardware H.264, falls back to VP9 >=1080p on sof
   assert.equal(chooseScreenCodec(sharpHD, ['video/VP8', 'video/VP9']), 'vp9')
   assert.equal(chooseScreenCodec(streamPresets['Data saver'], ['video/VP8', 'video/VP9']), 'vp8')
   assert.equal(screenEncoding(streamPresets['High detail'], 'vp9', 30).videoCodec, 'vp9')
+  // Hardware VP9 preferred when H.264 is SW-only
+  assert.equal(
+    chooseScreenCodec(streamPresets['High detail'], mimes, {
+      h264: { supported: true, powerEfficient: false },
+      vp9: { supported: true, powerEfficient: true },
+      av1: { supported: true, powerEfficient: true },
+    }),
+    'vp9',
+  )
+  // Hardware AV1 selected on >=1080p for RTX 40 / RX 7000 / Arc when H.264 & VP9 lack HW encode
+  assert.equal(
+    chooseScreenCodec(streamPresets['High detail'], mimes, {
+      h264: { supported: true, powerEfficient: false },
+      vp9: { supported: true, powerEfficient: false },
+      av1: { supported: true, powerEfficient: true },
+    }),
+    'av1',
+  )
+  assert.equal(screenEncoding(streamPresets['High detail'], 'av1', 30).videoCodec, 'av1')
 })
 
 test('initialScreenBitrate boosts low-RTT direct links cleanly', () => {
