@@ -39,6 +39,30 @@ export function personalQuality(saved: Partial<StreamQuality> & { streamVersion?
  * `motionController` ramps smoothly up to the user's chosen ceiling whenever real uplink
  * headroom (`availableOutgoingBitrate`) allows.
  */
+export type ScreenVideoCodec = 'h264' | 'vp9' | 'vp8' | 'av1'
+export type CodecProbeResult = { supported: boolean; powerEfficient?: boolean; smooth?: boolean }
+
+/**
+ * Picks the best available screen-share codec: prefers hardware-accelerated H.264,
+ * falls back to VP9 on >=1080p when H.264 would drop to software OpenH264, and
+ * defaults cleanly to H.264 / VP8 when capability probes are unavailable.
+ */
+export function chooseScreenCodec(
+  quality: Pick<StreamQuality, 'height' | 'fps' | 'mbps'>,
+  availableMimeTypes: readonly string[],
+  probes?: Partial<Record<ScreenVideoCodec, CodecProbeResult>>,
+): ScreenVideoCodec {
+  const mimes = new Set(availableMimeTypes.map((m) => m.toLowerCase()))
+  const has = (mime: string) => mimes.has(mime)
+  if (has('video/h264')) {
+    if (!probes?.h264 || (probes.h264.supported && probes.h264.powerEfficient)) return 'h264'
+    if (quality.height >= 1080 && has('video/vp9') && (!probes.vp9 || probes.vp9.supported)) return 'vp9'
+    return 'h264'
+  }
+  if (quality.height >= 1080 && has('video/vp9')) return 'vp9'
+  return 'vp8'
+}
+
 export function initialScreenBitrate(
   { height, mbps }: Pick<StreamQuality, 'height' | 'mbps'>,
   rttMs?: number | null,
@@ -48,22 +72,25 @@ export function initialScreenBitrate(
   if (typeof rttMs === 'number' && Number.isFinite(rttMs) && rttMs > 0) {
     if (rttMs >= 350) safeStart = Math.min(safeStart, 2_000_000)
     else if (rttMs >= 220) safeStart = Math.min(safeStart, 2_800_000)
+    else if (rttMs <= 80) safeStart = height >= 1440 ? 6_000_000 : height >= 1080 ? 5_000_000 : 3_000_000
   }
   return Math.min(target, safeStart)
 }
 
 export function screenEncoding(
   quality: StreamQuality,
-  h264: boolean,
+  codecOrH264: boolean | ScreenVideoCodec,
   rttMs?: number | null,
 ): TrackPublishOptions {
   const { fps, priority } = quality
+  const videoCodec: ScreenVideoCodec =
+    typeof codecOrH264 === 'boolean' ? (codecOrH264 ? 'h264' : 'vp8') : codecOrH264
   return {
     // Keep single-layer hardware H.264 active on Windows (simulcast causes Chromium to fall back to software OpenH264).
     simulcast: false,
     // Every Lucid client is Chromium/Electron with identical codec support; never spawn a second VP8 software backup encoder.
     backupCodec: false,
-    videoCodec: h264 ? 'h264' : 'vp8',
+    videoCodec,
     // Start at a congestion-safe bitrate; motionController ramps smoothly up to quality.mbps when BWE confirms headroom.
     screenShareEncoding: {
       maxBitrate: initialScreenBitrate(quality, rttMs),
@@ -98,6 +125,7 @@ export type StreamAdaptEvent = {
 
 export type MotionControllerOptions = {
   targetMaxBitrate?: number
+  warmupTicks?: number
   onAdapt?: (event: StreamAdaptEvent) => void
 }
 
@@ -229,6 +257,9 @@ export function motionController(options?: MotionControllerOptions) {
   let stable = 0
   let rampTicks = 0
   let stepDownCooldown = 0
+  let scaleResetGuard = 0
+  let ticks = 0
+  const warmupTicks = options?.warmupTicks ?? 0
   let prevHeight: number | undefined
   let pending = false
   let ceilingBitrate: number | undefined = options?.targetMaxBitrate
@@ -317,7 +348,13 @@ export function motionController(options?: MotionControllerOptions) {
       return
     }
 
+    ticks += 1
     if (stepDownCooldown > 0) stepDownCooldown -= 1
+    const inScaleReset = scaleResetGuard > 0
+    if (scaleResetGuard > 0) scaleResetGuard -= 1
+
+    // Allow initial BWE probing and Frame-0 encoding to settle before triggering stepDowns.
+    if (warmupTicks > 0 && ticks <= warmupTicks && (extras?.pliDelta ?? 0) < 8) return
 
     const actual = stats.framesPerSecond ?? 0
     const pliStorm = (extras?.pliDelta ?? 0) >= 4
@@ -350,17 +387,21 @@ export function motionController(options?: MotionControllerOptions) {
       ((actual <= 10 && (sourceFps >= 5 || reasonLimited || pliStorm || highLoss)) ||
         (actual === 0 && (sourceFps >= 5 || reasonLimited || pliStorm)))
 
-    const emergency = pliStorm || (!sourcePaced && actual <= 2 && sourceFps >= 8)
+    const emergency = pliStorm || (!inScaleReset && !sourcePaced && actual <= 2 && sourceFps >= 8)
 
     const scale = encoding.scaleResolutionDownBy ?? 1
     const encodedHeight =
       typeof stats.frameHeight === 'number' && stats.frameHeight > 0 ? stats.frameHeight : undefined
 
+    const currentCapKbps = encoding.maxBitrate ? encoding.maxBitrate / 1000 : 1500
+    const recoverBweFloorKbps = Math.min(1500, Math.max(600, Math.round(currentCapKbps * 0.75)))
+
     // Smoothly ramp maxBitrate upward from safe start rate toward user ceiling when link proves real headroom.
     const currentMax = encoding.maxBitrate
     const canRampBitrate =
       !limited &&
-      (!reasonLimited || (extras?.availableKbps !== undefined && extras.availableKbps >= 1500)) &&
+      (!reasonLimited ||
+        (extras?.availableKbps !== undefined && extras.availableKbps >= recoverBweFloorKbps)) &&
       !voiceYielded &&
       scale <= 1.001 &&
       bitrateStep === 0 &&
@@ -374,12 +415,21 @@ export function motionController(options?: MotionControllerOptions) {
       const availBps = extras?.availableKbps ? extras.availableKbps * 1000 : undefined
       const safeCap =
         availBps !== undefined ? Math.min(ceilingBitrate, Math.round(availBps * 0.85)) : ceilingBitrate
-      if (safeCap >= currentMax * 1.15 || (safeCap > currentMax + 150_000 && safeCap >= ceilingBitrate)) {
+      const minRampDelta = currentMax < 1_500_000 ? 100_000 : 150_000
+      const headroomReady =
+        safeCap >= currentMax * 1.15 || (safeCap > currentMax + minRampDelta && safeCap >= ceilingBitrate)
+      const proactiveProbeReady =
+        availBps !== undefined &&
+        (!reasonLimited || (sourcePaced && currentMax <= 1_800_000)) &&
+        (extras?.pliDelta ?? 0) === 0 &&
+        (extras?.packetLossPct ?? 0) < 1 &&
+        availBps >= currentMax * 0.85
+      if (headroomReady) {
         rampTicks += 1
         if (rampTicks >= (availBps !== undefined ? 3 : 4)) {
           const stepped = Math.round(currentMax * 1.45)
           const nextMax = stepped >= safeCap * 0.94 ? safeCap : Math.min(safeCap, stepped)
-          if (nextMax > currentMax + 150_000) {
+          if (nextMax > currentMax + minRampDelta) {
             rampTicks = 0
             encoding.maxBitrate = nextMax
             pending = true
@@ -390,6 +440,33 @@ export function motionController(options?: MotionControllerOptions) {
                 reason: availBps !== undefined ? 'bwe-headroom' : 'clean-ramp',
                 scale,
                 maxBitrate: nextMax,
+                degradationPreference: params.degradationPreference,
+                priority: encoding.priority,
+                fps: actual,
+                sourceFps,
+                availableKbps: extras?.availableKbps,
+              })
+            } finally {
+              pending = false
+            }
+            return
+          }
+        }
+      } else if (proactiveProbeReady) {
+        rampTicks += 1
+        if (rampTicks >= 3) {
+          const probeCap = Math.min(ceilingBitrate, Math.round(currentMax * 1.35))
+          if (probeCap > currentMax + 150_000) {
+            rampTicks = 0
+            encoding.maxBitrate = probeCap
+            pending = true
+            try {
+              await sender.setParameters(params)
+              options?.onAdapt?.({
+                kind: 'rampUp',
+                reason: 'proactive-probe',
+                scale,
+                maxBitrate: probeCap,
                 degradationPreference: params.degradationPreference,
                 priority: encoding.priority,
                 fps: actual,
@@ -428,19 +505,27 @@ export function motionController(options?: MotionControllerOptions) {
           Math.round(ceilingBitrate * BITRATE_FACTORS[nextBitrateStep]),
           Math.round(currentCap * 0.65),
         )
-        const bweCap =
+        const rawBweCap =
           (bweConstrained || stats.qualityLimitationReason === 'bandwidth') &&
           extras?.availableKbps &&
           extras.availableKbps > 0
             ? Math.round(extras.availableKbps * 850)
             : stepped
+        // Avoid slamming straight to 800 kbps on the very first transient BWE dip without real loss/PLI.
+        const bweCap =
+          nextBitrateStep <= 1 &&
+          !pliStorm &&
+          !highLoss &&
+          (encodedHeight === undefined || encodedHeight > 360)
+            ? Math.max(Math.min(currentCap, 1_500_000), rawBweCap)
+            : rawBweCap
         // Never increase maxBitrate during stepDown / protect.
         return Math.max(minFloor, Math.min(currentCap, ceilingBitrate, stepped, bweCap))
       }
       const stepped = Math.round(ceilingBitrate * BITRATE_FACTORS[nextBitrateStep])
       const bweHeadroom =
         extras?.availableKbps && extras.availableKbps > 0
-          ? Math.max(MIN_VIDEO_BITRATE, Math.round(extras.availableKbps * 850))
+          ? Math.max(MIN_VIDEO_BITRATE, Math.round(currentCap * 1.45), Math.round(extras.availableKbps * 850))
           : ceilingBitrate
       return Math.max(currentCap, Math.min(ceilingBitrate, stepped, bweHeadroom))
     }
@@ -453,7 +538,7 @@ export function motionController(options?: MotionControllerOptions) {
         sourcePaced &&
         actual >= sourceFps * 0.9 &&
         (stats.qualityLimitationReason !== 'bandwidth' ||
-          (extras?.availableKbps !== undefined && extras.availableKbps >= 1500))
+          (extras?.availableKbps !== undefined && extras.availableKbps >= recoverBweFloorKbps))
       const motionHealthy =
         !limited &&
         (actual >= limit * 0.9 ||
@@ -519,6 +604,7 @@ export function motionController(options?: MotionControllerOptions) {
 
       slow = stable = 0
       if (needStepDown) stepDownCooldown = 4
+      if (scaleChanged) scaleResetGuard = 2
       encoding.scaleResolutionDownBy = nextScale
       if (bitrateChanged && nextMaxBitrate !== undefined) {
         bitrateStep = nextBitrateStep
@@ -555,7 +641,9 @@ export function motionController(options?: MotionControllerOptions) {
     const detailHealthy =
       !limited &&
       (!reasonLimited ||
-        (sourcePaced && extras?.availableKbps !== undefined && extras.availableKbps >= 1500)) &&
+        (sourcePaced &&
+          extras?.availableKbps !== undefined &&
+          extras.availableKbps >= recoverBweFloorKbps)) &&
       (actual >= Math.min(limit, 30) * 0.85 || (sourceFps > 0 && actual >= sourceFps * 0.85))
     slow = detailCollapsed ? slow + 1 : 0
     stable = detailHealthy ? stable + 1 : 0
@@ -622,6 +710,7 @@ export function motionController(options?: MotionControllerOptions) {
 
     slow = stable = 0
     if (needProtect) stepDownCooldown = 4
+    if (scaleChanged) scaleResetGuard = 2
     encoding.scaleResolutionDownBy = nextScale
     if (nextDeg) params.degradationPreference = nextDeg
     if (bitrateChanged && nextMaxBitrate !== undefined) {

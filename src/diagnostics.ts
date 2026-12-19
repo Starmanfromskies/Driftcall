@@ -335,7 +335,14 @@ export function analyzeDiagnostics(input: {
   // 4. Uplink BWE bottleneck vs selected stream preset
   const presetKbps = call?.streamPreset ? call.streamPreset.mbps * 1000 : null
   const avgAvail = avg(availOut)
-  if (presetKbps && avgAvail !== null && outScreens.length >= 2 && avgAvail < presetKbps * 0.55) {
+  const avgOutKbps = avg(outKbps) ?? 0
+  if (
+    presetKbps &&
+    avgAvail !== null &&
+    outScreens.length >= 2 &&
+    avgAvail < presetKbps * 0.55 &&
+    (bwLimitedCount > 0 || lowFpsCount > 0 || tinyResSamples.length > 0 || avgOutKbps >= 500)
+  ) {
     findings.push({
       code: 'stream.bwe_bottleneck',
       severity: avgAvail < 1800 ? 'critical' : 'warning',

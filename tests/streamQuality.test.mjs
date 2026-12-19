@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  chooseScreenCodec,
   extractStreamMetrics,
   initialScreenBitrate,
   motionController,
@@ -507,4 +508,192 @@ test('regression: voiceYield never increases maxBitrate above current stepped-do
     })
   }
   assert.equal(params.encodings[0].scaleResolutionDownBy, 1)
+})
+
+test('chooseScreenCodec prefers hardware H.264, falls back to VP9 >=1080p on software H.264, and handles missing probes', () => {
+  const mimes = ['video/VP8', 'video/H264', 'video/VP9', 'video/AV1']
+  assert.equal(
+    chooseScreenCodec(streamPresets['High detail'], mimes, {
+      h264: { supported: true, powerEfficient: true, smooth: true },
+    }),
+    'h264',
+  )
+  assert.equal(
+    chooseScreenCodec(streamPresets['High detail'], mimes, {
+      h264: { supported: true, powerEfficient: false, smooth: true },
+      vp9: { supported: true, powerEfficient: false, smooth: true },
+    }),
+    'vp9',
+  )
+  assert.equal(
+    chooseScreenCodec(streamPresets['Data saver'], mimes, {
+      h264: { supported: true, powerEfficient: false, smooth: true },
+      vp9: { supported: true, powerEfficient: false, smooth: true },
+    }),
+    'h264',
+  )
+  assert.equal(chooseScreenCodec(sharpHD, mimes), 'h264')
+  assert.equal(chooseScreenCodec(sharpHD, ['video/VP8', 'video/VP9']), 'vp9')
+  assert.equal(chooseScreenCodec(streamPresets['Data saver'], ['video/VP8', 'video/VP9']), 'vp8')
+  assert.equal(screenEncoding(streamPresets['High detail'], 'vp9', 30).videoCodec, 'vp9')
+})
+
+test('initialScreenBitrate boosts low-RTT direct links cleanly', () => {
+  assert.equal(initialScreenBitrate(streamPresets['High detail'], 30), 6_000_000)
+  assert.equal(initialScreenBitrate(sharpHD, 35), 5_000_000)
+  assert.equal(initialScreenBitrate(streamPresets['Data saver'], 25), 3_000_000)
+  assert.equal(initialScreenBitrate({ height: 1440, mbps: 4 }, 25), 4_000_000)
+  // Mid RTT stays on existing defaults
+  assert.equal(initialScreenBitrate(streamPresets['High detail'], 120), 4_500_000)
+  assert.equal(initialScreenBitrate(sharpHD, 120), 3_500_000)
+})
+
+test('regression (Reports #19/#20): warmupTicks ignores startup BWE glitch and step 1 avoids 800 kbps cliff', async () => {
+  const adapt = motionController({ targetMaxBitrate: 24_000_000, warmupTicks: 4 })
+  let params = {
+    degradationPreference: 'maintain-resolution',
+    encodings: [{ maxFramerate: 60, maxBitrate: 6_000_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'detail', getSettings: () => ({ height: 1440 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // First 4 ticks: startup Frame-0 / BWE ramp at 300 kbps and 0-1 FPS must NOT trigger stepDown
+  for (let i = 0; i < 4; i++) {
+    await adapt(sender, { framesPerSecond: 1, frameHeight: 1440, qualityLimitationReason: 'bandwidth' }, 56, {
+      availableKbps: 300,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1)
+  assert.equal(params.encodings[0].maxBitrate, 6_000_000)
+
+  // After warmup, step 1 with 0% loss and 0 PLI steps down gently with a 1.5 Mbps soft floor (never 800 kbps!)
+  for (let i = 0; i < 2; i++) {
+    await adapt(sender, { framesPerSecond: 1, frameHeight: 1440, qualityLimitationReason: 'bandwidth' }, 56, {
+      availableKbps: 366,
+      packetLossPct: 0,
+      pliDelta: 0,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
+  assert.equal(params.encodings[0].maxBitrate, 1_500_000)
+})
+
+test('regression (Report #24): scaleResetGuard blocks 0-1 FPS reinit cascade after setParameters', async () => {
+  const events = []
+  const adapt = motionController({
+    targetMaxBitrate: 4_000_000,
+    onAdapt: (e) => events.push(e),
+  })
+  let params = {
+    degradationPreference: 'maintain-resolution',
+    encodings: [{ maxFramerate: 60, maxBitrate: 4_000_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'detail', getSettings: () => ({ height: 1440 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // Initial real collapse triggers one stepDown to 1.5
+  await adapt(sender, { framesPerSecond: 1, frameHeight: 1440, qualityLimitationReason: 'bandwidth' }, 48, {
+    availableKbps: 200,
+    voiceYield: 'none',
+  })
+  await adapt(sender, { framesPerSecond: 1, frameHeight: 1440, qualityLimitationReason: 'bandwidth' }, 48, {
+    availableKbps: 200,
+    voiceYield: 'none',
+  })
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
+  assert.equal(events.length, 1)
+
+  // Next 2 ticks: 0 FPS caused by encoder reset after scale change must NOT bypass cooldown
+  await adapt(sender, { framesPerSecond: 0, frameHeight: 960, qualityLimitationReason: 'bandwidth' }, 48, {
+    availableKbps: 200,
+    voiceYield: 'none',
+  })
+  await adapt(sender, { framesPerSecond: 0, frameHeight: 960, qualityLimitationReason: 'bandwidth' }, 48, {
+    availableKbps: 200,
+    voiceYield: 'none',
+  })
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
+  assert.equal(events.length, 1)
+})
+
+test('regression (Reports #25/#26): 540p / 800 kbps trap unlocks and recovers at 900-1300 kbps BWE', async () => {
+  const adapt = motionController({ targetMaxBitrate: 4_000_000 })
+  let params = {
+    degradationPreference: 'balanced',
+    encodings: [{ maxFramerate: 60, maxBitrate: 800_000, scaleResolutionDownBy: 2.6667, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'detail', getSettings: () => ({ height: 1440 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // Trigger one stepDown so bitrateStep > 0 and detailFallback = true (matching live trapped state)
+  for (let i = 0; i < 3; i++) {
+    await adapt(sender, { framesPerSecond: 1, frameHeight: 540, qualityLimitationReason: 'bandwidth' }, 21, {
+      availableKbps: 500,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(params.encodings[0].maxBitrate, 800_000)
+
+  // Now source-paced 21/21 FPS with 0% loss and BWE hovering at 950-1300 kbps (< 1500 kbps!)
+  for (let i = 0; i < 30; i++) {
+    await adapt(sender, { framesPerSecond: 21, frameHeight: 540, qualityLimitationReason: 'bandwidth' }, 21, {
+      availableKbps: 1100,
+      packetLossPct: 0,
+      pliDelta: 0,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1, 'Stream must escape 540p trap back to 1440p')
+  assert.ok(
+    params.encodings[0].maxBitrate > 800_000,
+    `Expected maxBitrate to unlock above 800 kbps (got ${params.encodings[0].maxBitrate})`,
+  )
+})
+
+test('proactive upward probing ramps 6 Mbps up to 24 Mbps when BWE tracks currentMax cleanly', async () => {
+  const events = []
+  const adapt = motionController({
+    targetMaxBitrate: 24_000_000,
+    onAdapt: (e) => events.push(e),
+  })
+  let params = {
+    degradationPreference: 'maintain-resolution',
+    encodings: [{ maxFramerate: 60, maxBitrate: 6_000_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'detail', getSettings: () => ({ height: 1440 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  for (let i = 0; i < 20; i++) {
+    // GCC reports availableKbps ~1.0x currentMax (caged by cap) with 0% loss and no bandwidth limitation
+    await adapt(sender, { framesPerSecond: 60, frameHeight: 1440, qualityLimitationReason: 'none' }, 60, {
+      availableKbps: Math.round(params.encodings[0].maxBitrate / 1000),
+      packetLossPct: 0,
+      pliDelta: 0,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(params.encodings[0].maxBitrate, 24_000_000)
+  assert.ok(events.some((e) => e.kind === 'rampUp' && e.reason === 'proactive-probe'))
 })

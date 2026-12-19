@@ -42,7 +42,15 @@ if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? appId :
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 // Route Chromium's AEC through the audio service so Web Audio playback
 // (webAudioMix, Soundboard and cues) is cancelled on open microphones.
-app.commandLine.appendSwitch('enable-features', 'ChromeWideEchoCancellation')
+// Enable platform hardware encoding for H.264 Constrained Baseline (42e01f)
+// on Windows MediaFoundation so GPUs (AMD AMF / Intel / NVIDIA) do not
+// silently fall back to CPU OpenH264 when negotiating with LiveKit.
+app.commandLine.appendSwitch(
+  'enable-features',
+  process.platform === 'win32'
+    ? 'ChromeWideEchoCancellation,PlatformH264CbpEncoding,MediaFoundationH264CbpEncoding'
+    : 'ChromeWideEchoCancellation',
+)
 // Keep voice, WebRTC keepalives and chat sockets responsive when Lucid is
 // minimized, in the tray or behind fullscreen games on Windows 11.
 app.commandLine.appendSwitch('disable-renderer-backgrounding')

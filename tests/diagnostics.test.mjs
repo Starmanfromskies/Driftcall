@@ -310,3 +310,47 @@ test('analyzeDiagnostics does not false-flag static 10 FPS desktop as stream.low
   )
   assert.equal(collapsedResult.metrics.outMinEncH, 135)
 })
+
+test('analyzeDiagnostics does not false-flag idle 1440p desktop as stream.bwe_bottleneck', () => {
+  const idleSamples = Array.from({ length: 5 }, (_, i) => ({
+    t: 1000 + i * 3000,
+    transport: { protocol: 'udp', localType: 'prflx', rttMs: 28, availOutKbps: 900 },
+    audio: {
+      targetKbps: 128,
+      ceilingKbps: 128,
+      health: 'excellent',
+      reason: null,
+      adapted: false,
+      adaptivePtime: false,
+      videoYield: 'none',
+      lossPct: 0,
+      jitterMs: 12,
+      rttMs: 28,
+      minRttMs: 25,
+      queueMs: 3,
+      sendKbps: 10,
+    },
+    outScreen: {
+      encoder: 'MediaFoundationVideoEncodeAccelerator (AMDh264Encoder)',
+      hw: true,
+      capW: 2560,
+      capH: 1440,
+      srcFps: 12,
+      encW: 2560,
+      encH: 1440,
+      fps: 12,
+      sendKbps: 30,
+      maxKbps: 4000,
+      qLim: 'none',
+      pliDelta: 0,
+    },
+  }))
+  const result = analyzeDiagnostics({
+    samples: idleSamples,
+    events: [],
+    call: { active: true, streamPreset: { height: 1440, fps: 60, mbps: 4, priority: 'detail' } },
+  })
+  const codes = new Set(result.findings.map((f) => f.code))
+  assert.equal(codes.has('stream.bwe_bottleneck'), false)
+  assert.equal(result.severity, 'healthy')
+})

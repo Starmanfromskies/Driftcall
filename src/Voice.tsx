@@ -87,12 +87,16 @@ import { StreamQualityFields, clampStreamQuality, streamPresetState } from './St
 import { FeatureBadge, useFeature, useFeatures } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
 import {
+  chooseScreenCodec,
   extractStreamMetrics,
+  initialScreenBitrate,
   motionController,
   sameStream,
   screenEncoding,
   streamPresets,
   streamValues,
+  type CodecProbeResult,
+  type ScreenVideoCodec,
   type StreamMetricsState,
 } from './streamQuality'
 import {
@@ -1450,6 +1454,7 @@ export default memo(function Voice({
     const targetBps = (shareOptionsRef.current?.mbps ?? 16) * 1_000_000
     const adapt = motionController({
       targetMaxBitrate: targetBps,
+      warmupTicks: 4,
       onAdapt: (ev) => diagnostics.recordEvent('stream.adapt', ev),
     })
     let prev: StreamMetricsState | undefined
@@ -2162,10 +2167,44 @@ export default memo(function Voice({
     try {
       await window.drift.select(source.id, systemAudio)
       if (room.state !== ConnectionState.Connected) throw new Error('Voice connection lost.')
-      const h264 = RTCRtpSender.getCapabilities('video')?.codecs.some(
-        (c) => c.mimeType.toLowerCase() === 'video/h264',
-      )
+      const mimeTypes = (RTCRtpSender.getCapabilities('video')?.codecs ?? []).map((c) => c.mimeType)
       const currentRttMs = smartControllerRef.current?.snapshot().rttMs ?? null
+      const startBitrate = initialScreenBitrate(options, currentRttMs)
+      const probes: Partial<Record<ScreenVideoCodec, CodecProbeResult>> = {}
+      const probeCodec = async (contentType: string): Promise<CodecProbeResult | undefined> => {
+        if (typeof navigator === 'undefined' || !navigator.mediaCapabilities?.encodingInfo) return undefined
+        let timer: number | undefined
+        try {
+          const timeout = new Promise<undefined>((resolve) => {
+            timer = window.setTimeout(() => resolve(undefined), 250)
+          })
+          return await Promise.race([
+            navigator.mediaCapabilities
+              .encodingInfo({
+                type: 'webrtc',
+                video: { contentType, width, height, bitrate: startBitrate, framerate: fps },
+              })
+              .then((info) => ({
+                supported: info.supported,
+                powerEfficient: info.powerEfficient,
+                smooth: info.smooth,
+              }))
+              .catch(() => undefined),
+            timeout,
+          ])
+        } finally {
+          if (timer !== undefined) window.clearTimeout(timer)
+        }
+      }
+      if (mimeTypes.some((m) => m.toLowerCase() === 'video/h264')) {
+        const h264Probe = await probeCodec('video/H264; profile-level-id=42e01f; packetization-mode=1')
+        if (h264Probe) probes.h264 = h264Probe
+        if (h264Probe && !h264Probe.powerEfficient && height >= 1080) {
+          const vp9Probe = await probeCodec('video/VP9; profile-id=0')
+          if (vp9Probe) probes.vp9 = vp9Probe
+        }
+      }
+      const videoCodec = chooseScreenCodec(options, mimeTypes, probes)
       const pub = await local.setScreenShareEnabled(
         true,
         {
@@ -2174,7 +2213,7 @@ export default memo(function Voice({
           systemAudio: systemAudio ? 'include' : 'exclude',
           contentHint: options.priority === 'motion' ? 'motion' : 'detail',
         },
-        screenEncoding(options, !!h264, currentRttMs),
+        screenEncoding(options, videoCodec, currentRttMs),
       )
       if (!pub?.videoTrack) throw new Error('No video received. Refresh the picker and try again.')
       const screen = pub.videoTrack.mediaStreamTrack
@@ -2208,7 +2247,9 @@ export default memo(function Voice({
       const afterCap = typeof screen.getSettings === 'function' ? screen.getSettings() : captured
       diagnostics.recordEvent('stream.start', {
         preset: streamValues(options),
-        h264: !!h264,
+        videoCodec,
+        h264: videoCodec === 'h264',
+        h264PowerEfficient: probes.h264?.powerEfficient,
         systemAudio,
         captured: { w: captured.width, h: captured.height, fps: captured.frameRate },
         effective: { w: afterCap.width, h: afterCap.height, fps: afterCap.frameRate },
