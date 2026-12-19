@@ -1,7 +1,7 @@
 // Read executable links for this user only. Never read or transmit command lines.
 const fs = require('node:fs/promises')
 const path = require('node:path').posix
-const { detect } = require('./games.cjs')
+const { detect, normalizeCustom } = require('./games.cjs')
 
 async function executables(proc, uid) {
   const files = new Set()
@@ -51,6 +51,7 @@ async function libraries(files) {
 }
 
 function observe(custom, emit) {
+  const normalized = normalizeCustom(custom)
   let timer,
     stopped = false,
     previous = '',
@@ -68,7 +69,7 @@ function observe(custom, emit) {
         previous = current
         expires = Date.now() + 600000
       }
-      if (!stopped) emit(detect(files, dirs, custom, path))
+      if (!stopped) emit(detect(files, dirs, normalized, path))
     } catch {
       if (!stopped) emit(null)
     }

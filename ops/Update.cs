@@ -2,6 +2,7 @@
 // against the signed manifest before starting it. Only a byte-identical copy of
 // the full NSIS installer may run, whether reconstructed or downloaded.
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
@@ -13,6 +14,7 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -92,12 +94,59 @@ internal static class Update {
         }
     }
 
-    static void Download(string host, string version, string pin, int size, Stream output, Action<long> onProgress) {
-        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+    sealed class DownloadOrigin {
+        public string Authority;
+        public string Pin;
+    }
+
+    static List<DownloadOrigin> LoadOrigins(string primaryHost, string primaryPin) {
+        var origins = new List<DownloadOrigin>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Action<string, string> add = delegate(string authority, string pinValue) {
+            if (string.IsNullOrEmpty(authority) || string.IsNullOrEmpty(pinValue)) return;
+            string key = authority + "|" + pinValue;
+            if (seen.Add(key)) origins.Add(new DownloadOrigin { Authority = authority, Pin = pinValue });
+        };
+        try {
+            string selfPath = Assembly.GetExecutingAssembly().Location;
+            if (!string.IsNullOrEmpty(selfPath)) {
+                string sidecar = selfPath + ".origins.json";
+                if (File.Exists(sidecar)) {
+                    string raw = File.ReadAllText(sidecar);
+                    if (raw.Length <= 65536) {
+                        var objMatches = Regex.Matches(raw, @"\{[^{}]*\}");
+                        foreach (Match m in objMatches) {
+                            string entry = m.Value;
+                            var hm = Regex.Match(entry, "\"host\"\\s*:\\s*\"([a-z0-9][a-z0-9.-]{0,252})\"", RegexOptions.IgnoreCase);
+                            var pm = Regex.Match(entry, "\"pin\"\\s*:\\s*\"([A-F0-9]{2}(?::[A-F0-9]{2}){31})\"", RegexOptions.IgnoreCase);
+                            if (!hm.Success || !pm.Success) continue;
+                            string h = hm.Groups[1].Value;
+                            string p = pm.Groups[1].Value.ToUpperInvariant();
+                            int port = 443;
+                            var portMatch = Regex.Match(entry, "\"port\"\\s*:\\s*(\\d+)");
+                            if (portMatch.Success) {
+                                int parsedPort;
+                                if (int.TryParse(portMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedPort)
+                                    && parsedPort >= 1 && parsedPort <= 65535) {
+                                    port = parsedPort;
+                                }
+                            }
+                            string authority = port == 443 ? h : h + ":" + port;
+                            add(authority, p);
+                        }
+                    }
+                }
+            }
+        } catch {}
+        add(primaryHost, primaryPin);
+        return origins;
+    }
+
+    static void DownloadFromOrigin(string authority, string version, string pin, int size, Stream output, Action<long> onProgress) {
         for (int attempt = 0; ; attempt++) {
             try {
                 int offset = (int)output.Position;
-                var request = WebRequest.CreateHttp("https://" + host + "/updates/" + Prefix + "-Full-" + version + ".exe");
+                var request = WebRequest.CreateHttp("https://" + authority + "/updates/" + Prefix + "-Full-" + version + ".exe");
                 request.AllowAutoRedirect = false;
                 request.Proxy = null;
                 request.Timeout = request.ReadWriteTimeout = 30000;
@@ -128,6 +177,26 @@ internal static class Update {
                 if (attempt >= 2 || output.Position == 0 || output.Position >= size) throw;
             }
         }
+    }
+
+    static void Download(string host, string version, string pin, int size, Stream output, Action<long> onProgress) {
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        var origins = LoadOrigins(host, pin);
+        Exception lastError = null;
+        for (int i = 0; i < origins.Count; i++) {
+            try {
+                if (i > 0) {
+                    output.SetLength(0);
+                    output.Position = 0;
+                }
+                DownloadFromOrigin(origins[i].Authority, version, origins[i].Pin, size, output, onProgress);
+                return;
+            } catch (Exception ex) {
+                lastError = ex;
+                if (i + 1 >= origins.Count) throw;
+            }
+        }
+        if (lastError != null) throw lastError;
     }
 
     static void WaitForProcessExit(int pid, int timeoutMs) {

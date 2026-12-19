@@ -99,6 +99,8 @@ self.addEventListener('fetch', (event) => {
     p.startsWith('/media/') ||
     p === '/health' ||
     p === '/routes' ||
+    p === '/portal' ||
+    p.startsWith('/portal/') ||
     p === '/version.json' ||
     p.startsWith('/lucid-web/') ||
     p === '/sw.js'

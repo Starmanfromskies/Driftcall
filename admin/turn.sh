@@ -17,6 +17,7 @@ StartLimitIntervalSec=0
 DynamicUser=yes
 EnvironmentFile=$base/turn.env
 ExecStart=$base/lucid-turn
+IPAccounting=yes
 Restart=always
 RestartSec=5
 LimitNOFILE=16384

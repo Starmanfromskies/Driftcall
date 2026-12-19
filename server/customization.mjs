@@ -1,5 +1,6 @@
 const day = 86400000
 const premium = { decoration: 'royal', effect: 'eclipse', nameStyle: 'prism' }
+const cosmeticFields = ['decoration', 'scene', 'nameStyle', 'effect']
 const media = ['avatar', 'banner', 'background']
 // Per member: unsaved uploads and the decoded size of every stored image.
 const UNSAVED_PICTURES = 12
@@ -25,12 +26,6 @@ CREATE TABLE IF NOT EXISTS boosts (
  FOREIGN KEY(serverId,userId) REFERENCES members(serverId,userId) ON DELETE CASCADE
 );
 `
-function publicLook(data, vip) {
-  const look = JSON.parse(data || '{}')
-  if (!vip) for (const [k, v] of Object.entries(premium)) if (look[k] === v) look[k] = ''
-  return look
-}
-
 export function customization({
   db,
   get,
@@ -43,8 +38,15 @@ export function customization({
   text,
   requireValue,
   entitlements,
+  portal,
 }) {
   db.exec(schema)
+  const isPremiumCosmetic = (k, value) => !!value && (premium[k] === value || !!portal?.isPremium?.(k, value))
+  function publicLook(data, isVip) {
+    const look = JSON.parse(data || '{}')
+    if (!isVip) for (const k of cosmeticFields) if (isPremiumCosmetic(k, look[k])) look[k] = ''
+    return look
+  }
   const ownerId = () => get("SELECT userId FROM members WHERE role='owner' ORDER BY serverId LIMIT 1")?.userId
   const permanent = (uid) => uid === ownerId() || !!get('SELECT vip FROM people WHERE userId=?', uid)?.vip
   const vip = (uid) =>
@@ -194,10 +196,10 @@ export function customization({
     for (const [k, max] of Object.entries({
       bio: 320,
       pronouns: 40,
-      decoration: 24,
-      nameStyle: 24,
-      effect: 24,
-      scene: 24,
+      decoration: 48,
+      nameStyle: 48,
+      effect: 48,
+      scene: 48,
       entranceSound: 48,
     })) {
       if (body[k] === undefined) continue
@@ -205,9 +207,9 @@ export function customization({
       if (!internal && value && value !== (look[k] ?? '')) {
         if (entitlements) {
           entitlements.enforce(me, fieldFeature[k])
-          if (premium[k] === value) entitlements.enforce(me, 'profile.vipCosmetics')
+          if (isPremiumCosmetic(k, value)) entitlements.enforce(me, 'profile.vipCosmetics')
         } else {
-          requireValue(premium[k] !== value || vip(me), 'This style needs VIP.', 403)
+          requireValue(!isPremiumCosmetic(k, value) || vip(me), 'This style needs VIP.', 403)
         }
       }
       look[k] = value

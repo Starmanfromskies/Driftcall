@@ -14,6 +14,124 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.45',
+    date: '2026-12-19',
+    title: 'Lucid Portal Live Content, Multi-Core Failover & Desktop Notifications',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Added Lucid Portal live sync (GET /portal/manifest, /portal/asset, and live WebSocket pushes) so launch phrases, weighted/sequential ordering, avatar frames, animated banner scenes, animated display name styles, banner effects, color themes, camera backgrounds, expressions, announcements, patch notes, and recognized games reach clients instantly with a NEW badge and zero app binary update.',
+      },
+      {
+        kind: 'new',
+        text: 'Added multi-core failover routing and preferred update/traffic origin selection across desktop and Lucid Web, prioritizing the designated high-capacity update origin with automatic fallback through bridge nodes and secondary cores.',
+      },
+      {
+        kind: 'improved',
+        text: 'Switched all notifications to appear directly on the desktop even while Lucid is open and focused, removed duplicate in-app notification cards, and cleaned up the notification card design by removing the left accent bar.',
+      },
+      {
+        kind: 'new',
+        text: 'Added persistent per-server and per-user traffic accounting (surviving restarts and reboots), Windows Hello (PIN) sign-in, encrypted SSH credential storage, automatic Core upgrade notifications, and server/core renaming in Lucid Admin.',
+      },
+    ],
+  },
+  {
+    version: '1.0.44',
+    date: '2026-12-19',
+    title: 'Launcher Hang Fix, Self-Healing Watchdog & Crash Diagnostics',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Fixed the small launcher getting stuck indefinitely when Lucid opened with the chat pane closed (chatOpen=false), after a React ErrorBoundary crash, or when relay certificate verification hit a missing X509Certificate import.',
+      },
+      {
+        kind: 'new',
+        text: 'Added a smart 20-second startup watchdog and self-healing recovery mechanism that detects stalled loading or stalled update downloads, automatically retries routes or clears corrupted cache depending on the stuck stage, surfaces manual recovery controls (Open app, Clear cache, Sign out), and guarantees the main window always opens.',
+      },
+      {
+        kind: 'new',
+        text: 'Extended Lucid Diagnostic to persist and automatically report startup stalls, abandoned launches, renderer/GPU process crashes, unresponsive UI freezes, failed loads, and uncaught render errors — even outside voice calls.',
+      },
+    ],
+  },
+  {
+    version: '1.0.43',
+    date: '2026-12-19',
+    title: 'Universal AMD/NVIDIA/Intel GPU Encoding & Lucid Diagnostic',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Added universal hardware video encoding support across AMD, NVIDIA, and Intel GPUs on Windows (MediaFoundation + AcceleratedVideoEncoder) and Linux (VA-API + NVIDIA VA-API bridge), with parallel MediaCapabilities probing (HW H.264 → HW VP9 → HW AV1 on >=1080p → VP9 SW fallback) and live GPU detection (window.drift.gpuInfo()).',
+      },
+      {
+        kind: 'new',
+        text: 'Upgraded and renamed diagnostics to Lucid Diagnostic, expanding automated detection across outbound/inbound streams, GPU drivers, encoder latency, keyframe bursts, adaptation thrashing, recovery traps, viewer jitter/downlink loss, and high RTT/jitter — with clear 3-way root-cause attribution (App, Network / ISP, Hardware) in both Settings and Lucid Admin.',
+      },
+      {
+        kind: 'new',
+        text: 'Added a restricted read-only SSH diagnostic reader (ops/diag-fetch.cjs) and persisted multi-GPU & Iran ISP diagnostic policies for future maintenance.',
+      },
+    ],
+  },
+  {
+    version: '1.0.42',
+    date: '2026-12-19',
+    title: 'iPhone Screen Sharing & Background Call Continuity',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Brought back the Share screen button in Lucid Web on iPhone and iPad, which opens the iOS broadcast sheet.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Calls in the installed iPhone web app now mark themselves as calls with the WebKit Audio Session API, so voice keeps running when you switch apps.',
+      },
+      {
+        kind: 'improved',
+        text: 'When you return to Lucid Web, a microphone or camera that iOS stopped restarts automatically. A call that dropped in the background rejoins and resumes the streams you were watching.',
+      },
+    ],
+  },
+  {
+    version: '1.0.41',
+    date: '2026-12-19',
+    title: 'Hardware GPU Screen-Share Encoding & High-Bitrate Stability',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Enabled Windows MediaFoundation H.264 CBP hardware encoding (PlatformH264CbpEncoding) and automatic codec capability probing (VP9 fallback on >=1080p when H.264 falls back to software OpenH264) so GPUs such as AMD RX 6700 XT stream smoothly without CPU throttling.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Fixed high-bitrate screen shares (1080p60 / 1440p60 up to 24+ Mbps) crashing to 0–1 FPS / 800 kbps / 540p by adding startup warmup, post-scale encoder-reset cascade protection, a 1.5 Mbps first-step soft floor, cap-aware recovery thresholds, and proactive upward bitrate probing.',
+      },
+      {
+        kind: 'improved',
+        text: 'Reduced false-positive low-bandwidth diagnostic warnings on idle desktops and raised zero-loss video queue yield threshold in Smart Voice Upload.',
+      },
+    ],
+  },
+  {
+    version: '1.0.40',
+    date: '2026-12-19',
+    title: 'Redesigned Mobile Web Experience & Background Stream Continuity',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Fixed Lucid Web dropping voice/video calls and screen-share streams when backgrounding the app or locking the phone (disconnectOnPageLeave: false, direct native audio playback on iOS/mobile web without suspended Web Audio mixing, foreground AudioContext/video resume, automatic WebSocket & LiveKit reconnect, MediaSession lock-screen controls, Screen Wake Lock, and Picture-in-Picture / iOS fullscreen video support).',
+      },
+      {
+        kind: 'new',
+        text: "Redesigned every section of the mobile web & iPhone PWA interface while preserving Lucid Windows's signature dark glass theme and floating dock — including single-pane Call/Chat focus with a Stage/Chat switcher, slide-over channel and member drawers, a compact 2-tier floating dock, touch long-press context menus, bottom-sheet expression/settings/server drawers, and a single-column Profile editor with live Preview toggle.",
+      },
+      {
+        kind: 'improved',
+        text: 'Removed Windows-only titlebar buttons (-, □, ×) from web mode, prevented 100dvh / keyboard viewport overrides, defaulted mobile web noise suppression to System mode, and clamped popovers within mobile viewports.',
+      },
+    ],
+  },
+  {
     version: '1.0.39',
     date: '2026-12-19',
     title: 'Lucid Web App on lucidapp.ir/app & Subpath PWA Support',

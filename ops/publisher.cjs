@@ -7,8 +7,62 @@ const { pipeline } = require('node:stream/promises')
 const config = require('../desktop/host.json')
 const { prepare } = require('../admin/publish.cjs')
 const updates = require('../desktop/update.cjs')
+
+const HOST_RE = /^[a-z0-9][a-z0-9.-]{0,252}$/
 const dir = path.join(process.env.LOCALAPPDATA || require('node:os').homedir(), 'LucidPublisher')
-const profile = path.join(dir, config.host + '.json')
+
+function profileFor(targetHost) {
+  return path.join(dir, targetHost + '.json')
+}
+
+function resolveStaticHost(explicitHost) {
+  if (explicitHost) {
+    if (!HOST_RE.test(explicitHost)) throw Error('Invalid publisher host: ' + explicitHost)
+    return explicitHost
+  }
+  if (process.env.DRIFTCALL_UPDATE_HOST) {
+    const envHost = process.env.DRIFTCALL_UPDATE_HOST.trim()
+    if (!HOST_RE.test(envHost)) throw Error('Invalid DRIFTCALL_UPDATE_HOST: ' + envHost)
+    if (fs.existsSync(profileFor(envHost))) return envHost
+  }
+  if (typeof config.updateHost === 'string' && HOST_RE.test(config.updateHost)) {
+    if (fs.existsSync(profileFor(config.updateHost))) return config.updateHost
+  }
+  return config.host
+}
+
+async function resolveTargetHost(explicitHost, options = {}) {
+  if (explicitHost) {
+    if (!HOST_RE.test(explicitHost)) throw Error('Invalid publisher host: ' + explicitHost)
+    return explicitHost
+  }
+  if (options.forceCore) return config.host
+  if (process.env.DRIFTCALL_UPDATE_HOST) {
+    const envHost = process.env.DRIFTCALL_UPDATE_HOST.trim()
+    if (!HOST_RE.test(envHost)) throw Error('Invalid DRIFTCALL_UPDATE_HOST: ' + envHost)
+    if (fs.existsSync(profileFor(envHost))) return envHost
+  }
+  if (typeof config.updateHost === 'string' && HOST_RE.test(config.updateHost)) {
+    if (fs.existsSync(profileFor(config.updateHost))) return config.updateHost
+  }
+  if (!options.skipDiscover) {
+    const network = require('../desktop/network.cjs')
+    for (const endpoint of network.allCores()) {
+      try {
+        const routes = await network.request(endpoint, '/routes', null, null, 2500)
+        const discovered =
+          routes?.updateOrigin?.host ||
+          (Array.isArray(routes?.nodes) ? routes.nodes.find((n) => n?.updates)?.host : '')
+        if (discovered && HOST_RE.test(discovered) && fs.existsSync(profileFor(discovered))) {
+          return discovered
+        }
+        break
+      } catch {}
+    }
+  }
+  return config.host
+}
+
 function protect(data, open = false) {
   const method = open ? 'Unprotect' : 'Protect'
   const cmd =
@@ -26,12 +80,24 @@ function protect(data, open = false) {
 }
 const fingerprint = (k) =>
   'SHA256:' + crypto.createHash('sha256').update(k).digest('base64').replace(/=+$/, '')
-function setup() {
+
+function setup(explicitHost, options = {}) {
+  const targetHost = explicitHost
+    ? HOST_RE.test(explicitHost)
+      ? explicitHost
+      : (() => {
+          throw Error('Invalid publisher host')
+        })()
+    : options.forceCore
+      ? config.host
+      : process.env.DRIFTCALL_UPDATE_HOST?.trim() || config.updateHost || config.host
+  const profile = profileFor(targetHost)
   const { utils } = require('../admin/node_modules/ssh2')
   const trusted = JSON.parse(
     fs.readFileSync(path.join(process.env.APPDATA, 'Lucid Admin', 'ssh-hosts.json'), 'utf8'),
-  )[config.host + ':22']
-  if (!/^SHA256:[a-zA-Z0-9+/]{43}$/.test(trusted)) throw Error('Missing trusted core SSH fingerprint')
+  )[targetHost + ':22']
+  if (!/^SHA256:[a-zA-Z0-9+/]{43}$/.test(trusted))
+    throw Error('Missing trusted SSH fingerprint for ' + targetHost)
   fs.mkdirSync(dir, { recursive: true })
   if (!fs.existsSync(profile)) {
     const pair = utils.generateKeyPairSync('ed25519')
@@ -47,10 +113,12 @@ function setup() {
   const saved = JSON.parse(fs.readFileSync(profile))
   if (saved.trusted !== trusted || !/^ssh-ed25519 [A-Za-z0-9+/=]+$/.test(saved.public))
     throw Error('Check publisher identity')
+  const network = require('../desktop/network.cjs')
+  const targetPin = targetHost === config.host ? config.pin : network.lookup(targetHost)?.pin || ''
   const vars = {
     public: saved.public,
     verifier: Buffer.from(config.publicKey).toString('base64'),
-    pin: config.pin,
+    pin: targetPin,
     receiver: fs.readFileSync(path.join(__dirname, 'receive-release.cjs')).toString('base64'),
   }
   const pre = Object.entries(vars)
@@ -59,6 +127,7 @@ function setup() {
   const script = fs.readFileSync(path.join(__dirname, 'publisher-setup.sh'), 'utf8').replaceAll('\r', '')
   fs.writeFileSync(path.join(__dirname, '../release/register-publisher.sh'), pre + '\n' + script)
 }
+
 function envelope(release, key) {
   const linux = release.filename === 'linux-latest.json'
   const admin = release.filename === 'admin-latest.json'
@@ -82,10 +151,13 @@ function envelope(release, key) {
   const signature = crypto.sign(null, Buffer.concat([Buffer.from('lucid-publish-v1\n'), header]), key)
   return Buffer.concat([length, signature, header])
 }
-async function publish(target) {
+
+async function publish(target, explicitHost, options = {}) {
   const mode = target === true ? 'admin' : target === false ? 'client' : target
   const admin = mode === 'admin'
   const linux = mode === 'linux'
+  const targetHost = await resolveTargetHost(explicitHost, options)
+  const profile = profileFor(targetHost)
   const { Client } = require('../admin/node_modules/ssh2')
   const saved = JSON.parse(fs.readFileSync(profile))
   const file = path.join(
@@ -104,6 +176,7 @@ async function publish(target) {
       path.join(require('node:os').homedir(), '.ssh', 'driftcall_release_ed25519.pem'),
   )
   const header = envelope(release, key)
+  console.log('Publishing ' + release.filename + ' via restricted publisher to ' + targetHost + '...')
   const ssh = new Client()
   let sent = 0,
     last = 0
@@ -139,7 +212,7 @@ async function publish(target) {
         })
       })
       ssh.connect({
-        host: config.host,
+        host: targetHost,
         port: 22,
         username: 'driftcall-deploy',
         privateKey: protect(Buffer.from(saved.sealed, 'base64'), true),
@@ -148,19 +221,44 @@ async function publish(target) {
         readyTimeout: 20000,
       })
     })
-    console.log('Verified upload', release.filename, sent)
+    console.log('Verified upload', release.filename, sent, 'to', targetHost)
   } finally {
     ssh.end()
   }
 }
-module.exports = { envelope, publish, configured: () => fs.existsSync(profile) }
+
+function configured(targetHost) {
+  const host = targetHost ? targetHost : resolveStaticHost()
+  return fs.existsSync(profileFor(host))
+}
+
+function parseArgs(argv) {
+  let mode = ''
+  let explicitHost = ''
+  let forceCore = false
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--core') {
+      forceCore = true
+    } else if (argv[i] === '--host') {
+      explicitHost = argv[++i] || ''
+      if (!explicitHost) throw Error('Missing value for --host')
+    } else if (argv[i].startsWith('--host=')) {
+      explicitHost = argv[i].slice('--host='.length)
+    } else if (!mode) {
+      mode = argv[i]
+    }
+  }
+  return { mode, explicitHost, forceCore }
+}
+
+module.exports = { envelope, publish, configured, setup, resolveTargetHost, parseArgs }
 if (require.main === module) {
-  const mode = process.argv[2]
-  if (mode === 'setup') setup()
+  const { mode, explicitHost, forceCore } = parseArgs(process.argv.slice(2))
+  if (mode === 'setup') setup(explicitHost, { forceCore })
   else if (['client', 'admin', 'linux'].includes(mode))
-    publish(mode).catch((e) => {
+    publish(mode, explicitHost, { forceCore }).catch((e) => {
       console.error(e.message)
       process.exitCode = 1
     })
-  else throw Error('Use setup, client, admin or linux')
+  else throw Error('Use setup, client, admin or linux [--host <host> | --core]')
 }

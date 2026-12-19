@@ -1,27 +1,42 @@
-const { createWriteStream, readFileSync, promises: fs } = require('node:fs')
+const { createWriteStream, promises: fs } = require('node:fs')
 const { request } = require('node:https')
-const path = require('node:path')
+const tls = require('node:tls')
 const { randomUUID } = require('node:crypto')
 const { pipeline } = require('node:stream/promises')
-const { host } = require('./host.json')
-const ca = readFileSync(path.join(__dirname, 'server.crt'))
 
 // Only the desktop process handles the chosen path. Keep file bytes out of IPC.
 module.exports = async function download(messageId, destination, token, progress) {
+  const network = require('./network.cjs')
+  const target = network.routed()
   const tmp = destination + '.' + randomUUID() + '.part'
   const stream = await new Promise((resolve, reject) => {
-    const req = request(
-      {
-        hostname: host,
-        agent: require('./network.cjs').routed().agent,
-        ca,
-        path: '/api/download',
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        timeout: 60000,
-      },
-      resolve,
-    )
+    const opts = {
+      hostname: target.host,
+      port: target.port || 443,
+      agent: target.agent ?? false,
+      ca: target.ca,
+      path: '/api/download',
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      timeout: 60000,
+    }
+    if (target.pin && !target.agent) {
+      opts.checkServerIdentity = (servername, cert) => {
+        const err = tls.checkServerIdentity(servername, cert)
+        if (err) return err
+        return cert.fingerprint256 === target.pin ? undefined : Error('Certificate pin mismatch')
+      }
+    }
+    const req = request(opts, (res) => {
+      if (target.pin && res.socket?.getPeerCertificate) {
+        const peer = res.socket.getPeerCertificate()
+        if (peer?.fingerprint256 && peer.fingerprint256 !== target.pin) {
+          res.destroy()
+          return reject(Error('Certificate pin mismatch'))
+        }
+      }
+      resolve(res)
+    })
     req.on('timeout', () => req.destroy(Error('Download timed out.')))
     req.on('error', reject)
     req.end(JSON.stringify({ messageId }))

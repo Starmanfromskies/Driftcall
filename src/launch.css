@@ -78,6 +78,39 @@
 .launch-status {
   display: block;
   font-variant-numeric: tabular-nums;
+  max-width: 340px;
+  text-align: center;
+}
+.launch-recover {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+  -webkit-app-region: no-drag;
+}
+.launch-recover button {
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 560;
+  color: #e4e7ed;
+  background: #ffffff12;
+  border: 1px solid #ffffff1c;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+.launch-recover button:hover:not(:disabled) {
+  background: #b5f36922;
+  border-color: #b5f36955;
+  color: #f5f7fa;
+}
+.launch-recover button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .launch-progress {
   width: 136px;
@@ -120,7 +153,7 @@
   }
   .launch-phrase span:not(.launch-status) {
     display: block;
-    animation: launch-line 1700ms ease both;
+    animation: launch-line var(--launch-phrase-ms, 1700ms) ease both;
   }
   .launch[data-phase='loading']:not([data-update]) .launch-progress i {
     width: 38%;

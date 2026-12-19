@@ -1,8 +1,9 @@
-import { useState, useEffect, type CSSProperties } from 'react'
+import { useState, useEffect, useMemo, type CSSProperties } from 'react'
 import { Check, RotateCcw } from 'lucide-react'
 import { lightColor } from './Avatar'
 import { isFeatureEnabled, type FeatureMap } from '../server/features.mjs'
 import { FeatureGuard } from './FeatureGate'
+import { isPortalItemNew, safePortalColor, usePortal, type PortalItem } from './portal'
 import './appearance.css'
 import { iconImage, trayIcons } from './wave'
 import {
@@ -53,14 +54,52 @@ function iconPreview(i: number) {
   }
   return data
 }
+export type ThemeId = number | `portal:${string}`
+
+type ResolvedTheme = {
+  id: ThemeId
+  name: string
+  accent: string
+  base: string
+  tinted: boolean
+  isNew?: boolean
+}
+
+function resolvePortalThemeItem(item: PortalItem): ResolvedTheme {
+  const cfg = item.config || {}
+  return {
+    id: `portal:${item.id}`,
+    name: item.label,
+    accent: safePortalColor(cfg.accent ?? cfg.green ?? cfg.colorA ?? cfg.primary, themes[0][1]),
+    base: safePortalColor(cfg.base ?? cfg.tone ?? cfg.colorB ?? cfg.color ?? cfg.background, themes[0][2]),
+    tinted: true,
+    isNew: isPortalItemNew(item),
+  }
+}
+
+function resolveActiveTheme(theme: ThemeId, portalThemes: readonly PortalItem[]): ResolvedTheme {
+  if (typeof theme === 'string' && theme.startsWith('portal:')) {
+    const id = theme.slice('portal:'.length)
+    const found = portalThemes.find((item) => item.id === id)
+    if (found) return resolvePortalThemeItem(found)
+    return { id: 0, name: themes[0][0], accent: themes[0][1], base: themes[0][2], tinted: false }
+  }
+  const idx = typeof theme === 'number' && themes[theme] ? theme : 0
+  return { id: idx, name: themes[idx][0], accent: themes[idx][1], base: themes[idx][2], tinted: idx !== 0 }
+}
+
 const defaultIcon = new URL('../desktop/icon.png', import.meta.url).href
 export function useAppearance(features?: Partial<FeatureMap>) {
+  const portal = usePortal()
   const [custom, setCustom] = useState<string>(() =>
     /^#[\da-f]{6},#[\da-f]{6}$/i.test(localStorage.tint || '') ? localStorage.tint : '',
   )
-  const [theme, selectTheme] = useState(() =>
-    themes[Number(localStorage.theme)] ? Number(localStorage.theme) : 0,
-  )
+  const [theme, selectTheme] = useState<ThemeId>(() => {
+    const saved = localStorage.theme || ''
+    if (saved.startsWith('portal:') && saved.length > 'portal:'.length) return saved as `portal:${string}`
+    const num = Number(saved)
+    return Number.isInteger(num) && themes[num] ? num : 0
+  })
   const [icon, selectIcon] = useState(() =>
     icons[Number(localStorage.icon)] ? Number(localStorage.icon) : 0,
   )
@@ -71,16 +110,17 @@ export function useAppearance(features?: Partial<FeatureMap>) {
     localStorage.theme = String(theme)
     const root = document.documentElement
     localStorage.tint = custom
-    const activeTheme = allowThemes ? theme : 0
+    const activeTheme: ThemeId = allowThemes ? theme : 0
     const activeCustom = allowCustom ? custom : ''
+    const resolved = resolveActiveTheme(activeTheme, portal?.appThemes ?? [])
     const [accent, tone] = activeCustom.split(',')
-    root.style.setProperty('--green', activeCustom ? lightColor(accent) : themes[activeTheme][1])
+    root.style.setProperty('--green', activeCustom ? lightColor(accent) : resolved.accent)
     root.style.setProperty(
       '--tone',
-      activeCustom ? 'color-mix(in srgb,' + tone + ' 40%,#070811)' : themes[activeTheme][2],
+      activeCustom ? 'color-mix(in srgb,' + tone + ' 40%,#070811)' : resolved.base,
     )
-    root.toggleAttribute('data-tinted', !!activeTheme || !!activeCustom)
-  }, [theme, custom, allowThemes, allowCustom])
+    root.toggleAttribute('data-tinted', resolved.tinted || !!activeCustom)
+  }, [theme, custom, allowThemes, allowCustom, portal?.appThemes])
   useEffect(() => {
     localStorage.icon = String(icon)
     const activeIcon = allowIcon ? icon : 0
@@ -214,7 +254,13 @@ function SizeSettings({
 // current colors and a small window preview for every theme.
 export function AppearancePage(props: ReturnType<typeof useAppearance>) {
   const { theme, selectTheme, icon, selectIcon, custom, setCustom } = props
-  const colors = custom ? custom.split(',') : themes[theme].slice(1)
+  const portal = usePortal()
+  const portalThemeEntries = useMemo(
+    () => (portal?.appThemes ?? []).map(resolvePortalThemeItem),
+    [portal?.appThemes],
+  )
+  const activeEntry = resolveActiveTheme(theme, portal?.appThemes ?? [])
+  const colors = custom ? custom.split(',') : [activeEntry.accent, activeEntry.base]
   return (
     <div className="ap-page">
       <div className="ap-preview" aria-hidden>
@@ -259,11 +305,11 @@ export function AppearancePage(props: ReturnType<typeof useAppearance>) {
         <section className="ap-block" aria-labelledby="ap-theme-title">
           <header>
             <h3 id="ap-theme-title">Color theme</h3>
-            <span>{custom ? 'Custom colors' : themes[theme][0]}</span>
+            <span>{custom ? 'Custom colors' : activeEntry.name}</span>
           </header>
           <div className="ap-themes" role="group" aria-label="Color themes">
             {themes.map(([name, accent, base], n) => {
-              const chosen = !custom && n === theme
+              const chosen = !custom && theme === n
               return (
                 <button
                   type="button"
@@ -288,6 +334,33 @@ export function AppearancePage(props: ReturnType<typeof useAppearance>) {
                 </button>
               )
             })}
+            {portalThemeEntries.map((entry) => {
+              const chosen = !custom && theme === entry.id
+              return (
+                <button
+                  type="button"
+                  className="ap-theme"
+                  aria-pressed={chosen}
+                  key={entry.id}
+                  onClick={() => {
+                    setCustom('')
+                    selectTheme(entry.id)
+                  }}
+                  style={{ '--ap-accent': entry.accent, '--ap-base': entry.base } as CSSProperties}
+                >
+                  {entry.isNew && <span className="portal-new-badge">NEW</span>}
+                  <span className="ap-mini" aria-hidden>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="ap-name">
+                    {entry.name}
+                    {chosen && <Check size={13} strokeWidth={3} />}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </section>
       </FeatureGuard>
@@ -298,7 +371,7 @@ export function AppearancePage(props: ReturnType<typeof useAppearance>) {
             {custom && (
               <button type="button" className="ap-reset" onClick={() => setCustom('')}>
                 <RotateCcw size={13} />
-                Use {themes[theme][0]} colors
+                Use {activeEntry.name} colors
               </button>
             )}
           </header>

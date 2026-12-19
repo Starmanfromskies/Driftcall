@@ -1,4 +1,5 @@
 import type { LocalVideoTrack } from 'livekit-client'
+import { findPortalCameraBackground, isSafePortalAssetUrl, portalAssetBlobUrl } from './portal'
 
 export async function pictureBackground(file: File) {
   const picture = await createImageBitmap(file)
@@ -23,11 +24,22 @@ export async function setCameraBackground(track: LocalVideoTrack, choice: string
     if (current) await track.stopProcessor()
     return
   }
+  let resolvedChoice = choice
+  if (choice.startsWith('portal:')) {
+    const raw = choice.slice('portal:'.length)
+    const assetUrl = isSafePortalAssetUrl(raw) ? raw : findPortalCameraBackground(raw)?.assetUrl
+    const blobUrl = assetUrl ? await portalAssetBlobUrl(assetUrl) : null
+    if (!blobUrl) {
+      if (current) await track.stopProcessor()
+      return
+    }
+    resolvedChoice = blobUrl
+  }
   const { BackgroundProcessor, BackgroundProcessorWrapper } = await import('@livekit/track-processors')
   const mode =
-    choice === 'blur'
+    resolvedChoice === 'blur'
       ? { mode: 'background-blur' as const, blurRadius: 16 }
-      : { mode: 'virtual-background' as const, imagePath: choice }
+      : { mode: 'virtual-background' as const, imagePath: resolvedChoice }
   if (current instanceof BackgroundProcessorWrapper) return current.switchTo(mode)
 
   const assets = new URL('./camera', document.baseURI).href

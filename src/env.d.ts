@@ -25,6 +25,15 @@ type TenorSelectResult = {
 type LucidRoute = { via?: string; ms?: number; reachable: boolean }
 type VoiceRelay = { host: string; port: number; username: string; credential: string }
 type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
+type GpuInfo = {
+  vendor: string
+  model?: string
+  driver?: string
+  videoEncode?: string
+  videoDecode?: string
+  compositor?: string
+  deviceCount?: number
+}
 type DesktopNotificationPayload = {
   id: string
   kind: 'call' | 'invite' | 'mention' | 'message' | 'friend'
@@ -61,6 +70,29 @@ type LaunchUpdateStatus = {
   percent?: number
   message?: string
 }
+type LaunchHealthStatus = {
+  state: 'ok' | 'slow' | 'recovering'
+  stage?: string
+  elapsedMs?: number
+  message?: string
+  action?: string
+  suggestResetSession?: boolean
+  suggestClearCache?: boolean
+}
+type LaunchRecoveryAction = 'retry' | 'clear-cache' | 'reset-session' | 'open'
+type StartupIncident = {
+  id?: string
+  kind: string
+  stage?: string
+  elapsedMs?: number
+  reason?: string
+  action?: string
+  message?: string
+  routeReachable?: boolean
+  consecutiveFailures?: number
+  version?: string
+  at?: number
+}
 type StreamOverlaySyncPayload = {
   items: unknown[]
   now?: number
@@ -91,9 +123,17 @@ interface Window {
   drift: {
     platform?: string
     signalReady?(): void
+    launchStage?(stage: string): void
     waitForScreen?(): Promise<void>
     expand?(): Promise<void>
+    recover?(action: LaunchRecoveryAction): Promise<void>
     onUpdateStatus?(cb: (status: LaunchUpdateStatus) => void): () => void
+    onHealthStatus?(cb: (status: LaunchHealthStatus) => void): () => void
+    startupIncidents?(): Promise<StartupIncident[]>
+    reportIncident?(incident: StartupIncident): void
+    onIncident?(cb: (incident: StartupIncident) => void): () => void
+    onLaunchRetry?(cb: () => void): () => void
+    recoverLaunch?(action: Exclude<LaunchRecoveryAction, 'open'>): Promise<void>
     zoom?(factor: number): void
     tenorSearch?(query: string, page?: number): Promise<TenorSearchResult>
     tenorMedia?(url: string): Promise<TenorMediaResult>
@@ -110,6 +150,7 @@ interface Window {
     onRoute?(cb: (value: LucidRoute) => void): () => void
     probeNodes?(): Promise<Record<string, number>>
     init(): Promise<{ version: string; token: string; invite: string }>
+    gpuInfo?(): Promise<GpuInfo | null>
     session(token: string): Promise<void>
     copy(text: string): Promise<void>
     paste?(): Promise<string>

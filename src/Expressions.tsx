@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Ban, Clock3, LockKeyhole, Plus, Search, Star, Trash2, X } from 'lucide-react'
 import pack from './expressions/catalog.json'
 import sheet from './expressions/stickers.webp'
@@ -6,6 +6,13 @@ import { Tenor } from './Tenor'
 import { FeatureNotice, useFeature } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
 import { INLINE_GIF_LIMIT, inferMediaMime, isVideoGifMedia } from './gifMedia'
+import {
+  isPortalItemNew,
+  isSafePortalAssetUrl,
+  portalAssetBlob,
+  usePortal,
+  usePortalAsset,
+} from './portal'
 
 export type ExpressionKind = 'GIFs' | 'Stickers' | 'Animated emoji'
 type Item = {
@@ -15,6 +22,15 @@ type Item = {
   tags: string
   file?: File
   sprite?: [number, number]
+  portalAssetUrl?: string
+  isNew?: boolean
+}
+
+function portalExpressionKind(kindOrGroup?: unknown): ExpressionKind {
+  const s = typeof kindOrGroup === 'string' ? kindOrGroup.toLowerCase() : ''
+  if (s.includes('emoji')) return 'Animated emoji'
+  if (s.includes('sticker')) return 'Stickers'
+  return 'GIFs'
 }
 
 // Each GIF is a lazy chunk so animations don't block application startup.
@@ -44,11 +60,23 @@ const builtin: Item[] = [
   ),
 ]
 
-export function Loop({ id, name, file }: { id: string; name: string; file?: File }) {
+export function Loop({
+  id,
+  name,
+  file,
+  portalAssetUrl,
+}: {
+  id: string
+  name: string
+  file?: File
+  portalAssetUrl?: string
+}) {
+  const portalUrl = usePortalAsset(portalAssetUrl)
   const [url, setUrl] = useState('')
   const [failed, fail] = useState(false)
   const isVideo = Boolean(file && isVideoGifMedia(file.name, file.type))
   useEffect(() => {
+    if (portalAssetUrl) return
     let active = true
     fail(false)
     if (file) {
@@ -58,7 +86,12 @@ export function Loop({ id, name, file }: { id: string; name: string; file?: File
       setUrl(u)
       return () => URL.revokeObjectURL(u)
     }
-    loops['./expressions/' + id + '.gif']().then(
+    const loader = loops['./expressions/' + id + '.gif']
+    if (!loader) {
+      fail(true)
+      return
+    }
+    loader().then(
       (u) => {
         if (active) setUrl(u)
       },
@@ -69,13 +102,14 @@ export function Loop({ id, name, file }: { id: string; name: string; file?: File
     return () => {
       active = false
     }
-  }, [id, file])
+  }, [id, file, portalAssetUrl])
+  const src = portalAssetUrl ? portalUrl : url
   return failed ? (
     <span>{name}</span>
-  ) : url ? (
+  ) : src ? (
     isVideo ? (
       <video
-        src={url}
+        src={src}
         aria-label={name}
         autoPlay
         loop
@@ -85,7 +119,7 @@ export function Loop({ id, name, file }: { id: string; name: string; file?: File
         onError={() => fail(true)}
       />
     ) : (
-      <img src={url} alt={name} loading="lazy" onError={() => fail(true)} />
+      <img src={src} alt={name} loading="lazy" onError={() => fail(true)} />
     )
   ) : null
 }
@@ -120,10 +154,14 @@ function validateVideoGif(blob: Blob): Promise<void> {
 
 async function makeFile(item: Item) {
   let blob: Blob
-  let mime = ''
+  let resolvedMime = ''
   if (item.file) {
-    mime = inferMediaMime(item.file.name, item.file.type) || item.file.type || 'image/gif'
-    blob = item.file.type === mime ? item.file : new Blob([item.file], { type: mime })
+    resolvedMime = inferMediaMime(item.file.name, item.file.type) || item.file.type || 'image/gif'
+    blob = item.file.type === resolvedMime ? item.file : new Blob([item.file], { type: resolvedMime })
+  } else if (item.portalAssetUrl) {
+    const fetched = await portalAssetBlob(item.portalAssetUrl)
+    if (!fetched) throw Error('Could not load this expression.')
+    blob = fetched
   } else if (item.sprite) {
     const image = new Image()
     image.src = sheet
@@ -135,14 +173,32 @@ async function makeFile(item: Item) {
     blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Could not render sticker.')))),
     )
-    mime = blob.type || 'image/png'
+    resolvedMime = blob.type || 'image/png'
   } else {
     const url = await loops['./expressions/' + item.id + '.gif']()
     const raw = atob(url.slice(url.indexOf(',') + 1))
     blob = new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: 'image/gif' })
-    mime = 'image/gif'
+    resolvedMime = 'image/gif'
   }
-  const ext = (mime.split('/')[1] || 'gif').replace('jpeg', 'jpg')
+  const effectiveType = resolvedMime || blob.type || ''
+  const subtype = effectiveType.includes('/') ? effectiveType.split('/')[1].split(';')[0] : ''
+  const rawExt = subtype.replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase()
+  const fallbackExt = item.kind === 'Stickers' ? 'png' : 'gif'
+  const ext = ['png', 'gif', 'webp', 'jpg', 'mp4', 'webm'].includes(rawExt) ? rawExt : fallbackExt
+  const mime =
+    effectiveType && /^(?:image|video)\//.test(effectiveType)
+      ? effectiveType
+      : ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+          ? 'image/webp'
+          : ext === 'jpg'
+            ? 'image/jpeg'
+            : ext === 'mp4'
+              ? 'video/mp4'
+              : ext === 'webm'
+                ? 'video/webm'
+                : 'image/gif'
   const title =
     item.name
       .replace(/[^\p{L}\p{N}]+/gu, '-')
@@ -196,6 +252,7 @@ export function Expressions({
   onKind: (kind: ExpressionKind | 'Tenor') => void
 }) {
   const key = 'expressions:' + me + ':'
+  const portal = usePortal()
   const tenorState = useFeature('chat.tenor')
   const expressionsState = useFeature('chat.expressions')
   const online = tab === 'Tenor'
@@ -257,7 +314,31 @@ export function Expressions({
     items.current?.scrollTo(0, 0)
   }, [kind, query, filter])
 
-  const all = [...custom, ...builtin].filter((x) => x.kind === kind)
+  const portalItems = useMemo<Item[]>(() => {
+    const out: Item[] = []
+    for (const item of portal?.expressions ?? []) {
+      if (!isSafePortalAssetUrl(item.assetUrl)) continue
+      const exprKind = portalExpressionKind(item.config?.kind ?? item.group)
+      const tags = [
+        item.group,
+        typeof item.config?.tags === 'string' ? item.config.tags : Array.isArray(item.config?.tags) ? item.config.tags.join(' ') : '',
+        typeof item.config?.mood === 'string' ? item.config.mood : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+      out.push({
+        id: 'portal-' + item.id,
+        kind: exprKind,
+        name: item.label,
+        tags,
+        portalAssetUrl: item.assetUrl,
+        isNew: isPortalItemNew(item),
+      })
+    }
+    return out
+  }, [portal?.expressions])
+
+  const all = [...custom, ...portalItems, ...builtin].filter((x) => x.kind === kind)
   const list = filter === 'Recent' ? recent.flatMap((id) => all.filter((x) => x.id === id)) : all
   const shown = list.filter((x) => {
     if (filter === 'Mine' && !x.file) return false
@@ -462,8 +543,9 @@ export function Expressions({
             </div>
           )}
           <div className="dc-gallery" ref={items} data-kind={kind}>
-            {shown.map(({ id, name, sprite, file }, index) => (
+            {shown.map(({ id, name, sprite, file, portalAssetUrl, isNew }, index) => (
               <div className="dc-card" key={id}>
+                {isNew && <span className="portal-new-badge">NEW</span>}
                 <button
                   title={'Send ' + name}
                   aria-label={'Send ' + name}
@@ -484,7 +566,7 @@ export function Expressions({
                       }}
                     />
                   ) : (
-                    <Loop id={id} file={file} name={name} />
+                    <Loop id={id} file={file} portalAssetUrl={portalAssetUrl} name={name} />
                   )}
                 </button>
                 <button

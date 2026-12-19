@@ -1,5 +1,12 @@
 import { Connection } from './Connection'
 import { AppControl, NewRoleModal } from './AppControl'
+import {
+  TrafficTab,
+  type TrafficRange,
+  type TrafficReport,
+  type TrafficResetTarget,
+} from './TrafficTab'
+import { PortalTab, type PortalAdminState } from './PortalTab'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, type FormEvent } from 'react'
 import {
@@ -24,6 +31,12 @@ import {
   ChevronRight,
   SlidersHorizontal,
   Stethoscope,
+  Fingerprint,
+  Globe,
+  AlertTriangle,
+  Settings2,
+  BarChart3,
+  Sparkles,
 } from 'lucide-react'
 import { Clearwave } from '../../src/Clearwave'
 import { RoleBadge } from '../../src/RoleBadge'
@@ -41,6 +54,14 @@ declare global {
   interface Window {
     panel: { run: (name: string, body?: Data) => Promise<any>; status: (fn: (text: string) => void) => void }
   }
+}
+type AuthInfo = {
+  hasSavedLogin: boolean
+  username: string
+  helloEnabled: boolean
+  helloAvailable: boolean
+  encryptionAvailable: boolean
+  savedAt?: number
 }
 type Account = {
   id: number
@@ -68,6 +89,24 @@ type Group = {
   members: { userId: number; role: string; boosts: number }[]
   channels: { id: number; name: string; type: string }[]
 }
+type SyncStatus = {
+  originHost?: string
+  lastSyncAt?: number
+  syncing?: boolean
+  syncedVersion?: string
+  error?: string
+}
+type MachineStats = {
+  rx: number
+  tx: number
+  memory: number
+  ram: number
+  disk: number
+  free: number
+  load: number
+  cores: number
+  uptime: number
+}
 type Machine = {
   id: number
   host?: string
@@ -79,17 +118,52 @@ type Machine = {
   connections?: number
   updates: boolean
   enabled: number
-  stats?: {
-    rx: number
-    tx: number
-    memory: number
-    ram: number
-    disk: number
-    free: number
-    load: number
-    cores: number
-    uptime: number
-  }
+  region?: string
+  syncHost?: string
+  syncPort?: number
+  sync?: SyncStatus
+  stats?: MachineStats
+}
+type CoreMachine = {
+  id: number
+  name: string
+  host: string
+  port?: number
+  syncHost?: string
+  syncPort?: number
+  region?: string
+  priority?: number
+  enabled: number | boolean
+  updates: boolean
+  primary: boolean
+  online: boolean
+  ms?: number
+  coreVersion?: string
+  coreHash?: string
+  sync?: SyncStatus
+  calls?: number
+  stats?: MachineStats
+}
+type UpdateOrigin = {
+  kind: 'core' | 'node'
+  id: number
+  host?: string
+  port?: number
+  name?: string
+}
+type UpgradeOutdated = {
+  id: number
+  name: string
+  host: string
+  currentVersion: string
+  targetVersion: string
+  primary: boolean
+}
+type UpgradeAlert = {
+  needed: boolean
+  bundledVersion: string
+  bundledHash: string
+  outdated: UpgradeOutdated[]
 }
 type DiagSummary = {
   id: number
@@ -102,12 +176,20 @@ type DiagSummary = {
   trigger: string
   severity: 'healthy' | 'warning' | 'critical'
   summary: string
-  findings: { code: string; severity: string; title: string; detail: string }[]
+  findings: { code: string; severity: string; category?: string; title: string; detail: string }[]
   size?: number
 }
 type Dashboard = {
   owner: number
   legacy?: boolean
+  coreVersion?: string
+  coreHash?: string
+  coreName?: string
+  coreSync?: SyncStatus
+  cores?: CoreMachine[]
+  updateOrigin?: UpdateOrigin
+  trafficPriority?: 'preferred-first' | 'nearest'
+  upgradeAlert?: UpgradeAlert
   users: Account[]
   servers: Group[]
   nodes: Machine[]
@@ -115,9 +197,27 @@ type Dashboard = {
   diagnostics?: DiagSummary[]
   log: { id: number; at: number; actor: number; operation: string; target: string }[]
 }
+type RenameTarget = { kind: 'core' | 'node'; id: number; name: string }
+type ConfigTarget = {
+  kind: 'core' | 'node'
+  id: number
+  name: string
+  region: string
+  syncHost: string
+  syncPort?: number
+  priority?: number
+}
+type ProbeResult = {
+  host: string
+  port: number
+  cert: string
+  fingerprint: string
+  health: { ok?: boolean; coreVersion?: string; coreName?: string; role?: string } | null
+  healthError?: string
+}
 const bridge = window.panel
-const pages = ['Accounts', 'Communities', 'Servers', 'APP', 'Diagnostics', 'Activity']
-const icons = [Users, Layers, Server, SlidersHorizontal, Stethoscope, History]
+const pages = ['Accounts', 'Communities', 'Servers', 'Traffic', 'APP', 'Portal', 'Lucid Diagnostic', 'Activity']
+const icons = [Users, Layers, Server, BarChart3, SlidersHorizontal, Sparkles, Stethoscope, History]
 const bytes = (v: number) =>
   v == null ? '—' : v >= 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB'
 const date = (v: number) =>
@@ -176,11 +276,52 @@ function Meter({ label, value, total }: { label: string; value: number; total: n
     </div>
   )
 }
+function syncLabel(isOrigin: boolean, sync?: SyncStatus) {
+  if (isOrigin) {
+    return sync?.syncedVersion ? { text: 'Serving v' + sync.syncedVersion, cls: 'sync-origin' } : null
+  }
+  if (!sync) return null
+  if (sync.syncing) return { text: 'Syncing…', cls: 'sync-busy' }
+  if (sync.error) return { text: 'Sync error: ' + sync.error, cls: 'sync-err' }
+  if (sync.syncedVersion)
+    return {
+      text: 'Synced v' + sync.syncedVersion + (sync.originHost ? ' from ' + sync.originHost : ''),
+      cls: 'sync-ok',
+    }
+  return null
+}
 function App() {
-  const [info, about] = useState({ version: '', core: '' }),
+  const [info, about] = useState({ version: '', core: '', activeCore: '' }),
     [data, load] = useState<Dashboard>(),
     [page, go] = useState(0),
     [chosen, pick] = useState(0)
+  const [authInfo, setAuthInfo] = useState<AuthInfo>({
+    hasSavedLogin: false,
+    username: '',
+    helloEnabled: false,
+    helloAvailable: false,
+    encryptionAvailable: false,
+  })
+  const [usePasswordForm, setUsePasswordForm] = useState(false)
+  const [rememberCreds, setRememberCreds] = useState(true)
+  const [enableHello, setEnableHello] = useState(true)
+  const [upgradeSnoozed, setUpgradeSnoozed] = useState(false)
+  const [sshTargetHost, setSshTargetHost] = useState('')
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null)
+  const [configTarget, setConfigTarget] = useState<ConfigTarget | null>(null)
+  const [coreForm, setCoreForm] = useState({
+    name: '',
+    host: '',
+    port: '443',
+    region: 'Foreign (Unlimited)',
+    priority: '100',
+    syncHost: '',
+    syncPort: '',
+    cert: '',
+  })
+  const [probeResult, setProbeResult] = useState<ProbeResult | null>(null)
+  const [probeBusy, setProbeBusy] = useState(false)
+  const [probeErr, setProbeErr] = useState('')
   const [query, search] = useState(''),
     [filter, show] = useState('All'),
     [modal, open] = useState(''),
@@ -192,6 +333,126 @@ function App() {
   const [appFocusUser, setAppFocusUser] = useState<number>()
   const [diagDetail, setDiagDetail] = useState<any>(null)
   const [diagCopied, setDiagCopied] = useState(false)
+  const [trafficReport, setTrafficReport] = useState<TrafficReport | null>(null)
+  const [trafficRange, setTrafficRange] = useState<TrafficRange>('30d')
+  const [trafficBusy, setTrafficBusy] = useState(false)
+  const [trafficUnsupported, setTrafficUnsupported] = useState(false)
+  const [portalState, setPortalState] = useState<PortalAdminState | null>(null)
+  const [portalBusy, setPortalBusy] = useState(false)
+  const [portalUnsupported, setPortalUnsupported] = useState(false)
+  const [diagFilter, setDiagFilter] = useState<'all' | 'app' | 'network' | 'hardware'>('all')
+  async function loadPortal(background = false) {
+    if (!background) {
+      setPortalBusy(true)
+      fail('')
+    }
+    try {
+      const reply = (await bridge.run('manage', { op: 'portalGet' })) as PortalAdminState
+      setPortalUnsupported(false)
+      if (reply && typeof reply === 'object' && 'launch' in reply && Array.isArray(reply.items)) {
+        setPortalState(reply)
+      }
+    } catch (e) {
+      const message = (e as Error).message.split('Error: ').at(-1) ?? 'Failed to load Lucid Portal.'
+      if (/Unknown operation/i.test(message)) {
+        setPortalUnsupported(true)
+        setPortalState(null)
+      } else if (/Please sign in again|current Lucid owner/.test(message)) {
+        load(undefined)
+        open('')
+        ask(undefined)
+      } else if (!background) {
+        fail(message)
+      }
+    } finally {
+      if (!background) setPortalBusy(false)
+    }
+  }
+  async function runPortalOp(op: string, body: Data = {}, successMessage?: string) {
+    setPortalBusy(true)
+    fail('')
+    tell('')
+    try {
+      const reply = await bridge.run('manage', { op, ...body })
+      if (reply && typeof reply === 'object' && 'launch' in reply && Array.isArray(reply.items)) {
+        setPortalState(reply as PortalAdminState)
+        setPortalUnsupported(false)
+      }
+      if (successMessage) tell(successMessage)
+      return reply
+    } catch (e) {
+      const message = (e as Error).message.split('Error: ').at(-1) ?? 'Portal operation failed.'
+      if (/Unknown operation/i.test(message)) {
+        setPortalUnsupported(true)
+        setPortalState(null)
+      } else if (/Please sign in again|current Lucid owner/.test(message)) {
+        load(undefined)
+        open('')
+        ask(undefined)
+      } else {
+        fail(message)
+      }
+      return null
+    } finally {
+      setPortalBusy(false)
+    }
+  }
+  function confirmPortalOp(title: string, op: string, body: Data = {}) {
+    ask({ title, name: 'manage', body: { op, ...body } })
+  }
+  async function loadTraffic(range: TrafficRange = trafficRange, background = false) {
+    if (!background) {
+      setTrafficBusy(true)
+      fail('')
+    }
+    try {
+      const reply = (await bridge.run('manage', { op: 'traffic', range })) as TrafficReport
+      setTrafficUnsupported(false)
+      if (reply && typeof reply === 'object' && Array.isArray(reply.servers)) {
+        setTrafficReport(reply)
+      }
+    } catch (e) {
+      const message = (e as Error).message.split('Error: ').at(-1) ?? 'Failed to load traffic.'
+      if (/Unknown operation/i.test(message)) {
+        setTrafficUnsupported(true)
+        setTrafficReport(null)
+      } else if (/Please sign in again|current Lucid owner/.test(message)) {
+        load(undefined)
+        open('')
+        ask(undefined)
+      } else if (!background) {
+        fail(message)
+      }
+    } finally {
+      if (!background) setTrafficBusy(false)
+    }
+  }
+  function handleTrafficReset(target: TrafficResetTarget) {
+    const title =
+      target.kind === 'all'
+        ? 'Reset persistent traffic counters for all servers and users? Stored daily and lifetime totals will be cleared.'
+        : 'Reset persistent traffic counters for ' + target.label + '?'
+    ask({
+      title,
+      name: 'manage',
+      body: {
+        op: 'trafficReset',
+        kind: target.kind,
+        ...(target.id != null ? { id: target.id } : {}),
+        range: trafficRange,
+      },
+    })
+  }
+  function refreshAuthInfo() {
+    void bridge
+      .run('authInfo')
+      .then((res) => {
+        if (!res) return
+        setAuthInfo(res)
+        if (!res.hasSavedLogin) setUsePasswordForm(false)
+      })
+      .catch(() => {})
+  }
   async function run(name: string, body?: Data, background = false) {
     if (busy) return
     if (!background) {
@@ -206,15 +467,59 @@ function App() {
         if (!reply && !background) tell('Up to date.')
         return
       }
+      if (name === 'manage' && body?.op === 'trafficReset') {
+        if (reply && typeof reply === 'object' && Array.isArray(reply.servers)) {
+          setTrafficReport(reply as TrafficReport)
+          setTrafficUnsupported(false)
+        }
+        if (!background) {
+          open('')
+          ask(undefined)
+          tell('Traffic counters reset.')
+        }
+        return
+      }
+      if (name === 'manage' && typeof body?.op === 'string' && body.op.startsWith('portal')) {
+        if (reply && typeof reply === 'object' && 'launch' in reply && Array.isArray(reply.items)) {
+          setPortalState(reply as PortalAdminState)
+          setPortalUnsupported(false)
+        }
+        if (!background) {
+          open('')
+          ask(undefined)
+          tell('Portal updated.')
+        }
+        return
+      }
       if (reply?.upgraded) {
         load(undefined)
+        setTrafficReport(null)
+        setTrafficUnsupported(false)
+        setPortalState(null)
+        setPortalUnsupported(false)
+        setUpgradeSnoozed(false)
         tell('Core updated. Sign in again.')
-      } else if (name === 'logout' || !reply) load(undefined)
-      else load(reply)
+      } else if (name === 'logout' || !reply) {
+        load(undefined)
+        setTrafficReport(null)
+        setTrafficUnsupported(false)
+        setPortalState(null)
+        setPortalUnsupported(false)
+        setUpgradeSnoozed(false)
+        refreshAuthInfo()
+      } else {
+        load(reply)
+        if (['login', 'helloLogin', 'savedLogin'].includes(name)) {
+          setUpgradeSnoozed(false)
+          refreshAuthInfo()
+        }
+      }
       if (!background) {
         open('')
         ask(undefined)
-        if (['manage', 'remote'].includes(name) && !reply?.upgraded) tell('Changes saved.')
+        if (['manage', 'remote'].includes(name) && !reply?.upgraded) {
+          tell(body?.op === 'syncUpdatesNow' ? 'Update sync triggered.' : 'Changes saved.')
+        }
       }
     } catch (e) {
       const message = (e as Error).message.split('Error: ').at(-1) ?? 'Operation failed.'
@@ -234,13 +539,77 @@ function App() {
       else window.dispatchEvent(new CustomEvent('lucid-progress', { detail: value }))
     })
     void bridge.run('info').then(about)
+    refreshAuthInfo()
     void run('check', undefined, true)
   }, [])
+  const signedIn = Boolean(data && !data.legacy)
+  useEffect(() => {
+    if (!signedIn || page !== 3) return
+    void loadTraffic(trafficRange, false)
+  }, [signedIn, page, trafficRange])
+  useEffect(() => {
+    if (!signedIn || page !== 5) return
+    void loadPortal(false)
+  }, [signedIn, page])
   useEffect(() => {
     if (!data || data.legacy || busy || modal || confirm) return
-    const timer = setInterval(() => void run('refresh', undefined, true), 20000)
+    const timer = setInterval(() => {
+      void run('refresh', undefined, true).then(() => {
+        if (page === 3) void loadTraffic(trafficRange, true)
+      })
+    }, 20000)
     return () => clearInterval(timer)
-  }, [data, busy, modal, confirm])
+  }, [data, busy, modal, confirm, page, trafficRange])
+  async function forgetSavedLogin() {
+    fail('')
+    try {
+      const next = await bridge.run('forgetLogin')
+      if (next) setAuthInfo(next)
+      setUsePasswordForm(false)
+      tell('Saved credentials removed from this PC.')
+    } catch (e) {
+      fail((e as Error).message)
+    }
+  }
+  function openAddCore() {
+    setCoreForm({
+      name: '',
+      host: '',
+      port: '443',
+      region: 'Foreign (Unlimited)',
+      priority: '100',
+      syncHost: '',
+      syncPort: '',
+      cert: '',
+    })
+    setProbeResult(null)
+    setProbeErr('')
+    add('Add Core')
+  }
+  async function fetchCoreCert() {
+    const host = coreForm.host.trim()
+    const port = Number(coreForm.port) || 443
+    if (!host) {
+      setProbeErr('Enter the Core host first.')
+      return
+    }
+    setProbeBusy(true)
+    setProbeErr('')
+    try {
+      const res: ProbeResult = await bridge.run('probeCore', { host, port })
+      setProbeResult(res)
+      setCoreForm((prev) => ({
+        ...prev,
+        cert: res.cert,
+        name: prev.name || res.health?.coreName || '',
+      }))
+    } catch (e) {
+      setProbeResult(null)
+      setProbeErr((e as Error).message.split('Error: ').at(-1) ?? 'Could not fetch TLS certificate.')
+    } finally {
+      setProbeBusy(false)
+    }
+  }
   function change(op: string, b: Data = {}, title?: string) {
     if (title) ask({ title, body: { op, ...b }, name: 'manage' })
     else void run('manage', { op, ...b })
@@ -291,6 +660,68 @@ function App() {
     groups = data?.servers ?? [],
     nodes = data?.nodes ?? [],
     roles = data?.roles ?? []
+  const primaryNode = nodes.find((n) => n.id === 0)
+  const coreList: CoreMachine[] =
+    Array.isArray(data?.cores) && data.cores.length > 0
+      ? data.cores.map((c) =>
+          c.id === 0 && primaryNode
+            ? {
+                ...c,
+                stats: c.stats ?? primaryNode.stats,
+                calls: c.calls ?? primaryNode.calls,
+                sync: c.sync ?? data.coreSync ?? primaryNode.sync,
+              }
+            : c,
+        )
+      : primaryNode
+        ? [
+            {
+              id: 0,
+              name: data?.coreName || primaryNode.name || 'Core',
+              host: primaryNode.host || info.core,
+              port: 443,
+              region: primaryNode.region,
+              syncHost: primaryNode.syncHost,
+              syncPort: primaryNode.syncPort,
+              priority: 0,
+              enabled: 1,
+              updates: primaryNode.updates,
+              primary: true,
+              online: primaryNode.online,
+              coreVersion: data?.coreVersion,
+              coreHash: data?.coreHash,
+              sync: data?.coreSync ?? primaryNode.sync,
+              calls: primaryNode.calls,
+              stats: primaryNode.stats,
+            },
+          ]
+        : []
+  const mediaNodes = nodes.filter((n) => n.id !== 0)
+  const activeOrigin: UpdateOrigin =
+    data?.updateOrigin ??
+    (() => {
+      const originCore = coreList.find((c) => c.updates)
+      if (originCore)
+        return {
+          kind: 'core' as const,
+          id: originCore.id,
+          host: originCore.host,
+          port: originCore.port ?? 443,
+          name: originCore.name,
+        }
+      const originNode = mediaNodes.find((n) => n.updates)
+      if (originNode)
+        return {
+          kind: 'node' as const,
+          id: originNode.id,
+          host: originNode.host,
+          name: originNode.name,
+        }
+      return { kind: 'core' as const, id: 0, host: info.core, name: coreList[0]?.name || 'Core' }
+    })()
+  const isOriginServer = (kind: 'core' | 'node', id: number, flag?: boolean) =>
+    data?.updateOrigin ? data.updateOrigin.kind === kind && data.updateOrigin.id === id : Boolean(flag)
+  const trafficPriority = data?.trafficPriority ?? 'preferred-first'
   const name = (id: number) => users.find((u) => u.id === id)?.username ?? '#' + id
   const vip = (u: Account) => !!u.vip || u.id === data?.owner
   const list = users.filter(
@@ -384,7 +815,7 @@ function App() {
               type="button"
               onClick={() => {
                 setAppFocusUser(uid)
-                go(3)
+                go(4)
               }}
             >
               <SlidersHorizontal />
@@ -593,11 +1024,153 @@ function App() {
       </section>
     )
   }
+  function coreCard(c: CoreMachine) {
+    const isPrimary = Boolean(c.primary || c.id === 0)
+    const isOrigin = isOriginServer('core', c.id, c.updates)
+    const enabled = c.enabled !== 0 && c.enabled !== false
+    const sync = syncLabel(isOrigin, c.sync)
+    const s = c.stats
+    return (
+      <section className="machine" key={'core-' + c.id} data-core-id={c.id}>
+        <div className="line">
+          <div className="nodeIcon">
+            <Server />
+          </div>
+          <div>
+            <h2>{c.name}</h2>
+            <small>
+              {c.host}
+              {c.port && c.port !== 443 ? ':' + c.port : ''}
+              {c.ms ? ' · ' + c.ms + ' ms' : ''}
+            </small>
+          </div>
+          <span className={c.online && enabled ? 'good' : ''}>
+            ● {!isPrimary && !enabled ? 'Disabled' : c.online ? 'Online' : 'Offline'}
+          </span>
+        </div>
+        <div className="row badges">
+          <em>{isPrimary ? 'Primary core' : 'Failover core'}</em>
+          {isOrigin && <em className="badge-origin">Update &amp; traffic origin</em>}
+          {c.region && <em className="badge-region">{c.region}</em>}
+          {c.coreVersion && <em className="badge-ver">v{c.coreVersion}</em>}
+          {!isPrimary && <small>Priority {c.priority ?? 100}</small>}
+          {sync && <em className={sync.cls}>{sync.text}</em>}
+          {typeof c.calls === 'number' && <small>{c.calls} active rooms</small>}
+        </div>
+        {c.syncHost && (
+          <small className="sync-meta">
+            Internal sync: {c.syncHost}
+            {c.syncPort ? ':' + c.syncPort : ''}
+          </small>
+        )}
+        {s && (
+          <>
+            <div className="traffic">
+              <div>
+                <ArrowDownLeft /> Received<strong>{bytes(s.rx)}</strong>
+              </div>
+              <div>
+                <ArrowUpRight /> Sent<strong>{bytes(s.tx)}</strong>
+              </div>
+            </div>
+            <Meter label="Memory" value={s.memory} total={s.ram} />
+            <Meter label="Disk" value={s.disk - s.free} total={s.disk} />
+            <p>
+              Load {s.load.toFixed(2)} · {s.cores} CPUs · Up {Math.floor(s.uptime / 3600)}h
+            </p>
+          </>
+        )}
+        <div className="row">
+          <button
+            onClick={() => {
+              setRenameTarget({ kind: 'core', id: c.id, name: c.name })
+              add('Rename server')
+            }}
+          >
+            Rename
+          </button>
+          <button
+            onClick={() => {
+              setSshTargetHost(c.host || info.core)
+              add('Upgrade core')
+            }}
+          >
+            Upgrade core
+          </button>
+          <button
+            onClick={() => {
+              setSshTargetHost(c.host || info.core)
+              add('Publish update')
+            }}
+          >
+            Publish update
+          </button>
+          {!isOrigin && c.online && enabled && (
+            <button
+              onClick={() =>
+                change(
+                  'setUpdateOrigin',
+                  { kind: 'core', id: c.id, trafficPriority },
+                  'Use ' + c.name + ' as the preferred update & traffic origin?',
+                )
+              }
+            >
+              Use for updates &amp; traffic
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setConfigTarget({
+                kind: 'core',
+                id: c.id,
+                name: c.name,
+                region: c.region || '',
+                syncHost: c.syncHost || '',
+                syncPort: c.syncPort,
+                priority: c.priority ?? (isPrimary ? 0 : 100),
+              })
+              add('Configure server')
+            }}
+          >
+            <Settings2 />
+            Configure
+          </button>
+          {!isPrimary && (
+            <>
+              <button
+                disabled={isOrigin}
+                onClick={() =>
+                  change('coreToggle', { coreId: c.id }, (enabled ? 'Disable ' : 'Enable ') + c.name + '?')
+                }
+              >
+                {enabled ? 'Disable' : 'Enable'}
+              </button>
+              <button
+                disabled={isOrigin}
+                className="danger"
+                onClick={() =>
+                  change(
+                    'coreRemove',
+                    { coreId: c.id },
+                    'Remove failover core ' + c.name + ' from Lucid? Its services will stay installed.',
+                  )
+                }
+              >
+                Remove
+              </button>
+            </>
+          )}
+        </div>
+      </section>
+    )
+  }
   function machine(n: Machine) {
     const s = n.stats,
       b = { nodeId: n.id }
+    const isOrigin = isOriginServer('node', n.id, n.updates)
+    const sync = syncLabel(isOrigin, n.sync)
     return (
-      <section className="machine" key={n.id}>
+      <section className="machine" key={n.id} data-node-id={n.id}>
         <div className="line">
           <div className="nodeIcon">
             <Server />
@@ -611,15 +1184,22 @@ function App() {
           </span>
         </div>
         <div className="row badges">
-          {!n.id && <em>Chat core</em>}
-          {n.updates && <em>Update origin</em>}
+          {isOrigin && <em className="badge-origin">Update &amp; traffic origin</em>}
+          {n.region && <em className="badge-region">{n.region}</em>}
           {!!n.id && n.relay && (
             <em>
               {n.turn ? 'Chat + media relay' : 'Chat relay'} · {n.connections ?? 0} links
             </em>
           )}
+          {sync && <em className={sync.cls}>{sync.text}</em>}
           <small>{n.calls} active rooms</small>
         </div>
+        {n.syncHost && (
+          <small className="sync-meta">
+            Internal sync: {n.syncHost}
+            {n.syncPort ? ':' + n.syncPort : ''}
+          </small>
+        )}
         {s ? (
           <>
             <div className="traffic">
@@ -643,6 +1223,7 @@ function App() {
           <button
             onClick={() => {
               pick(n.id)
+              setSshTargetHost(n.host ?? info.core)
               add('Publish update')
             }}
           >
@@ -651,66 +1232,94 @@ function App() {
           <button
             onClick={() => {
               pick(n.id)
-              add(n.id ? 'Upgrade relay' : 'Upgrade core')
+              setSshTargetHost(n.host ?? info.core)
+              add('Upgrade relay')
             }}
           >
-            {n.id ? 'Upgrade relay' : 'Upgrade core'}
+            Upgrade relay
           </button>
-          {!n.updates && n.online && (
+          {!isOrigin && n.online && !!n.enabled && (
             <button
               onClick={() =>
                 change(
-                  'updates',
-                  b,
-                  'Use ' + n.name + ' for both update feeds? Publish the signed files there first.',
+                  'setUpdateOrigin',
+                  { kind: 'node', id: n.id, trafficPriority },
+                  'Use ' + n.name + ' as the preferred update & traffic origin?',
                 )
               }
             >
-              Use for updates
+              Use for updates &amp; traffic
             </button>
           )}
-          {!!n.id && (
-            <>
-              <button
-                onClick={() => {
-                  pick(n.id)
-                  add('Rename server')
-                }}
-              >
-                Rename
-              </button>
-              <button
-                disabled={n.updates}
-                onClick={() => change('nodeToggle', b, (n.enabled ? 'Disable ' : 'Enable ') + n.name + '?')}
-              >
-                {n.enabled ? 'Disable' : 'Enable'}
-              </button>
-              <button
-                disabled={n.updates}
-                className="danger"
-                onClick={() =>
-                  change(
-                    'nodeRemove',
-                    b,
-                    'Remove ' + n.name + ' from Lucid? Its services will stay installed.',
-                  )
-                }
-              >
-                Remove
-              </button>
-            </>
-          )}
+          <button
+            onClick={() => {
+              setConfigTarget({
+                kind: 'node',
+                id: n.id,
+                name: n.name,
+                region: n.region || '',
+                syncHost: n.syncHost || '',
+                syncPort: n.syncPort,
+              })
+              add('Configure server')
+            }}
+          >
+            <Settings2 />
+            Configure
+          </button>
+          <button
+            onClick={() => {
+              pick(n.id)
+              setRenameTarget({ kind: 'node', id: n.id, name: n.name })
+              add('Rename server')
+            }}
+          >
+            Rename
+          </button>
+          <button
+            disabled={isOrigin}
+            onClick={() => change('nodeToggle', b, (n.enabled ? 'Disable ' : 'Enable ') + n.name + '?')}
+          >
+            {n.enabled ? 'Disable' : 'Enable'}
+          </button>
+          <button
+            disabled={isOrigin}
+            className="danger"
+            onClick={() =>
+              change(
+                'nodeRemove',
+                b,
+                'Remove ' + n.name + ' from Lucid? Its services will stay installed.',
+              )
+            }
+          >
+            Remove
+          </button>
         </div>
       </section>
     )
   }
   const boot = !!data?.legacy
+  const showUpgradePopup = Boolean(
+    data && !boot && data.upgradeAlert?.needed && !upgradeSnoozed && !modal && !confirm,
+  )
   const form = modal || boot
   const publishing = modal === 'Publish update'
   const gateway = modal === 'Upgrade relay'
   const upgrade = boot || modal === 'Upgrade core'
   const ssh = modal === 'Add server' || upgrade || publishing || gateway
-  const overlay = confirm || form
+  const overlay = confirm || form || showUpgradePopup
+  const originRegion =
+    activeOrigin.kind === 'core'
+      ? coreList.find((c) => c.id === activeOrigin.id)?.region
+      : mediaNodes.find((n) => n.id === activeOrigin.id)?.region
+  const syncTargets = [
+    ...coreList.filter((c) => !isOriginServer('core', c.id, c.updates)),
+    ...mediaNodes.filter((n) => !isOriginServer('node', n.id, n.updates)),
+  ]
+  const syncedCount = syncTargets.filter((t) => Boolean(t.sync?.syncedVersion && !t.sync?.error)).length
+  const syncingCount = syncTargets.filter((t) => Boolean(t.sync?.syncing)).length
+  const syncErrorCount = syncTargets.filter((t) => Boolean(t.sync?.error)).length
   return (
     <>
       {!data || boot ? (
@@ -724,23 +1333,106 @@ function App() {
             </div>
             {version}
           </div>
-          {!boot && (
-            <form onSubmit={(e) => run('login', fields(e))}>
-              <ShieldCheck size={32} />
-              <h1>Owner sign-in</h1>
-              <p>Use the account that owns your first Lucid community.</p>
-              <Input label="Username" name="username" />
-              <Input label="Password" name="password" type="password" />
-              {!overlay && status}
-              <button className="primary" disabled={!!busy}>
-                Sign in <ArrowRight />
-              </button>
-              <small>
-                <LockKeyhole />
-                {info.core}
-              </small>
-            </form>
-          )}
+          {!boot &&
+            (authInfo.hasSavedLogin && !usePasswordForm ? (
+              <div className="saved-login-card">
+                <ShieldCheck size={32} />
+                <h1>Welcome back</h1>
+                <p>
+                  Signed in previously as <strong>@{authInfo.username}</strong>
+                </p>
+                {!overlay && status}
+                {authInfo.helloEnabled && authInfo.helloAvailable ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!!busy}
+                    onClick={() => run('helloLogin')}
+                  >
+                    <Fingerprint />
+                    Sign in with Windows Hello
+                  </button>
+                ) : !authInfo.helloEnabled ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!!busy}
+                    onClick={() => run('savedLogin')}
+                  >
+                    Sign in as {authInfo.username} <ArrowRight />
+                  </button>
+                ) : (
+                  <div className="notice">
+                    Windows Hello is currently unavailable on this PC. Sign in with your password instead.
+                  </div>
+                )}
+                <div className="saved-login-links">
+                  <button type="button" disabled={!!busy} onClick={() => setUsePasswordForm(true)}>
+                    Use password instead
+                  </button>
+                  <button type="button" disabled={!!busy} onClick={forgetSavedLogin}>
+                    Forget saved credentials
+                  </button>
+                </div>
+                <small>
+                  <LockKeyhole />
+                  {info.activeCore || info.core}
+                </small>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  const f = fields(e)
+                  void run('login', {
+                    ...f,
+                    remember: authInfo.encryptionAvailable && rememberCreds,
+                    enableHello:
+                      authInfo.encryptionAvailable && rememberCreds && authInfo.helloAvailable && enableHello,
+                  })
+                }}
+              >
+                <ShieldCheck size={32} />
+                <h1>Owner sign-in</h1>
+                <p>Use the account that owns your first Lucid community.</p>
+                <Input label="Username" name="username" value={authInfo.username} />
+                <Input label="Password" name="password" type="password" />
+                {authInfo.encryptionAvailable && (
+                  <div className="auth-remember">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={rememberCreds}
+                        onChange={(e) => setRememberCreds(e.target.checked)}
+                      />
+                      Save credentials on this PC
+                    </label>
+                    {rememberCreds && authInfo.helloAvailable && (
+                      <label className="check nested-check">
+                        <input
+                          type="checkbox"
+                          checked={enableHello}
+                          onChange={(e) => setEnableHello(e.target.checked)}
+                        />
+                        Require Windows Hello (PIN)
+                      </label>
+                    )}
+                  </div>
+                )}
+                {!overlay && status}
+                <button className="primary" disabled={!!busy}>
+                  Sign in <ArrowRight />
+                </button>
+                {authInfo.hasSavedLogin && (
+                  <button type="button" disabled={!!busy} onClick={() => setUsePasswordForm(false)}>
+                    Back to saved account
+                  </button>
+                )}
+                <small>
+                  <LockKeyhole />
+                  {info.activeCore || info.core}
+                </small>
+              </form>
+            ))}
         </main>
       ) : (
         <div className="shell">
@@ -773,14 +1465,36 @@ function App() {
                 <small>Lucid / Administration</small>
                 <h1>{pages[page]}</h1>
               </div>
-              <button disabled={!!busy} onClick={() => run('refresh')}>
+              <button
+                disabled={!!busy || (page === 3 && trafficBusy) || (page === 5 && portalBusy)}
+                onClick={() => {
+                  if (page === 3) void run('refresh').then(() => loadTraffic(trafficRange))
+                  else if (page === 5) void loadPortal(false)
+                  else void run('refresh')
+                }}
+              >
                 <RefreshCw />
                 Refresh
               </button>
+              {page === 2 && (
+                <>
+                  <button disabled={!!busy} onClick={() => change('syncUpdatesNow')}>
+                    <RefreshCw />
+                    Sync updates now
+                  </button>
+                  <button disabled={!!busy} onClick={openAddCore}>
+                    <Plus />
+                    Add Core
+                  </button>
+                </>
+              )}
               {page < 3 && (
                 <button
                   className="primary"
-                  onClick={() => add(['New account', 'New community', 'Add server'][page])}
+                  onClick={() => {
+                    if (page === 2) setSshTargetHost('')
+                    add(['New account', 'New community', 'Add server'][page])
+                  }}
                 >
                   <Plus />
                   {['New account', 'New community', 'Add server'][page]}
@@ -794,7 +1508,11 @@ function App() {
                   [Users, 'Accounts', users.length],
                   [Activity, 'Online', users.filter((u) => u.online).length],
                   [Radio, 'In voice', users.filter((u) => u.voice).length],
-                  [Server, 'Servers online', nodes.filter((n) => n.online).length],
+                  [
+                    Server,
+                    'Servers online',
+                    nodes.filter((n) => n.online).length + coreList.filter((c) => !c.primary && c.online).length,
+                  ],
                 ].map(([Icon, label, n]: any) => (
                   <section key={label}>
                     <Icon />
@@ -868,14 +1586,86 @@ function App() {
             )}
             {page === 2 && (
               <>
+                <section className="origin-summary">
+                  <div className="origin-summary-main">
+                    <div className="nodeIcon">
+                      <Globe />
+                    </div>
+                    <div>
+                      <small>Preferred Update &amp; Traffic Origin</small>
+                      <h2>
+                        {activeOrigin.name || activeOrigin.host || 'Primary Core'}
+                        {originRegion ? ' (' + originRegion + ')' : ''}
+                      </h2>
+                      <small>
+                        {activeOrigin.host || info.core} ·{' '}
+                        {trafficPriority === 'nearest'
+                          ? 'Nearest healthy server'
+                          : 'Preferred server first → Iran/Bridge fallback'}
+                      </small>
+                    </div>
+                  </div>
+                  <div className="origin-summary-meta">
+                    <label>
+                      Traffic policy
+                      <select
+                        aria-label="Traffic priority"
+                        value={trafficPriority}
+                        disabled={!!busy}
+                        onChange={(e) =>
+                          change('setUpdateOrigin', {
+                            kind: activeOrigin.kind,
+                            id: activeOrigin.id,
+                            trafficPriority: e.target.value,
+                          })
+                        }
+                      >
+                        <option value="preferred-first">Preferred server first → Iran/Bridge fallback</option>
+                        <option value="nearest">Nearest healthy server</option>
+                      </select>
+                    </label>
+                    <div className="origin-sync-pill">
+                      {syncTargets.length === 0
+                        ? 'Single server active'
+                        : syncingCount > 0
+                          ? `Syncing ${syncingCount} server(s)…`
+                          : syncErrorCount > 0
+                            ? `${syncedCount}/${syncTargets.length} synced · ${syncErrorCount} error(s)`
+                            : `${syncedCount}/${syncTargets.length} servers synced`}
+                    </div>
+                  </div>
+                </section>
                 <p>
                   Traffic covers all network interfaces except loopback since boot. Usage refreshes every 20
                   seconds.
                 </p>
-                <div className="grid">{nodes.map(machine)}</div>
+                <h3 className="servers-section-title">Core servers</h3>
+                <div className="grid">{coreList.map(coreCard)}</div>
+                <h3 className="servers-section-title">Media &amp; bridge servers</h3>
+                {mediaNodes.length > 0 ? (
+                  <div className="grid">{mediaNodes.map(machine)}</div>
+                ) : (
+                  <p className="empty">No media or bridge servers added yet.</p>
+                )}
               </>
             )}
             {page === 3 && (
+              <TrafficTab
+                report={trafficReport}
+                range={trafficRange}
+                busy={trafficBusy || !!busy}
+                unsupported={trafficUnsupported}
+                onRangeChange={(next) => setTrafficRange(next)}
+                onRefresh={() => void loadTraffic(trafficRange, false)}
+                onReset={handleTrafficReset}
+                onUpgradeCore={() => {
+                  setSshTargetHost(info.core)
+                  go(2)
+                  add('Upgrade core')
+                }}
+              />
+            )}
+            {page === 4 && (
               <AppControl
                 roles={roles}
                 supported={Array.isArray(data?.roles)}
@@ -885,13 +1675,46 @@ function App() {
                 onAction={(op, b, title) => change(op, b, title)}
                 onOpenNewRole={() => add('New role')}
                 onUpgradeCore={() => {
+                  setSshTargetHost(info.core)
                   go(2)
                   add('Upgrade core')
                 }}
               />
             )}
-            {page === 4 && (() => {
-              const diagList = data.diagnostics ?? []
+            {page === 5 && (
+              <PortalTab
+                state={portalState}
+                busy={portalBusy || !!busy}
+                unsupported={portalUnsupported}
+                onRefresh={() => void loadPortal(false)}
+                onPortalOp={runPortalOp}
+                onConfirmPortalOp={confirmPortalOp}
+                onUpgradeCore={() => {
+                  setSshTargetHost(info.core)
+                  go(2)
+                  add('Upgrade core')
+                }}
+              />
+            )}
+            {page === 6 && (() => {
+              const catOf = (f: { code: string; category?: string }) =>
+                f.category ||
+                (f.code.startsWith('transport.') ||
+                f.code.startsWith('viewer.') ||
+                f.code === 'stream.bwe_bottleneck' ||
+                f.code === 'stream.pli_storm' ||
+                f.code === 'stream.sfu_paused'
+                  ? 'network'
+                  : f.code === 'stream.gpu_encode_disabled'
+                    ? 'hardware'
+                    : 'app')
+              const catLabel = (cat: string) =>
+                cat === 'network' ? 'Network / ISP' : cat === 'hardware' ? 'Hardware' : 'App'
+              const allDiags = data.diagnostics ?? []
+              const diagList =
+                diagFilter === 'all'
+                  ? allDiags
+                  : allDiags.filter((d) => (d.findings ?? []).some((f) => catOf(f) === diagFilter))
               const selectedDiag = diagList.find((d) => d.id === chosen) ?? diagList[0]
               async function inspectDiag(reportId: number) {
                 pick(reportId)
@@ -907,15 +1730,36 @@ function App() {
                 <div className="split">
                   <section className="list">
                     <div className="diag-head">
-                      <span>{diagList.length} reports stored</span>
-                      {diagList.length > 0 && (
+                      <span>
+                        {diagList.length} / {allDiags.length} reports
+                      </span>
+                      {allDiags.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => change('diagnosticsClear', {}, 'Clear all stored diagnostic reports?')}
+                          onClick={() => change('diagnosticsClear', {}, 'Clear all Lucid Diagnostic reports?')}
                         >
                           Clear all
                         </button>
                       )}
+                    </div>
+                    <div className="diag-filters" role="group" aria-label="Filter reports by category">
+                      {(
+                        [
+                          ['all', 'All'],
+                          ['app', 'App Issues'],
+                          ['network', 'Network / ISP'],
+                          ['hardware', 'Hardware'],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={diagFilter === key ? 'active' : ''}
+                          onClick={() => setDiagFilter(key)}
+                        >
+                          {label}
+                        </button>
+                      ))}
                     </div>
                     {diagList.map((d) => (
                       <button
@@ -936,8 +1780,9 @@ function App() {
                     ))}
                     {!diagList.length && (
                       <p className="diag-empty">
-                        No diagnostic reports yet. Reports sent from Lucid Settings → About (or auto-reported
-                        stream/voice issues) appear here.
+                        {allDiags.length
+                          ? 'No Lucid Diagnostic reports match this category filter.'
+                          : 'No Lucid Diagnostic reports yet. Reports sent from Lucid Settings → About (or auto-reported stream/voice issues) appear here.'}
                       </p>
                     )}
                   </section>
@@ -981,14 +1826,28 @@ function App() {
                         </div>
                       </div>
                       <p>{selectedDiag.summary}</p>
+                      {diagDetail?.id === selectedDiag.id && diagDetail.report?.env?.gpu?.vendor && (
+                        <p className="diag-gpu">
+                          GPU: {diagDetail.report.env.gpu.model || diagDetail.report.env.gpu.vendor}
+                          {diagDetail.report.env.gpu.videoEncode
+                            ? ` · Video encode: ${diagDetail.report.env.gpu.videoEncode}`
+                            : ''}
+                        </p>
+                      )}
                       {selectedDiag.findings?.length > 0 && (
                         <div className="diag-findings">
-                          {selectedDiag.findings.map((f, i) => (
-                            <div key={f.code + i} className={'diag-finding ' + f.severity}>
-                              <b>{f.title}</b>
-                              <span>{f.detail}</span>
-                            </div>
-                          ))}
+                          {selectedDiag.findings.map((f, i) => {
+                            const cat = catOf(f)
+                            return (
+                              <div key={f.code + i} className={'diag-finding ' + f.severity}>
+                                <div className="diag-finding-head">
+                                  <b>{f.title}</b>
+                                  <span className={'diag-cat ' + cat}>{catLabel(cat)}</span>
+                                </div>
+                                <span>{f.detail}</span>
+                              </div>
+                            )
+                          })}
                         </div>
                       )}
                       {diagDetail?.id === selectedDiag.id && (
@@ -999,7 +1858,7 @@ function App() {
                 </div>
               )
             })()}
-            {page === 5 && (
+            {page === 7 && (
               <section className="log">
                 <h2>Recent changes</h2>
                 {data.log.map((r) => (
@@ -1021,8 +1880,16 @@ function App() {
           <section
             role="dialog"
             aria-modal="true"
-            key={modal}
-            className={ssh ? 'ssh' : modal === 'New role' ? 'app-modal' : ''}
+            key={modal || (showUpgradePopup ? 'upgrade-popup' : 'confirm')}
+            className={
+              ssh
+                ? 'ssh'
+                : modal === 'New role' || modal === 'Add Core'
+                  ? 'app-modal'
+                  : showUpgradePopup
+                    ? 'upgrade-modal'
+                    : ''
+            }
           >
             {ssh ? (
               <Connection
@@ -1031,14 +1898,20 @@ function App() {
                 publishing={publishing}
                 initial={
                   upgrade
-                    ? info.core
+                    ? sshTargetHost || info.core
                     : publishing || gateway
-                      ? (nodes.find((n) => n.id === chosen)?.host ?? info.core)
+                      ? sshTargetHost || nodes.find((n) => n.id === chosen)?.host || info.core
                       : ''
                 }
                 close={() => (boot ? run('logout') : open(''))}
                 complete={(value) => {
-                  load(value?.upgraded ? undefined : value)
+                  if (!value || value.upgraded) {
+                    load(undefined)
+                    setUpgradeSnoozed(false)
+                    refreshAuthInfo()
+                  } else {
+                    load(value)
+                  }
                   open('')
                   fail('')
                   tell(value?.upgraded ? 'Core updated. Sign in again.' : '')
@@ -1067,6 +1940,49 @@ function App() {
                   </button>
                 </div>
               </>
+            ) : showUpgradePopup && data?.upgradeAlert ? (
+              <div className="upgrade-alert-box">
+                <div className="upgrade-alert-head">
+                  <AlertTriangle size={24} />
+                  <h2>Core server upgrade recommended</h2>
+                </div>
+                <p>
+                  One or more Core servers are running an older build than the server bundle included in Lucid
+                  Admin (v{data.upgradeAlert.bundledVersion}).
+                </p>
+                <div className="upgrade-alert-list">
+                  {data.upgradeAlert.outdated.map((item) => (
+                    <div key={item.id + '-' + item.host} className="upgrade-alert-item">
+                      <div>
+                        <strong>{item.name}</strong>
+                        <small>{item.host}</small>
+                      </div>
+                      <span>
+                        {/^\d/.test(item.currentVersion) ? 'v' + item.currentVersion : item.currentVersion} → v
+                        {item.targetVersion}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="row">
+                  <button type="button" onClick={() => setUpgradeSnoozed(true)}>
+                    Remind me later
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      const first = data.upgradeAlert!.outdated[0]
+                      setUpgradeSnoozed(true)
+                      setSshTargetHost(first?.host || info.core)
+                      go(2)
+                      add('Upgrade core')
+                    }}
+                  >
+                    Upgrade Core
+                  </button>
+                </div>
+              </div>
             ) : modal === 'New role' ? (
               <>
                 <NewRoleModal
@@ -1077,13 +1993,226 @@ function App() {
                 />
                 {status}
               </>
+            ) : modal === 'Add Core' ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  change('coreAdd', {
+                    name: coreForm.name.trim(),
+                    host: coreForm.host.trim(),
+                    port: Number(coreForm.port) || 443,
+                    cert: coreForm.cert.trim(),
+                    region: coreForm.region.trim(),
+                    priority: Number(coreForm.priority) || 100,
+                    ...(coreForm.syncHost.trim() ? { syncHost: coreForm.syncHost.trim() } : {}),
+                    ...(coreForm.syncPort.trim() ? { syncPort: Number(coreForm.syncPort) } : {}),
+                  })
+                }}
+              >
+                <h2>Add Core server</h2>
+                <p>Register a secondary / failover Core server and verify its TLS fingerprint.</p>
+                <div className="pair">
+                  <label>
+                    Core host
+                    <input
+                      required
+                      value={coreForm.host}
+                      onChange={(e) => setCoreForm((p) => ({ ...p, host: e.target.value }))}
+                      placeholder="eu-core.example.org"
+                    />
+                  </label>
+                  <label>
+                    Port
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      required
+                      value={coreForm.port}
+                      onChange={(e) => setCoreForm((p) => ({ ...p, port: e.target.value }))}
+                    />
+                  </label>
+                </div>
+                <div className="row probe-action-row">
+                  <button type="button" disabled={probeBusy || !!busy} onClick={fetchCoreCert}>
+                    <ShieldCheck />
+                    {probeBusy ? 'Fetching…' : 'Fetch TLS Certificate'}
+                  </button>
+                </div>
+                {probeErr && <div className="alert">{probeErr}</div>}
+                {probeResult && (
+                  <div className="probe-card">
+                    <small>SHA-256 fingerprint</small>
+                    <code>{probeResult.fingerprint}</code>
+                    <small>
+                      Health:{' '}
+                      {probeResult.health?.ok
+                        ? 'OK' +
+                          (probeResult.health.coreVersion ? ' · v' + probeResult.health.coreVersion : '') +
+                          (probeResult.health.coreName ? ' · ' + probeResult.health.coreName : '')
+                        : probeResult.healthError || 'Unavailable'}
+                    </small>
+                  </div>
+                )}
+                <div className="columns">
+                  <label>
+                    Core name
+                    <input
+                      required
+                      value={coreForm.name}
+                      onChange={(e) => setCoreForm((p) => ({ ...p, name: e.target.value }))}
+                      placeholder="Frankfurt Core"
+                    />
+                  </label>
+                  <label>
+                    Region
+                    <input
+                      list="lucid-regions"
+                      value={coreForm.region}
+                      onChange={(e) => setCoreForm((p) => ({ ...p, region: e.target.value }))}
+                      placeholder="Foreign (Unlimited)"
+                    />
+                  </label>
+                </div>
+                <datalist id="lucid-regions">
+                  <option value="Foreign (Unlimited)" />
+                  <option value="Iran (Bridge)" />
+                </datalist>
+                <div className="pair">
+                  <label>
+                    Internal / Pasargad sync host (optional)
+                    <input
+                      value={coreForm.syncHost}
+                      onChange={(e) => setCoreForm((p) => ({ ...p, syncHost: e.target.value }))}
+                      placeholder="10.0.0.2"
+                    />
+                  </label>
+                  <label>
+                    Sync port
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={coreForm.syncPort}
+                      onChange={(e) => setCoreForm((p) => ({ ...p, syncPort: e.target.value }))}
+                      placeholder="443"
+                    />
+                  </label>
+                </div>
+                <label>
+                  Priority
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={coreForm.priority}
+                    onChange={(e) => setCoreForm((p) => ({ ...p, priority: e.target.value }))}
+                  />
+                </label>
+                <label>
+                  TLS Certificate (PEM)
+                  <textarea
+                    required
+                    rows={3}
+                    className="cert-textarea"
+                    value={coreForm.cert}
+                    onChange={(e) => setCoreForm((p) => ({ ...p, cert: e.target.value }))}
+                    placeholder="-----BEGIN CERTIFICATE-----"
+                  />
+                </label>
+                {status}
+                <div className="row">
+                  <button type="button" onClick={() => open('')}>
+                    Cancel
+                  </button>
+                  <button className="primary" disabled={!!busy}>
+                    Add Core
+                  </button>
+                </div>
+              </form>
+            ) : modal === 'Configure server' && configTarget ? (
+              <form
+                onSubmit={(e) => {
+                  const f = fields(e)
+                  if (configTarget.kind === 'core' && configTarget.id > 0) {
+                    change('coreUpdate', {
+                      coreId: configTarget.id,
+                      region: (f.region || '').trim(),
+                      priority: Number(f.priority) || 100,
+                      syncHost: (f.syncHost || '').trim(),
+                      syncPort: f.syncPort?.trim() ? Number(f.syncPort) : 0,
+                    })
+                  } else {
+                    change('setServerMeta', {
+                      kind: configTarget.kind,
+                      id: configTarget.id,
+                      region: (f.region || '').trim(),
+                      syncHost: (f.syncHost || '').trim(),
+                      syncPort: f.syncPort?.trim() ? Number(f.syncPort) : 0,
+                    })
+                  }
+                }}
+              >
+                <h2>Configure {configTarget.name}</h2>
+                <label>
+                  Region
+                  <input
+                    name="region"
+                    list="lucid-regions-cfg"
+                    defaultValue={configTarget.region}
+                    placeholder="Foreign (Unlimited) or Iran (Bridge)"
+                  />
+                </label>
+                <datalist id="lucid-regions-cfg">
+                  <option value="Foreign (Unlimited)" />
+                  <option value="Iran (Bridge)" />
+                </datalist>
+                <div className="pair">
+                  <Input
+                    name="syncHost"
+                    label="Internal / Pasargad sync host"
+                    value={configTarget.syncHost}
+                    optional
+                    hint="Optional internal IP or hostname"
+                  />
+                  <Input
+                    name="syncPort"
+                    type="number"
+                    label="Sync port"
+                    value={configTarget.syncPort ?? ''}
+                    optional
+                    hint="443"
+                  />
+                </div>
+                {configTarget.kind === 'core' && configTarget.id > 0 && (
+                  <Input
+                    name="priority"
+                    type="number"
+                    label="Priority"
+                    value={configTarget.priority ?? 100}
+                  />
+                )}
+                {status}
+                <div className="row">
+                  <button type="button" onClick={() => open('')}>
+                    Cancel
+                  </button>
+                  <button className="primary" disabled={!!busy}>
+                    Save
+                  </button>
+                </div>
+              </form>
             ) : (
               <form
                 onSubmit={(e) => {
                   const f = fields(e)
                   if (modal === 'New account') change('create', { ...f, serverId: Number(f.serverId) })
                   if (modal === 'New community') change('community', { ...f, userId: Number(f.userId) })
-                  if (modal === 'Rename server') change('nodeRename', { ...f, nodeId: chosen })
+                  if (modal === 'Rename server') {
+                    if (renameTarget?.kind === 'core' && renameTarget.id > 0)
+                      change('coreRename', { ...f, coreId: renameTarget.id })
+                    else change('nodeRename', { ...f, nodeId: renameTarget ? renameTarget.id : chosen })
+                  }
                   if (modal === 'Reset password')
                     change(
                       'password',
@@ -1105,7 +2234,11 @@ function App() {
                   <Input name="password" type="password" label="New password · 8+ characters" />
                 ) : (
                   <>
-                    <Input name="name" label="Name" />
+                    <Input
+                      name="name"
+                      label="Name"
+                      value={modal === 'Rename server' && renameTarget ? renameTarget.name : ''}
+                    />
                     {modal === 'New community' && (
                       <label>
                         Owner

@@ -51,7 +51,7 @@ async function publish(ssh, release, progress) {
   const { files, filename, manifest } = release
   const command = [
     'set -eu',
-    'if [ -f /opt/lucid-media/media-endpoint ]; then cd /opt/lucid-media/updates; else cd /opt/driftcall/updates; fi',
+    'if [ -f /opt/lucid-media/media-endpoint ]; then u=""; [ -r /opt/lucid-media/service.env ] && u=$(sed -n \'s/^UPDATES=//p\' /opt/lucid-media/service.env | tr -d \'\\r\'); cd "${u:-/opt/lucid-media/updates}"; else cd /opt/driftcall/updates; fi',
     'd=$(mktemp -d .stage-XXXXXXXX)',
     'cd "$d"',
     ...files.flatMap((f) => [

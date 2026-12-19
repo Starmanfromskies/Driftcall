@@ -6,8 +6,18 @@ test "$(id -u)" = 0
 test ! -e /etc/driftcall/media-endpoint
 test -f /opt/driftcall/server/index.mjs
 cmp /opt/driftcall/server/package-lock.json server/package-lock.json
-test "$(openssl x509 -in /etc/driftcall/tls.crt -noout -fingerprint -sha256)" = "$(openssl x509 -in core.crt -noout -fingerprint -sha256)"
+if [ "${SKIP_PRIMARY_PIN:-0}" = 1 ] || [ -n "${TARGET_CORE_CERT_SHA256:-}" ]; then
+  actual_fp=$(openssl x509 -in /etc/driftcall/tls.crt -noout -fingerprint -sha256 | sed 's/^.*=//' | tr '[:lower:]' '[:upper:]')
+  test -n "$actual_fp"
+  if [ -n "${TARGET_CORE_CERT_SHA256:-}" ]; then
+    test "$actual_fp" = "$TARGET_CORE_CERT_SHA256"
+  fi
+else
+  test "$(openssl x509 -in /etc/driftcall/tls.crt -noout -fingerprint -sha256)" = "$(openssl x509 -in core.crt -noout -fingerprint -sha256)"
+fi
 export PATH=/opt/driftcall/runtime/bin:$PATH
+test -f server/package.json
+node -e "JSON.parse(require('node:fs').readFileSync('server/package.json','utf8'))"
 for file in server/*.mjs; do node --check "$file"; done
 db=$(sed -n 's/^DB=//p' /etc/driftcall/service.env)
 test -f "$db"
@@ -31,10 +41,20 @@ cp -a "$(dirname "$db")" "$save/data"
 node backup.mjs --db "$db" --dir "$save/checked" --keep 1
 stage=upgrade
 echo "LUCID_STEP upgrade" >&2
-install -o root -g root -m 0644 server/*.mjs /opt/driftcall/server/
+install -o root -g root -m 0644 server/*.mjs server/package.json /opt/driftcall/server/
+mkdir -p /etc/systemd/system/drift-media.service.d
+printf '[Service]\nIPAccounting=yes\n' >/etc/systemd/system/drift-media.service.d/traffic.conf
+systemctl daemon-reload
+systemctl set-property drift-media.service IPAccounting=yes 2>/dev/null || true
 systemctl start driftcall
 stage=health
 echo "LUCID_STEP health" >&2
-curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 1 --max-time 8 -fsS --cacert core.crt --resolve "$core:443:127.0.0.1" "https://$core/routes" | grep -q '"signature"'
+if [ "${SKIP_PRIMARY_PIN:-0}" = 1 ] || [ -n "${TARGET_CORE_CERT_SHA256:-}" ]; then
+  port=$(sed -n 's/^PORT=//p' /etc/driftcall/service.env | tr -d '\r')
+  port=${port:-443}
+  curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 1 --max-time 8 -fsS --cacert /etc/driftcall/tls.crt --resolve "$endpoint:$port:127.0.0.1" "https://$endpoint:$port/health" | grep -q '"ok"'
+else
+  curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 1 --max-time 8 -fsS --cacert core.crt --resolve "$core:443:127.0.0.1" "https://$core/routes" | grep -q '"signature"'
+fi
 trap - ERR HUP INT TERM
 echo "Backup $save"

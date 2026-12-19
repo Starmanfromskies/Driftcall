@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, KeyRound, Radio, Terminal, Copy } from 'lucide-react'
+import { Check, KeyRound, Radio, Terminal, Copy, ShieldCheck } from 'lucide-react'
+type SavedSsh = {
+  host: string
+  port: number
+  username: string
+  method: string
+  hasPassword: boolean
+  hasSudo: boolean
+  keyPath?: string
+  savedAt?: number
+}
 type Props = {
   gateway?: boolean
   boot: boolean
@@ -12,9 +22,14 @@ function reason(e: unknown) {
   return (e as Error).message.split('Error: ').at(-1) ?? 'Operation failed.'
 }
 export function Connection({ gateway, boot, publishing, initial, close, complete }: Props) {
+  const [host, setHost] = useState(initial),
+    [port, setPort] = useState('22'),
+    [portEdited, setPortEdited] = useState(false)
   const [user, setUser] = useState('root'),
     [method, setMethod] = useState('password'),
     [showGuide, guide] = useState(false)
+  const [saveSsh, setSaveSsh] = useState(true)
+  const [savedEntry, setSavedEntry] = useState<SavedSsh | null>(null)
   const [key, setKey] = useState<{ publicKey: string; filename: string }>(),
     [keyBusy, creating] = useState(false)
   const [phase, setPhase] = useState<'edit' | 'confirm' | 'running' | 'done'>('edit')
@@ -50,6 +65,43 @@ export function Connection({ gateway, boot, publishing, initial, close, complete
   useEffect(() => {
     if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [log])
+  useEffect(() => {
+    const trimmed = host.trim()
+    if (!trimmed) {
+      setSavedEntry(null)
+      return
+    }
+    let cancelled = false
+    const queryPort = portEdited ? Number(port) || 22 : undefined
+    void window.panel
+      .run('sshSaved', { host: trimmed, ...(queryPort ? { port: queryPort } : {}) })
+      .then((res) => {
+        if (cancelled) return
+        const entry: SavedSsh | null = res?.entry ?? null
+        setSavedEntry(entry)
+        if (entry) {
+          if (entry.username) setUser(entry.username)
+          if (entry.method && ['password', 'file', 'paste'].includes(entry.method)) setMethod(entry.method)
+          if (!portEdited && entry.port) setPort(String(entry.port))
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSavedEntry(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [host, port, portEdited])
+  async function forgetSavedSsh() {
+    const trimmed = host.trim()
+    if (!trimmed) return
+    try {
+      await window.panel.run('sshForget', { host: trimmed, port: Number(port) || 22 })
+      setSavedEntry(null)
+    } catch (e) {
+      setError(reason(e))
+    }
+  }
   async function generate() {
     creating(true)
     setError('')
@@ -67,23 +119,36 @@ export function Connection({ gateway, boot, publishing, initial, close, complete
       creating(false)
     }
   }
+  const hasMatchingSavedSecret = Boolean(
+    savedEntry?.hasPassword &&
+      ((method === 'password' && savedEntry.method === 'password') ||
+        (method === 'file' && savedEntry.method === 'file')),
+  )
+  const hasSavedKeyFile = Boolean(method === 'file' && savedEntry?.method === 'file' && savedEntry.keyPath)
   async function start() {
     const b = Object.fromEntries(new FormData(form.current!))
+    const rawPassword = String(b.password ?? '')
     setError('')
     logRows([])
     setPhase('running')
     try {
       const data = await window.panel.run('remote', {
         ...b,
+        host: host.trim(),
+        port: Number(port) || 22,
+        username: user.trim(),
         mode,
         method,
+        saveSsh,
+        useSavedPassword: Boolean(!rawPassword && hasMatchingSavedSecret),
+        useSavedKey: hasSavedKeyFile,
         ...(gateway ? { endpoint: initial } : {}),
       })
       form.current?.reset()
       if (pass.current) pass.current.value = ''
       setResult(data)
       setPhase('done')
-      if (boot) line('Core upgraded. Sign in again.')
+      if (boot) line(data?.upgraded ? 'Core upgraded. Sign in again.' : 'Core upgraded and verified.')
     } catch (e) {
       const message = reason(e)
       setError(message)
@@ -99,7 +164,7 @@ export function Connection({ gateway, boot, publishing, initial, close, complete
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!editing || keyBusy) return
-    setTarget(String(new FormData(e.currentTarget).get('host')))
+    setTarget(host.trim() || String(new FormData(e.currentTarget).get('host')))
     setPhase('confirm')
     setError('')
   }
@@ -152,13 +217,49 @@ export function Connection({ gateway, boot, publishing, initial, close, complete
           <div className="pair">
             <label>
               SSH host
-              <input required name="host" defaultValue={initial} placeholder="server.example.org" />
+              <input
+                required
+                name="host"
+                value={host}
+                onChange={(e) => {
+                  setHost(e.target.value)
+                  setPortEdited(false)
+                }}
+                placeholder="server.example.org"
+              />
             </label>
             <label>
               Port
-              <input type="number" name="port" required min={1} max={65535} defaultValue={22} />
+              <input
+                type="number"
+                name="port"
+                required
+                min={1}
+                max={65535}
+                value={port}
+                onChange={(e) => {
+                  setPort(e.target.value)
+                  setPortEdited(true)
+                }}
+              />
             </label>
           </div>
+          {savedEntry && (
+            <div className="saved-ssh-banner">
+              <span>
+                <ShieldCheck size={16} />
+                {savedEntry.method === 'file' && savedEntry.keyPath
+                  ? 'Saved SSH key ready' + (savedEntry.hasPassword ? ' · passphrase saved' : '')
+                  : savedEntry.hasPassword
+                    ? 'Saved SSH password ready'
+                    : 'Saved SSH profile ready'}
+                {savedEntry.hasSudo ? ' · sudo saved' : ''}
+              </span>
+              <button type="button" onClick={forgetSavedSsh}>
+                Forget saved SSH
+              </button>
+            </div>
+          )}
           <div className="columns">
             <label>
               SSH user
@@ -202,8 +303,16 @@ export function Connection({ gateway, boot, publishing, initial, close, complete
               type="password"
               autoComplete="off"
               name="password"
-              required={method === 'password'}
-              placeholder={method === 'password' ? 'Enter password' : 'Leave blank for an unencrypted key'}
+              required={method === 'password' && !hasMatchingSavedSecret}
+              placeholder={
+                method === 'password'
+                  ? hasMatchingSavedSecret
+                    ? 'Leave blank to use saved password'
+                    : 'Enter password'
+                  : hasMatchingSavedSecret
+                    ? 'Leave blank to use saved passphrase'
+                    : 'Leave blank for an unencrypted key'
+              }
             />
           </label>
           {user !== 'root' && !publishing && (
@@ -213,11 +322,21 @@ export function Connection({ gateway, boot, publishing, initial, close, complete
                 name="sudo"
                 type="password"
                 autoComplete="off"
-                placeholder="Leave blank for passwordless sudo"
+                placeholder={
+                  savedEntry?.hasSudo ? 'Leave blank to use saved sudo password' : 'Leave blank for passwordless sudo'
+                }
               />
             </label>
           )}
-          <small>Passwords and pasted keys are kept in memory for this connection.</small>
+          <label className="check">
+            <input type="checkbox" checked={saveSsh} onChange={(e) => setSaveSsh(e.target.checked)} />
+            Save SSH credentials securely on this PC
+          </label>
+          <small>
+            {saveSsh
+              ? 'Credentials are encrypted with Windows DPAPI after a successful connection.'
+              : 'Passwords and pasted keys are kept in memory for this connection only.'}
+          </small>
           <div className="row">
             <button type="button" onClick={close} disabled={keyBusy}>
               Cancel
@@ -242,7 +361,7 @@ export function Connection({ gateway, boot, publishing, initial, close, complete
                   {gateway
                     ? 'Back up and restart the gateway and media relay on ' + target + '?'
                     : boot
-                      ? 'Back up data and restart the chat service? Active users will briefly disconnect.'
+                      ? 'Back up data and restart the chat service on ' + target + '? Active users will briefly disconnect.'
                       : publishing
                         ? 'Select and publish a signed update on ' + target + '?'
                         : mode === 'attach'

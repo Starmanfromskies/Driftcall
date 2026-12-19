@@ -7,6 +7,8 @@ import { AccessToken } from 'livekit-server-sdk'
 import { customization } from './customization.mjs'
 import { createDiagnostics } from './diagnostics.mjs'
 import { createEntitlements } from './entitlements.mjs'
+import { createPortal } from './portal.mjs'
+import { createCoreTraffic } from './traffic.mjs'
 import { mkdir, statfs, unlink } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 
@@ -136,6 +138,16 @@ export function createStore(config, events) {
   const all = (sql, ...args) => statement(sql).all(...args)
   const run = (sql, ...args) => statement(sql).run(...args)
   const entitlements = createEntitlements({ db, get, all, run, transaction, id, text, requireValue })
+  const portal = createPortal({
+    db,
+    run,
+    get,
+    all,
+    transaction,
+    requireValue,
+    text,
+    onChange: (revision) => events.portalChanged?.(revision),
+  })
   const looks = customization({
     db,
     get,
@@ -148,6 +160,7 @@ export function createStore(config, events) {
     text,
     requireValue,
     entitlements,
+    portal,
   })
   const storage = join(dirname(config.DB), 'attachments')
   function transaction(fn) {
@@ -223,6 +236,7 @@ export function createStore(config, events) {
     events,
     looks,
     entitlements,
+    portal,
     id,
     text,
     random,
@@ -233,9 +247,10 @@ export function createStore(config, events) {
     failures,
     config,
   }
-  const fleet = createFleet(context)
+  const traffic = createCoreTraffic({ db, run, get, all, transaction, config })
+  const fleet = createFleet({ ...context, traffic })
   const diagnostics = createDiagnostics(context)
-  const control = administration({ ...context, fleet, diagnostics })
+  const control = administration({ ...context, fleet, diagnostics, traffic })
   const suspended = (uid) => get('SELECT 1 FROM suspended WHERE userId=?', uid)
   async function login(body, registration, panel = false) {
     const username = text(body.username, 32, 2)
@@ -1027,6 +1042,8 @@ export function createStore(config, events) {
   return {
     fleet,
     entitlements,
+    traffic,
+    portal,
     login,
     authenticate,
     api,
@@ -1048,6 +1065,7 @@ export function createStore(config, events) {
     download,
     send,
     close: () => {
+      traffic.stop()
       fleet.close()
       db.close()
     },

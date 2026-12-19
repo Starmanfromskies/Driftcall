@@ -9,17 +9,23 @@ import { pathToFileURL } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
 import { createStore, RequestError } from './store.mjs'
 import { livekit } from './livekit.mjs'
+import { coreBundleHash, coreVersion } from './version.mjs'
+import { createUpdateSync, resolveReleasePublicKey } from './updateSync.mjs'
 
 const MAX_BODY = 12 * 1024 * 1024
-async function readJson(req, limit) {
+async function readJson(req, limit, onBytes) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
     throw new RequestError('Expected JSON.', 415)
   if (Number(req.headers['content-length']) > limit) throw new RequestError('Request too large.', 413)
   let length = 0
   const parts = []
-  for await (const chunk of req) {
-    if ((length += chunk.length) > limit) throw new RequestError('Request too large.', 413)
-    parts.push(chunk)
+  try {
+    for await (const chunk of req) {
+      if ((length += chunk.length) > limit) throw new RequestError('Request too large.', 413)
+      parts.push(chunk)
+    }
+  } finally {
+    if (length > 0 && typeof onBytes === 'function') onBytes(length)
   }
   try {
     const body = JSON.parse(Buffer.concat(parts).toString())
@@ -28,12 +34,24 @@ async function readJson(req, limit) {
   throw new RequestError('Invalid JSON.')
 }
 
-function json(res, value = {}, status = 200) {
+function json(res, value = {}, status = 200, onSent) {
+  const payload = JSON.stringify(value)
+  if (typeof onSent === 'function') onSent(Buffer.byteLength(payload))
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  res.end(JSON.stringify(value))
+  res.end(payload)
 }
 
-export async function serveUpdate(req, res, folder, name) {
+function etagMatches(ifNoneMatch, etag) {
+  if (typeof ifNoneMatch !== 'string' || !ifNoneMatch.trim()) return false
+  const trimmed = ifNoneMatch.trim()
+  if (trimmed === '*') return true
+  return trimmed
+    .split(',')
+    .map((part) => part.trim().replace(/^W\//i, ''))
+    .includes(etag)
+}
+
+export async function serveUpdate(req, res, folder, name, onBytes) {
   const path = join(folder, name)
   const file = await stat(path).catch(() => null)
   if (!file?.isFile()) throw new RequestError('File not found.', 404)
@@ -57,6 +75,7 @@ export async function serveUpdate(req, res, folder, name) {
   res.writeHead(range ? 206 : 200, { ...headers, 'Content-Length': end - start + 1 })
   if (req.method === 'HEAD' || !file.size) return res.end()
   const stream = createReadStream(path, { start, end })
+  if (typeof onBytes === 'function') stream.on('data', (chunk) => onBytes(chunk.length))
   res.on('close', () => stream.destroy())
   stream.on('error', () => res.destroy()).pipe(res)
 }
@@ -67,13 +86,25 @@ export function start(config) {
   }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })
-  const agents = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })
+  const agents = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024, perMessageDeflate: false })
+  const version = coreVersion()
+  const bundleHash = coreBundleHash()
+  const releasePublicKey = resolveReleasePublicKey(config)
+  let updateSync = null
+  let server = null
+  function sendWs(ws, data) {
+    const payload = typeof data === 'string' ? data : JSON.stringify(data)
+    ws.send(payload)
+    store.traffic.record('chat', 0, Buffer.byteLength(payload), ws.session?.userId ?? null)
+  }
   function broadcast(event, channelId) {
     const data = JSON.stringify(event)
+    const len = Buffer.byteLength(data)
     for (const ws of wss.clients) {
       if (!ws.session || ws.session.expires <= Date.now() || ws.readyState !== WebSocket.OPEN) continue
       if (channelId && !store.access(ws.session.userId, channelId)) continue
       ws.send(data)
+      store.traffic.record('chat', 0, len, ws.session.userId)
     }
   }
   // Every state event makes each client refetch its whole state. The first change
@@ -110,6 +141,7 @@ export function start(config) {
         ...(channelId ? { channelId } : {}),
         soundId: target.soundId,
       })
+      const len = Buffer.byteLength(payload)
       for (const client of wss.clients) {
         if (
           !client.session ||
@@ -121,11 +153,15 @@ export function start(config) {
         if (!store.member(client.session.userId, target.serverId)) continue
         if (store.blocked(client.session.userId, userId)) continue
         client.send(payload)
+        store.traffic.record('chat', 0, len, client.session.userId)
       }
     }
   }
   const store = createStore(config, {
     changed,
+    portalChanged(revision) {
+      broadcast({ type: 'portal', revision })
+    },
     entrance(uid, sid) {
       announceEntrance(uid, sid, undefined, false)
     },
@@ -137,7 +173,7 @@ export function start(config) {
       else rtc.closeRoom(cid)
       for (const ws of wss.clients)
         if (ws.voice?.voiceId === cid && ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'moveCall', channelId: cid, nodeId }))
+          sendWs(ws, { type: 'moveCall', channelId: cid, nodeId })
         }
     },
     inRoom(uid, cid) {
@@ -161,7 +197,7 @@ export function start(config) {
         )
           continue
         if (event.type === 'moveVoice' && client.voice?.voiceId !== event.from) continue
-        client.send(JSON.stringify(event))
+        sendWs(client, event)
         delivered = true
       }
       return delivered
@@ -185,7 +221,7 @@ export function start(config) {
       for (const ws of wss.clients) {
         if (ws.session?.userId === uid && channelIds.includes(ws.voice?.voiceId)) {
           ws.voice = null
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'disconnected' }))
+          if (ws.readyState === WebSocket.OPEN) sendWs(ws, { type: 'disconnected' })
         }
       }
       store.fleet.moderate(uid, channelIds)
@@ -196,9 +232,33 @@ export function start(config) {
       store.fleet.moderate(null, channelIds)
       for (const cid of channelIds) rtc.closeRoom(cid)
     },
+    coreVersion: () => version,
+    coreHash: () => bundleHash,
+    coreSync: () => updateSync?.status() ?? null,
+    releasePublicKey: () => releasePublicKey,
+    port: () => server?.address?.()?.port || Number(config.CORE_PORT || config.PORT || 443),
+    onUpdateOriginChange: () => {
+      updateSync?.syncNow().catch(() => {})
+    },
+    syncUpdatesNow: () => updateSync?.syncNow(true),
   })
+  store.traffic.start()
+  updateSync = createUpdateSync({
+    folder: config.UPDATES,
+    releasePublicKey,
+    getOrigin: () => store.fleet.updateOriginForCore(),
+    serveDisk: serveUpdate,
+    intervalMs: Number(config.UPDATE_SYNC_INTERVAL_MS || 300000),
+    manifestTtlMs: Number(config.UPDATE_MANIFEST_TTL_MS || 60000),
+    onTraffic: (rx, tx) => store.traffic.record('updates', rx, tx, null),
+  })
+  updateSync.start()
   const access = (uid, cid, nid) => store.voiceAccess(uid, cid) && store.fleet.allowed(uid, cid, nid)
-  const rtc = livekit(config, { voiceAccess: (uid, cid) => access(uid, cid, 0) })
+  const rtc = livekit(
+    config,
+    { voiceAccess: (uid, cid) => access(uid, cid, 0) },
+    (rx, tx, uid) => store.traffic.record('media', rx, tx, uid),
+  )
   const attempts = new Map()
   const heartbeat = setInterval(() => {
     const now = Date.now()
@@ -230,16 +290,23 @@ export function start(config) {
     })
     ws.on('message', (raw) => {
       if (ws.readyState !== WebSocket.OPEN) return
+      const rxBytes = Buffer.isBuffer(raw) ? raw.length : Buffer.byteLength(String(raw))
+      if (ws.session) store.traffic.record('chat', rxBytes, 0, ws.session.userId)
       if (ws.session?.expires <= Date.now()) return ws.close(4001)
       let event
       try {
         event = JSON.parse(raw.toString())
       } catch {
+        if (!ws.session) store.traffic.record('chat', rxBytes, 0, null)
         return ws.close(1007)
       }
       if (!ws.session) {
         const candidate = event?.type === 'auth' && store.authenticate(event.token)
-        if (!candidate) return ws.close(4001)
+        if (!candidate) {
+          store.traffic.record('chat', rxBytes, 0, null)
+          return ws.close(4001)
+        }
+        store.traffic.record('chat', rxBytes, 0, candidate.userId)
         let alreadyOnline = false
         for (const other of wss.clients) {
           if (
@@ -255,7 +322,7 @@ export function start(config) {
         ws.voiceActions = event.voiceActions === true
         store.lastSeen(ws.session.userId)
         clearTimeout(timeout)
-        ws.send(JSON.stringify({ type: 'ready' }))
+        sendWs(ws, { type: 'ready' })
         changed()
         if (!alreadyOnline) announceEntrance(ws.session.userId, undefined, undefined, true)
         return
@@ -324,20 +391,27 @@ export function start(config) {
   let cached
   function directory() {
     const { nodes } = store.fleet.directory()
+    const { cores, updateOrigin, trafficPriority } = store.fleet.directoryV2()
     const issued = Math.floor(Date.now() / 86400000) * 86400000
-    const raw = JSON.stringify({ issued, nodes })
-    if (cached?.raw !== raw)
+    const rawV1 = JSON.stringify({ issued, nodes })
+    const rawV2 = JSON.stringify({ issued, cores, nodes, updateOrigin, trafficPriority })
+    const cacheKey = rawV1 + '\n' + rawV2
+    if (cached?.key !== cacheKey)
       cached = {
-        raw,
+        key: cacheKey,
         value: {
           issued,
           nodes,
-          signature: sign('sha256', Buffer.from('lucid-routes-v1\n' + raw), signingKey).toString('base64'),
+          signature: sign('sha256', Buffer.from('lucid-routes-v1\n' + rawV1), signingKey).toString('base64'),
+          cores,
+          updateOrigin,
+          trafficPriority,
+          signatureV2: sign('sha256', Buffer.from('lucid-routes-v2\n' + rawV2), signingKey).toString('base64'),
         },
       }
     return cached.value
   }
-  const server = createServer(
+  server = createServer(
     {
       cert: readFileSync(config.TLS_CERT),
       key: readFileSync(config.TLS_KEY),
@@ -346,19 +420,79 @@ export function start(config) {
     },
     async (req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*')
-      res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type,x-drift-meta')
+      res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type,x-drift-meta,if-none-match')
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD')
       res.setHeader('Cache-Control', 'no-store')
       res.setHeader('X-Content-Type-Options', 'nosniff')
+      let session = null
+      let reqBytes = 0
+      let reqRecorded = false
+      const onTx = (cat, uid = null) =>
+        req.method === 'HEAD' ? null : (tx) => store.traffic.record(cat, 0, tx, uid)
       try {
         const path = req.url.split('?')[0]
         if (req.method === 'OPTIONS') return res.writeHead(204).end()
         if (req.method === 'GET' || req.method === 'HEAD') {
-          if (path === '/health') return json(res, { ok: true })
-          if (path === '/routes') return json(res, directory())
+          if (path === '/health')
+            return json(
+              res,
+              {
+                ok: true,
+                role: 'core',
+                coreVersion: version,
+                coreHash: bundleHash,
+                coreName: store.fleet.coreName(),
+                sync: updateSync.status(),
+                traffic: store.traffic.snapshotSelf(),
+              },
+              200,
+              onTx('chat', null),
+            )
+          if (path === '/routes') return json(res, directory(), 200, onTx('chat', null))
+          if (path === '/portal/manifest') {
+            const manifest = store.portal.manifest()
+            const etag = '"portal-' + manifest.revision + '"'
+            if (etagMatches(req.headers['if-none-match'], etag)) {
+              res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' })
+              return res.end()
+            }
+            const payload = JSON.stringify(manifest)
+            const length = Buffer.byteLength(payload)
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Content-Length': length,
+              ETag: etag,
+              'Cache-Control': 'no-cache',
+            })
+            if (req.method === 'HEAD') return res.end()
+            store.traffic.record('chat', 0, length, null)
+            return res.end(payload)
+          }
+          const portalAsset = /^\/portal\/asset\/([A-Za-z0-9_-]{4,64})$/.exec(path)
+          if (portalAsset) {
+            const asset = store.portal.getAsset(portalAsset[1])
+            if (!asset) throw new RequestError('Asset not found.', 404)
+            const etag = '"' + asset.sha256 + '"'
+            const cacheControl = 'public, max-age=31536000, immutable'
+            const csp = asset.mime === 'image/svg+xml' ? { 'Content-Security-Policy': 'sandbox' } : {}
+            if (etagMatches(req.headers['if-none-match'], etag)) {
+              res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl, ...csp })
+              return res.end()
+            }
+            res.writeHead(200, {
+              'Content-Type': asset.mime,
+              'Content-Length': asset.size,
+              'Cache-Control': cacheControl,
+              ETag: etag,
+              ...csp,
+            })
+            if (req.method === 'HEAD') return res.end()
+            store.traffic.record('files', 0, asset.size, null)
+            return res.end(asset.data)
+          }
           const update =
             /^\/updates\/((?:admin-|linux-)?latest\.json|[A-Za-z0-9._-]+\.(?:exe|AppImage|deb))$/.exec(path)
-          if (update) return await serveUpdate(req, res, config.UPDATES, update[1])
+          if (update) return await updateSync.serve(req, res, update[1])
           if (/^\/rtc(?:\/v1)?(?:\/validate)?$/.test(path)) return rtc.validate(req, res)
         }
         const action = /^\/api\/([a-zA-Z]+)$/.exec(path)?.[1]
@@ -372,13 +506,22 @@ export function start(config) {
           }
           if (++record.count > 30)
             throw new RequestError('Too many login attempts. Try again in one minute.', 429)
+          const loginBody = await readJson(req, 16384, (n) => {
+            reqBytes = n
+          })
+          if (reqBytes > 0) {
+            store.traffic.record('chat', reqBytes, 0, null)
+            reqRecorded = true
+          }
           return json(
             res,
-            await store.login(await readJson(req, 16384), action === 'register', action === 'adminLogin'),
+            await store.login(loginBody, action === 'register', action === 'adminLogin'),
+            200,
+            onTx('chat', null),
           )
         }
         const bearer = /^Bearer (\S+)$/i.exec(req.headers.authorization)?.[1]
-        const session = store.authenticate(bearer)
+        session = store.authenticate(bearer)
         if (!session) throw new RequestError('Please sign in again.', 401)
         if (action === 'upload') {
           const size = Number(req.headers['content-length'])
@@ -398,7 +541,11 @@ export function start(config) {
           let result
           try {
             const out = createWriteStream(path, { flags: 'wx', mode: 0o600 })
-            await pipeline(req, out)
+            try {
+              await pipeline(req, out)
+            } finally {
+              if (out.bytesWritten > 0) store.traffic.record('files', out.bytesWritten, 0, session.userId)
+            }
             if (out.bytesWritten !== size) throw new RequestError('Upload incomplete.')
             if (!store.authenticate(bearer)) throw new RequestError('Please sign in again.', 401)
             result = store.send(
@@ -417,31 +564,66 @@ export function start(config) {
           } finally {
             release()
           }
-          return json(res, result)
+          return json(res, result, 200, onTx('files', session.userId))
         }
         const body = await readJson(
           req,
-          action === 'send' || action === 'uploadPicture'
+          action === 'send' || action === 'uploadPicture' || action === 'admin'
             ? MAX_BODY
             : action === 'diagReport'
               ? 131072
               : 65536,
+          (n) => {
+            reqBytes = n
+          },
         )
+        const category =
+          action === 'uploadPicture' ||
+          action === 'file' ||
+          action === 'picture' ||
+          action === 'download' ||
+          (action === 'send' && body.file) ||
+          (action === 'admin' && body.op === 'portalAssetUpload')
+            ? 'files'
+            : 'chat'
+        if (reqBytes > 0) {
+          store.traffic.record(category, reqBytes, 0, session.userId)
+          reqRecorded = true
+        }
         // A slow upload can finish after the sender has signed out.
         if (!store.authenticate(bearer)) throw new RequestError('Please sign in again.', 401)
         if (action === 'download') {
           const file = store.download(session.userId, body.messageId)
           res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.size })
-          await pipeline(createReadStream(file.path), res)
+          let sentBytes = 0
+          const stream = createReadStream(file.path)
+          stream.on('data', (chunk) => {
+            sentBytes += chunk.length
+          })
+          try {
+            await pipeline(stream, res)
+          } finally {
+            if (sentBytes > 0) store.traffic.record('files', 0, sentBytes, session.userId)
+          }
           return
         }
-        return json(res, await store.api(session, action, body, relay.node(req.socket)))
+        return json(
+          res,
+          await store.api(session, action, body, relay.node(req.socket)),
+          200,
+          onTx(category, session.userId),
+        )
       } catch (error) {
+        if (reqBytes > 0 && !reqRecorded) {
+          store.traffic.record('chat', reqBytes, 0, session?.userId ?? null)
+          reqRecorded = true
+        }
         if (res.headersSent) return res.destroy()
-        if (error instanceof RequestError) json(res, { error: error.message }, error.status)
+        if (error instanceof RequestError)
+          json(res, { error: error.message }, error.status, onTx('chat', session?.userId ?? null))
         else {
           console.error('Request failed.', error.code || error.name)
-          json(res, { error: 'Server error. Try again.' }, 500)
+          json(res, { error: 'Server error. Try again.' }, 500, onTx('chat', session?.userId ?? null))
         }
       }
     },
@@ -462,7 +644,19 @@ export function start(config) {
     else if (/^\/rtc(?:\/v1)?$/.test(path)) rtc.upgrade(req, socket, head).catch(() => socket.destroy())
     else socket.destroy()
   })
+  const origClose = server.close.bind(server)
+  server.close = (cb) => {
+    updateSync?.stop()
+    store.traffic?.stop()
+    for (const ws of wss.clients) ws.terminate()
+    for (const ws of agents.clients) ws.terminate()
+    server.closeAllConnections?.()
+    return origClose(cb)
+  }
   server.on('close', () => {
+    updateSync?.stop()
+    store.traffic?.stop()
+    for (const ws of wss.clients) ws.terminate()
     for (const ws of agents.clients) ws.terminate()
     clearInterval(heartbeat)
     clearTimeout(stateTimer)

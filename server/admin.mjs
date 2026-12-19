@@ -13,6 +13,8 @@ export function administration({
   fleet,
   diagnostics,
   entitlements,
+  portal,
+  traffic,
   id,
   text,
   random,
@@ -39,6 +41,41 @@ export function administration({
       'Sign in with the current Lucid owner account.',
       403,
     )
+  }
+  function buildServerList(fleetReport = fleet.report()) {
+    const list = []
+    for (const c of fleetReport.cores || []) {
+      list.push({
+        kind: 'core',
+        id: c.id,
+        name: c.name || (c.id === 0 ? 'Core' : `Core #${c.id}`),
+        host: c.host || '',
+        region: c.region || '',
+        online: !!c.online,
+        primary: !!c.primary || c.id === 0,
+      })
+    }
+    for (const n of fleetReport.nodes || []) {
+      if (n.id === 0) continue
+      list.push({
+        kind: 'node',
+        id: n.id,
+        name: n.name || `Node #${n.id}`,
+        host: n.host || '',
+        region: n.region || '',
+        online: !!n.online,
+        primary: false,
+      })
+    }
+    return list
+  }
+  function enrichTrafficUsers(rep) {
+    if (!rep || !Array.isArray(rep.users)) return rep
+    for (const u of rep.users) {
+      const role = entitlements ? entitlements.userRole(u.userId) : null
+      u.roleId = role?.id ?? 'user'
+    }
+    return rep
   }
   function dashboard() {
     const users = all(
@@ -75,11 +112,31 @@ export function administration({
       s.channels = all('SELECT id,name,type FROM channels WHERE serverId=?', s.id)
       s.nodeId = fleet.route(s.id)
     }
+    const fleetReport = fleet.report()
+    let trafficSummary = null
+    if (traffic) {
+      const serverList = buildServerList(fleetReport)
+      const todayRep = traffic.report({ range: 'today', servers: serverList })
+      const allRep = traffic.report({ range: 'all', servers: serverList })
+      trafficSummary = {
+        today: todayRep.totals,
+        lifetime: allRep.totals,
+        generatedAt: allRep.generatedAt,
+      }
+    }
     return {
       users,
       owner: owner(),
       servers,
-      nodes: fleet.report(),
+      nodes: fleetReport.nodes,
+      cores: fleetReport.cores,
+      updateOrigin: fleetReport.updateOrigin,
+      trafficPriority: fleetReport.trafficPriority,
+      trafficSummary,
+      coreVersion: events.coreVersion?.() || '',
+      coreHash: events.coreHash?.() || '',
+      coreName: fleet.coreName(),
+      coreSync: events.coreSync?.() ?? null,
       roles: entitlements ? entitlements.listRoles() : [],
       diagnostics: diagnostics ? diagnostics.list(40) : [],
       log: all('SELECT * FROM admin_log ORDER BY id DESC LIMIT 100'),
@@ -100,6 +157,21 @@ export function administration({
     guard(session)
     const op = b.op
     if (op === 'dashboard') return dashboard()
+    if (op === 'probeCores') {
+      await fleet.probeCores()
+      return { cores: fleet.report().cores }
+    }
+    if (op === 'syncUpdatesNow') {
+      const sync = await fleet.manage('syncUpdatesNow', b)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        'Sync updates',
+      )
+      return { sync: sync || events.coreSync?.() || null }
+    }
     if (op === 'diagnosticsList') return { reports: diagnostics ? diagnostics.list(b.limit) : [] }
     if (op === 'diagnosticsGet') {
       check(diagnostics, 'Diagnostics unavailable.', 501)
@@ -117,6 +189,156 @@ export function administration({
       )
       return {}
     }
+    if (op === 'traffic') {
+      check(traffic, 'Traffic accounting unavailable.', 501)
+      const range = ['today', '7d', 'month', '30d', 'all'].includes(b.range) ? b.range : 'all'
+      return enrichTrafficUsers(traffic.report({ range, servers: buildServerList() }))
+    }
+    if (op === 'trafficReset') {
+      check(traffic, 'Traffic accounting unavailable.', 501)
+      const kind = b.kind || 'all'
+      check(kind === 'all' || kind === 'core' || kind === 'node', 'Invalid reset scope.')
+      let targetId = null
+      if (kind !== 'all') {
+        check(b.id != null && b.id !== '', 'Invalid server ID.')
+        targetId = Number(b.id)
+        check(Number.isSafeInteger(targetId) && targetId >= 0, 'Invalid server ID.')
+      }
+      traffic.reset({ kind, id: targetId })
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        kind === 'all' ? 'All traffic' : `${kind}:${targetId}`,
+      )
+      const range = ['today', '7d', 'month', '30d', 'all'].includes(b.range) ? b.range : 'all'
+      return enrichTrafficUsers(traffic.report({ range, servers: buildServerList() }))
+    }
+    if (op === 'portalGet') {
+      check(portal, 'Portal unavailable.', 501)
+      return portal.adminState()
+    }
+    if (op === 'portalLaunchSettings') {
+      check(portal, 'Portal unavailable.', 501)
+      const saved = portal.setLaunchSettings(b)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `${saved.mode} · ${saved.intervalMs}ms`,
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalPhraseSave') {
+      check(portal, 'Portal unavailable.', 501)
+      const saved = portal.savePhrase(b)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `Phrase ${saved.id}`,
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalPhraseDelete') {
+      check(portal, 'Portal unavailable.', 501)
+      portal.deletePhrase(b.id)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `Phrase ${b.id}`,
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalPhraseReorder') {
+      check(portal, 'Portal unavailable.', 501)
+      portal.reorderPhrases(b.order)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `Phrases (${Array.isArray(b.order) ? b.order.length : 0})`,
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalPhraseResetDefaults') {
+      check(portal, 'Portal unavailable.', 501)
+      portal.resetDefaultPhrases(b)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        b.replaceAll ? 'Reset all phrases' : 'Restore default phrases',
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalItemSave') {
+      check(portal, 'Portal unavailable.', 501)
+      const saved = portal.saveItem(b)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `${saved.section}:${saved.id}`,
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalItemDelete') {
+      check(portal, 'Portal unavailable.', 501)
+      portal.deleteItem(b.id)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `Item ${b.id}`,
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalItemToggleNew') {
+      check(portal, 'Portal unavailable.', 501)
+      portal.toggleItemNew(b.id, b.isNew, b.newUntil)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `Item ${b.id} (${b.isNew ? 'NEW' : 'clear'})`,
+      )
+      return portal.adminState()
+    }
+    if (op === 'portalAssetUpload') {
+      check(portal, 'Portal unavailable.', 501)
+      const asset = portal.uploadAsset(b)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `Asset ${asset.id}`,
+      )
+      return asset
+    }
+    if (op === 'portalAssetDelete') {
+      check(portal, 'Portal unavailable.', 501)
+      portal.deleteAsset(b.id)
+      run(
+        'INSERT INTO admin_log(at,actor,operation,target) VALUES(?,?,?,?)',
+        Date.now(),
+        session.userId,
+        op,
+        `Asset ${b.id}`,
+      )
+      return portal.adminState()
+    }
     const sid = b.serverId,
       uid = b.userId
     const server =
@@ -125,8 +347,26 @@ export function administration({
     if (sid != null) check(server, 'Community not found.')
     if (uid != null) check(user, 'Account not found.')
     let extraTarget = ''
-    if (['nodeAdd', 'nodeToggle', 'nodeRemove', 'nodeRename', 'updates'].includes(op)) {
+    if (
+      [
+        'nodeAdd',
+        'nodeToggle',
+        'nodeRemove',
+        'nodeRename',
+        'updates',
+        'coreAdd',
+        'coreRename',
+        'coreUpdate',
+        'coreToggle',
+        'coreRemove',
+        'setUpdateOrigin',
+        'setServerMeta',
+      ].includes(op)
+    ) {
       fleet.manage(op, b)
+      if (op === 'coreAdd' && b.host) extraTarget = 'Core ' + b.host
+      else if (op === 'setUpdateOrigin') extraTarget = 'Origin ' + b.kind + ' ' + b.id
+      else if (op === 'setServerMeta') extraTarget = 'Meta ' + b.kind + ' ' + b.id
     } else if (op === 'roleCreate') {
       const created = entitlements.createRole(b)
       extraTarget = 'Role ' + created.name
@@ -268,6 +508,7 @@ export function administration({
       uid && 'User ' + uid,
       sid && 'Community ' + sid,
       b.nodeId != null && 'Node ' + b.nodeId,
+      b.coreId != null && 'Core ' + b.coreId,
       op === 'nodeAdd' && b.host,
       op === 'create' && b.username,
       extraTarget,

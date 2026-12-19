@@ -51,6 +51,7 @@ import { RoleBadge } from './RoleBadge'
 import { useFeature } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
 import { ChatMenu, type ChatMenuAnchor } from './ChatMenu'
+import { useLongPress, useMobileWeb } from './useMobileWeb'
 import './chat.css'
 
 const inlineLimit = 8 * 1024 ** 2
@@ -128,9 +129,11 @@ function EmojiPicker({
     const place = () => {
       const box = tools.getBoundingClientRect()
       const below = box.bottom + 5
-      const top = below + node.offsetHeight < innerHeight ? below : box.top - node.offsetHeight - 5
-      node.style.left = Math.max(6, box.right - node.offsetWidth) + 'px'
-      node.style.top = Math.max(6, top) + 'px'
+      const rawTop = below + node.offsetHeight < innerHeight ? below : box.top - node.offsetHeight - 5
+      const maxLeft = Math.max(8, innerWidth - node.offsetWidth - 8)
+      const maxTop = Math.max(8, innerHeight - node.offsetHeight - 8)
+      node.style.left = Math.min(maxLeft, Math.max(8, box.right - node.offsetWidth)) + 'px'
+      node.style.top = Math.min(maxTop, Math.max(8, rawTop)) + 'px'
     }
     place()
     window.addEventListener('scroll', place, true)
@@ -919,6 +922,7 @@ function Conversation(props: Props) {
   const tenorState = useFeature('chat.tenor')
   const expressionsState = useFeature('chat.expressions')
   const largeFilesState = useFeature('chat.largeFiles')
+  const isMobileWeb = useMobileWeb()
   const isDM = channel.type === 'dm'
   const canSend = !props.blocked && !sending && !!(text.trim() || file)
   const startReply = useCallback(
@@ -1085,21 +1089,10 @@ function Conversation(props: Props) {
     setRowCommand({ messageId, action, emoji, seq: ++commandSeq.current })
   }
 
-  function handleContextMenu(ev: React.MouseEvent | React.KeyboardEvent) {
-    const target = ev.target as Element | null
+  function openContextAt(target: Element | null, x: number, y: number, keyboard = false) {
     if (!target) return
     if (target.closest('[data-member-id]')) return
-    if (target.closest('.chat-menu')) {
-      ev.preventDefault()
-      return
-    }
-    ev.preventDefault()
-    ev.stopPropagation()
-    const keyboard = !('clientX' in ev) || (ev.clientX === 0 && ev.clientY === 0)
-    const rect = target.getBoundingClientRect()
-    const x = keyboard ? rect.left + Math.min(rect.width / 2, 160) : ev.clientX
-    const y = keyboard ? rect.top + Math.min(rect.height / 2, 32) : ev.clientY
-
+    if (target.closest('.chat-menu')) return
     if (input.current && (target === input.current || input.current.contains(target))) {
       const node = input.current
       setContextMenu({
@@ -1112,7 +1105,6 @@ function Conversation(props: Props) {
       })
       return
     }
-
     const rowEl = target.closest<HTMLElement>('[data-message-id]')
     if (rowEl) {
       const msgId = Number(rowEl.dataset.messageId)
@@ -1136,7 +1128,6 @@ function Conversation(props: Props) {
         return
       }
     }
-
     setContextMenu({
       kind: 'chat',
       x,
@@ -1145,6 +1136,30 @@ function Conversation(props: Props) {
       selectedText: window.getSelection()?.toString() || '',
     })
   }
+
+  function handleContextMenu(ev: React.MouseEvent | React.KeyboardEvent) {
+    const target = ev.target as Element | null
+    if (!target) return
+    if (target.closest('[data-member-id]')) return
+    if (target.closest('.chat-menu')) {
+      ev.preventDefault()
+      return
+    }
+    ev.preventDefault()
+    ev.stopPropagation()
+    const keyboard = !('clientX' in ev) || (ev.clientX === 0 && ev.clientY === 0)
+    const rect = target.getBoundingClientRect()
+    const x = keyboard ? rect.left + Math.min(rect.width / 2, 160) : ev.clientX
+    const y = keyboard ? rect.top + Math.min(rect.height / 2, 32) : ev.clientY
+    openContextAt(target, x, y, keyboard)
+  }
+
+  const chatLongPress = useLongPress(({ target, clientX, clientY }) => {
+    if (!(target instanceof Element)) return
+    if (target.closest('[data-message-id]')) {
+      openContextAt(target, clientX, clientY, false)
+    }
+  }, isMobileWeb)
 
   function cutInput() {
     const node = input.current
@@ -1196,6 +1211,7 @@ function Conversation(props: Props) {
       onKeyDown={(ev) => {
         if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) handleContextMenu(ev)
       }}
+      {...chatLongPress}
       onDragOver={(ev) => {
         if (ev.dataTransfer.types.includes('Files')) {
           ev.preventDefault()

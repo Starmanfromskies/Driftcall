@@ -23,6 +23,7 @@ import '@fontsource-variable/rubik/index.css'
 import './app.css'
 import './settings.css'
 import './pwaMobile.css'
+import './cosmetics/portal.css'
 import {
   dismissInstallBanner,
   getBrowserPwaState,
@@ -45,8 +46,48 @@ import {
 } from './updates'
 import Workspace from './Workspace'
 import { Launch, useLaunchReady } from './Launch'
+import { refreshPortal } from './portal'
 const bridge = window.drift
+const isWebPlatform = isWeb || bridge?.platform === 'web'
 diagnostics.setUploader((report) => api('diagReport', report))
+
+const seenIncidentIds = new Set<string>()
+function ingestIncident(raw: StartupIncident) {
+  if (!raw || typeof raw !== 'object' || typeof raw.kind !== 'string') return
+  const key = raw.id || `${raw.kind}:${raw.at ?? ''}:${raw.stage ?? ''}:${raw.reason ?? ''}`
+  if (seenIncidentIds.has(key)) return
+  seenIncidentIds.add(key)
+  diagnostics.recordIncident(raw)
+  window.dispatchEvent(new Event('lucid-diag-incident'))
+}
+if (!bridge?.waitForScreen) {
+  window.addEventListener('error', (event) => {
+    const message = event.error instanceof Error ? event.error.message : event.message || 'Uncaught error'
+    if (/ResizeObserver loop/i.test(String(message))) return
+    const incident: StartupIncident = {
+      id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'render_error',
+      reason: 'Uncaught error',
+      message: String(message).slice(0, 240),
+      at: Date.now(),
+    }
+    bridge?.reportIncident?.(incident)
+    ingestIncident(incident)
+  })
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason
+    const message = reason instanceof Error ? reason.message : String(reason || 'Unhandled promise rejection')
+    const incident: StartupIncident = {
+      id: `rej-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'render_error',
+      reason: 'Unhandled promise rejection',
+      message: message.slice(0, 240),
+      at: Date.now(),
+    }
+    bridge?.reportIncident?.(incident)
+    ingestIncident(incident)
+  })
+}
 function Art() {
   return (
     <section className="art">
@@ -222,7 +263,7 @@ function TitleUpdate() {
         <Download size={14} />
         {progress >= 0
           ? progress + '%'
-          : isWeb
+          : isWebPlatform
             ? 'Reload for ' + available.version
             : 'Install ' + available.version + ' & restart · ' + megabytes(available.size)}
       </button>
@@ -243,10 +284,10 @@ function TitleUpdate() {
             }}
           >
             <b id="update-confirm-title">
-              {isWeb ? 'Load' : 'Install'} {available.version} now?
+              {isWebPlatform ? 'Load' : 'Install'} {available.version} now?
             </b>
             <p id="update-confirm-text">
-              {(isWeb ? 'Lucid reloads this page' : 'Lucid restarts') +
+              {(isWebPlatform ? 'Lucid reloads this page' : 'Lucid restarts') +
                 (inCall ? ' to finish the update, which ends your current call.' : ' to finish the update.')}
             </p>
             <div>
@@ -261,7 +302,7 @@ function TitleUpdate() {
                   void installUpdate()
                 }}
               >
-                {isWeb
+                {isWebPlatform
                   ? inCall
                     ? 'End call and reload'
                     : 'Reload now'
@@ -387,6 +428,7 @@ export function App() {
     void bridge.session('')
   }
   useEffect(() => {
+    void refreshPortal()
     bridge.init().then(
       (info) => {
         setInvite(info.invite)
@@ -395,10 +437,24 @@ export function App() {
         setVersion(info.version)
         setAppVersion(info.version)
         diagnostics.setVersion(info.version)
+        void bridge
+          .gpuInfo?.()
+          .then((gpu) => {
+            if (gpu) diagnostics.setGpu(gpu)
+          })
+          .catch(() => {})
+        void bridge
+          .startupIncidents?.()
+          .then((list) => {
+            if (Array.isArray(list)) list.forEach(ingestIncident)
+          })
+          .catch(() => {})
         void checkForUpdates(false)
+        void refreshPortal(true)
       },
       () => setInitFailed(true),
     )
+    const stopIncidents = bridge.onIncident?.(ingestIncident)
     if (typeof bridge.appSettings === 'function')
       bridge.appSettings().then(
         (settings) => setCloseToTray(settings.closeToTray !== false),
@@ -410,6 +466,7 @@ export function App() {
     window.addEventListener('drift-app-settings', tray)
     return () => {
       stop()
+      stopIncidents?.()
       window.removeEventListener('session-expired', clear)
       window.removeEventListener('drift-app-settings', tray)
     }
@@ -424,7 +481,7 @@ export function App() {
         <RouteStatus />
         <TitleUpdate />
         {/* A browser tab keeps its own window controls. */}
-        {(isWeb ? [] : ['min', 'max', 'close']).map((a, i) => (
+        {(isWebPlatform ? [] : ['min', 'max', 'close']).map((a, i) => (
           <button
             key={a}
             title={['Minimize', 'Maximize', closeToTray ? 'Hide in system tray' : 'Close Lucid'][i]}
@@ -434,7 +491,7 @@ export function App() {
           </button>
         ))}
       </header>
-      {isWeb && <PwaInstallBanner />}
+      {isWebPlatform && <PwaInstallBanner />}
       {initFailed && (
         <div className="loading">
           Could not open Lucid.
@@ -465,6 +522,19 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
   static getDerivedStateFromError() {
     return { failed: true }
   }
+  componentDidCatch(error: Error) {
+    // Never trap the hidden main window behind a frozen splash on a render crash.
+    bridge?.signalReady?.()
+    const incident: StartupIncident = {
+      id: `boundary-${Date.now()}`,
+      kind: 'render_error',
+      reason: 'React ErrorBoundary',
+      message: (error?.message || String(error || 'Render error')).slice(0, 240),
+      at: Date.now(),
+    }
+    bridge?.reportIncident?.(incident)
+    ingestIncident(incident)
+  }
   render() {
     if (!this.state.failed) return this.props.children
     return (
@@ -473,6 +543,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
         <button className="primary" onClick={() => location.reload()}>
           Reload
         </button>
+        {!isWebPlatform && bridge?.recoverLaunch && (
+          <button onClick={() => void bridge.recoverLaunch?.('clear-cache')}>Clear cache &amp; reload</button>
+        )}
       </div>
     )
   }

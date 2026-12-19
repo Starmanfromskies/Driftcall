@@ -18,6 +18,41 @@ import {
 } from './sounds'
 import { builtinSounds } from './soundLibrary'
 import { playBuiltinSound, stopPreviewSound } from './soundPlayer'
+import {
+  isPortalItemNew,
+  isSafePortalAssetUrl,
+  usePortal,
+  usePortalAsset,
+  type PortalItem,
+} from './portal'
+
+function PortalCameraBgOption({
+  item,
+  active,
+  disabled,
+  onSelect,
+}: {
+  item: PortalItem
+  active: boolean
+  disabled: boolean
+  onSelect: () => void
+}) {
+  const blobUrl = usePortalAsset(item.assetUrl)
+  return (
+    <button
+      type="button"
+      className="vc-portal-bg-btn"
+      aria-pressed={active}
+      disabled={disabled}
+      title={item.label}
+      onClick={onSelect}
+    >
+      {isPortalItemNew(item) && <span className="portal-new-badge">NEW</span>}
+      <div className="vc-portal-bg-thumb">{blobUrl && <img src={blobUrl} alt={item.label} />}</div>
+      <span className="vc-portal-bg-label">{item.label}</span>
+    </button>
+  )
+}
 
 const formFields = [
   'input',
@@ -93,6 +128,8 @@ export function VoiceSettingsForm({
     },
     [],
   )
+  const portal = usePortal()
+  const portalCameraBgs = (portal?.cameraBackgrounds ?? []).filter((item) => isSafePortalAssetUrl(item.assetUrl))
   const noiseAiState = useFeature('audio.noiseAi')
   const noiseDfn3State = useFeature('audio.noiseDfn3')
   const enhanceState = useFeature('audio.listeningEnhancement')
@@ -376,44 +413,79 @@ export function VoiceSettingsForm({
       />
     </>
   )
+  const isPortalBg = prefs.background.startsWith('portal:')
+  const activePortalBg = isPortalBg
+    ? portalCameraBgs.find(
+        (item) =>
+          prefs.background === 'portal:' + item.assetUrl || prefs.background === 'portal:' + item.id,
+      )
+    : undefined
   const video = (
-    <div className="vc-device-grid">
-      {menu('camera', 'videoinput', 'Camera')}
-      <FeatureGuard state={cameraBgState} label="Camera blur and virtual backgrounds">
-        <label>
-          Camera background
-          <div className="vc-camera-options">
-            <select
-              aria-label="Camera background"
-              disabled={cameraBgState !== 'enabled'}
-              value={
-                cameraBgState === 'enabled' && prefs.background
-                  ? prefs.background === 'blur'
-                    ? 'blur'
-                    : 'picture'
-                  : ''
-              }
-              onChange={(e) => {
-                if (e.target.value === 'picture' && !image) imagePicker.current?.click()
-                else setPrefs({ ...prefs, background: e.target.value === 'picture' ? image : e.target.value })
-              }}
-            >
-              <option value="">None</option>
-              <option value="blur">Blur</option>
-              <option value="picture">{image ? 'My image' : 'Choose image…'}</option>
-            </select>
-            <button
-              title="Choose background image"
-              type="button"
-              disabled={pending || cameraBgState !== 'enabled'}
-              onClick={() => imagePicker.current?.click()}
-            >
-              {image ? <img alt="Custom background" src={image} /> : <MonitorUp />}
-            </button>
+    <>
+      <div className="vc-device-grid">
+        {menu('camera', 'videoinput', 'Camera')}
+        <FeatureGuard state={cameraBgState} label="Camera blur and virtual backgrounds">
+          <label>
+            Camera background
+            <div className="vc-camera-options">
+              <select
+                aria-label="Camera background"
+                disabled={cameraBgState !== 'enabled'}
+                value={
+                  cameraBgState === 'enabled' && prefs.background
+                    ? prefs.background === 'blur'
+                      ? 'blur'
+                      : isPortalBg
+                        ? 'portal'
+                        : 'picture'
+                    : ''
+                }
+                onChange={(e) => {
+                  if (e.target.value === 'picture' && !image) imagePicker.current?.click()
+                  else if (e.target.value === 'portal') return
+                  else setPrefs({ ...prefs, background: e.target.value === 'picture' ? image : e.target.value })
+                }}
+              >
+                <option value="">None</option>
+                <option value="blur">Blur</option>
+                <option value="picture">{image ? 'My image' : 'Choose image…'}</option>
+                {isPortalBg && (
+                  <option value="portal">{activePortalBg ? activePortalBg.label : 'Curated background'}</option>
+                )}
+              </select>
+              <button
+                title="Choose background image"
+                type="button"
+                disabled={pending || cameraBgState !== 'enabled'}
+                onClick={() => imagePicker.current?.click()}
+              >
+                {image ? <img alt="Custom background" src={image} /> : <MonitorUp />}
+              </button>
+            </div>
+          </label>
+        </FeatureGuard>
+      </div>
+      {cameraBgState === 'enabled' && portalCameraBgs.length > 0 && (
+        <div className="vc-portal-bgs">
+          <span className="vc-portal-bgs-title">Curated backgrounds</span>
+          <div className="vc-portal-bg-grid" role="group" aria-label="Curated camera backgrounds">
+            {portalCameraBgs.map((item) => {
+              const bgVal = 'portal:' + item.assetUrl!
+              const active = prefs.background === bgVal || prefs.background === 'portal:' + item.id
+              return (
+                <PortalCameraBgOption
+                  key={item.id}
+                  item={item}
+                  active={active}
+                  disabled={pending}
+                  onSelect={() => setPrefs({ ...prefs, background: bgVal })}
+                />
+              )
+            })}
           </div>
-        </label>
-      </FeatureGuard>
-    </div>
+        </div>
+      )}
+    </>
   )
   const picker = (
     <input

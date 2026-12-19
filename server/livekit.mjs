@@ -3,7 +3,7 @@ import { RoomServiceClient, TokenVerifier } from 'livekit-server-sdk'
 
 // LiveKit accepts signaling on a private HTTP port. Forward only signaling,
 // never the server administration routes or arbitrary request headers.
-export function livekit(config, store) {
+export function livekit(config, store, onTraffic) {
   const port = Number(config.LK_PORT || 7880)
   const verify = new TokenVerifier(config.LK_KEY, config.LK_SECRET)
   const rooms = new RoomServiceClient(`http://127.0.0.1:${port}`, config.LK_KEY, config.LK_SECRET)
@@ -20,6 +20,7 @@ export function livekit(config, store) {
     const upstream = upstreamRequest(params(req), (response) => {
       res.writeHead(response.statusCode, { 'Content-Type': response.headers['content-type'] || 'text/plain' })
       response.pipe(res)
+      if (onTraffic) response.on('data', (c) => onTraffic(0, c.length, null))
     })
     upstream.setTimeout(10000, () => upstream.destroy())
     upstream.on('error', () => {
@@ -32,14 +33,17 @@ export function livekit(config, store) {
   async function upgrade(req, client, head) {
     // Re-check membership on reconnection, including after a kick, a deleted
     // channel or a block between the two people in a direct call.
+    let uid = null
     try {
       const params = new URL(req.url, 'https://localhost').searchParams
       const token = params.get('access_token')
       if (!token || params.getAll('access_token').length !== 1) throw Error()
       const claims = await verify.verify(token)
       const channelId = Number(/^channel-(\d+)$/.exec(claims.video?.room)?.[1])
-      if (!claims.video?.roomJoin || !channelId || !(await store.voiceAccess(Number(claims.sub), channelId)))
+      const parsedUid = Number(claims.sub)
+      if (!claims.video?.roomJoin || !channelId || !(await store.voiceAccess(parsedUid, channelId)))
         throw Error()
+      if (Number.isSafeInteger(parsedUid) && parsedUid > 0) uid = parsedUid
     } catch {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
@@ -64,9 +68,19 @@ export function livekit(config, store) {
         .map(([k, v]) => `${k}: ${v}`)
         .join('\r\n')
       client.write(`HTTP/1.1 101 Switching Protocols\r\n${headers}\r\n\r\n`)
-      if (peerHead.length) client.write(peerHead)
-      if (head.length) peer.write(head)
+      if (peerHead.length) {
+        client.write(peerHead)
+        onTraffic?.(0, peerHead.length, uid)
+      }
+      if (head.length) {
+        peer.write(head)
+        onTraffic?.(head.length, 0, uid)
+      }
       peer.pipe(client).pipe(peer)
+      if (onTraffic) {
+        client.on('data', (d) => onTraffic(d.length, 0, uid))
+        peer.on('data', (d) => onTraffic(0, d.length, uid))
+      }
     })
     upstream.end()
   }

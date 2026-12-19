@@ -17,15 +17,51 @@ test('host validation and generated Bash syntax for every mode', () => {
   for (const mode of ['install', 'upgrade', 'attach', 'gateway']) {
     const input = remote.script(root, 'voice.example.org', '127.0.0.1', mode)
     execFileSync(existsSync(git) ? git : 'bash', ['-n'], { input })
+    if (mode !== 'attach') {
+      assert.match(input, /> server\/portal\.mjs/)
+      assert.match(input, /> server\/traffic\.mjs/)
+      assert.match(input, /> server\/updateSync\.mjs/)
+      assert.match(input, /> server\/version\.mjs/)
+      assert.match(input, /> server\/package\.json/)
+      assert.match(input, /> server\/node\.mjs/)
+      assert.match(input, /node"? --check/)
+      assert.match(input, /IPAccounting=yes/)
+    }
+    if (mode === 'upgrade') {
+      assert.match(input, /SKIP_PRIMARY_PIN=1/)
+      assert.match(input, /install -o root -g root -m 0644 server\/\*\.mjs server\/package\.json \/opt\/driftcall\/server\//)
+      assert.match(input, /drift-media\.service\.d\/traffic\.conf/)
+      assert.match(input, /systemctl set-property drift-media\.service IPAccounting=yes/)
+    }
+    if (mode === 'gateway') {
+      assert.match(input, /install -m 0644 server\/\*\.mjs server\/package\.json "\$base\/server\/"/)
+      assert.match(input, /StateDirectory=lucid-media lucid-media\/updates/)
+      assert.match(input, /TRAFFIC_STATE_FILE=\/var\/lib\/lucid-media\/traffic-state\.json/)
+      assert.match(input, /lucid-livekit\.service\.d\/traffic\.conf/)
+      assert.match(input, /systemctl set-property lucid-livekit\.service IPAccounting=yes/)
+    }
     if (mode === 'install') {
       assert.match(input, /python3 ports.py/)
       assert.doesNotMatch(input, /bash prepare.sh|ufw |killall |systemctl restart /)
       assert.match(input, /Restart=always/)
       assert.match(input, /OnUnitActiveSec=60/)
       assert.match(input, /DynamicUser=yes/)
+      assert.match(input, /StateDirectory=lucid-media lucid-media\/updates/)
+      assert.match(input, /CORE_FALLBACKS_FILE=\/var\/lib\/lucid-media\/core-fallbacks\.json/)
+      assert.match(input, /TRAFFIC_STATE_FILE=\/var\/lib\/lucid-media\/traffic-state\.json/)
       assert.match(input, /URI:https:/)
     }
   }
+  const primaryUpgrade = remote.script(root, '127.0.0.1', '127.0.0.1', 'upgrade')
+  execFileSync(existsSync(git) ? git : 'bash', ['-n'], { input: primaryUpgrade })
+  assert.doesNotMatch(primaryUpgrade, /export SKIP_PRIMARY_PIN=1/)
+  const fp = Array(32).fill('AB').join(':')
+  const secondaryUpgrade = remote.script(root, 'eu-core.example.org', '127.0.0.1', 'upgrade', 22, {
+    targetCertSha256: fp.toLowerCase(),
+  })
+  execFileSync(existsSync(git) ? git : 'bash', ['-n'], { input: secondaryUpgrade })
+  assert.match(secondaryUpgrade, /export SKIP_PRIMARY_PIN=1/)
+  assert.match(secondaryUpgrade, new RegExp("export TARGET_CORE_CERT_SHA256='" + fp + "'"))
 })
 test('stage logs keep credentials private, decode chunk boundaries and explain failures', () => {
   const rows = [],

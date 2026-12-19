@@ -10,6 +10,8 @@ const MAX_REPORTS_PER_HOUR = 12
 const BURST_WINDOW_MS = 60 * 1000
 const MAX_REPORTS_PER_MIN = 3
 const VALID_SEVERITIES = new Set(['healthy', 'warning', 'critical'])
+const VALID_CATEGORIES = new Set(['app', 'network', 'hardware'])
+const VALID_ATTRIBUTIONS = new Set(['healthy', 'app', 'network', 'hardware', 'mixed'])
 const VALID_TRIGGERS = new Set([
   'manual',
   'auto-call-end',
@@ -24,6 +26,19 @@ function cleanString(value, max = 160, fallback = '') {
   return trimmed ? trimmed.slice(0, max) : fallback
 }
 
+function defaultCategoryForCode(code) {
+  if (
+    code.startsWith('transport.') ||
+    code.startsWith('viewer.') ||
+    code === 'stream.bwe_bottleneck' ||
+    code === 'stream.pli_storm' ||
+    code === 'stream.sfu_paused'
+  )
+    return 'network'
+  if (code === 'stream.gpu_encode_disabled' || code === 'app.gpu_process_crash') return 'hardware'
+  return 'app'
+}
+
 function sanitizeFindings(raw) {
   if (!Array.isArray(raw)) return []
   const out = []
@@ -35,6 +50,7 @@ function sanitizeFindings(raw) {
     out.push({
       code,
       severity: VALID_SEVERITIES.has(item.severity) ? item.severity : 'warning',
+      category: VALID_CATEGORIES.has(item.category) ? item.category : defaultCategoryForCode(code),
       title,
       detail: cleanString(item.detail, 320),
     })
@@ -111,6 +127,10 @@ export function createDiagnostics({ db, all, get, run, requireValue: check, id }
         ? 'warning'
         : 'healthy'
     const severity = VALID_SEVERITIES.has(body.severity) ? body.severity : inferredSeverity
+    const presentCats = [...new Set(findings.map((f) => f.category))]
+    const inferredAttribution =
+      presentCats.length === 0 ? 'healthy' : presentCats.length === 1 ? presentCats[0] : 'mixed'
+    const attribution = VALID_ATTRIBUTIONS.has(body.attribution) ? body.attribution : inferredAttribution
     const summary = cleanString(
       body.summary,
       280,
@@ -122,6 +142,7 @@ export function createDiagnostics({ db, all, get, run, requireValue: check, id }
       platform,
       trigger,
       severity,
+      attribution,
       summary,
       findings,
       env: body.env && typeof body.env === 'object' && !Array.isArray(body.env) ? body.env : {},
@@ -169,6 +190,7 @@ export function createDiagnostics({ db, all, get, run, requireValue: check, id }
       id: Number(inserted.lastInsertRowid),
       createdAt: now,
       severity,
+      attribution,
       summary,
       findings,
     }

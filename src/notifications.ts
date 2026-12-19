@@ -36,14 +36,13 @@ export type NotificationActionEvent = {
 
 export type NotificationPrefs = {
   desktopPopups: boolean
-  inAppToasts: boolean
+  inAppToasts?: boolean
   mentionsOnly: boolean
   showPreview: boolean
 }
 
 export const defaultNotificationPrefs: NotificationPrefs = {
   desktopPopups: true,
-  inAppToasts: true,
   mentionsOnly: false,
   showPreview: true,
 }
@@ -66,7 +65,6 @@ export function getNotificationPrefs(): NotificationPrefs {
     const parsed = JSON.parse(raw) as Partial<NotificationPrefs>
     cachedPrefs = {
       desktopPopups: typeof parsed.desktopPopups === 'boolean' ? parsed.desktopPopups : true,
-      inAppToasts: typeof parsed.inAppToasts === 'boolean' ? parsed.inAppToasts : true,
       mentionsOnly: typeof parsed.mentionsOnly === 'boolean' ? parsed.mentionsOnly : false,
       showPreview: typeof parsed.showPreview === 'boolean' ? parsed.showPreview : true,
     }

@@ -13,6 +13,8 @@ test "$(cat "$base/media-endpoint")" = "$endpoint"
 grep -Fxq "CORE=$core" "$base/service.env"
 cmp "$base/core.crt" core.crt
 cmp "$base/server/package-lock.json" server/package-lock.json
+test -f server/package.json
+"$base/runtime/bin/node" -e "JSON.parse(require('node:fs').readFileSync('server/package.json','utf8'))"
 for file in server/*.mjs; do "$base/runtime/bin/node" --check "$file"; done
 read -r gateway signaling tcp udp < "$base/ports"
 ip=$(getent ahostsv4 "$endpoint" | awk 'NR==1 {print $1}')
@@ -34,7 +36,9 @@ stage_turn "$base/service.env" "$base/runtime/bin/node"
 stage=backup
 echo LUCID_STEP backup >&2
 save=$(mktemp -d /var/backups/lucid-relay-XXXXXXXX)
+gwunit=/etc/systemd/system/lucid-gateway.service
 cp -a "$base/server" "$base/service.env" "$save/"
+if [ -f "$gwunit" ]; then cp -a "$gwunit" "$save/"; fi
 if [ "$prior" = 1 ]; then cp -a "$unit" "$base/lucid-turn" "$base/turn.env" "$save/"; fi
 rollback(){
   trap - ERR HUP INT TERM
@@ -43,6 +47,7 @@ rollback(){
   systemctl stop lucid-turn.service
   cp -a "$save/server/." "$base/server/"
   cp -a "$save/service.env" "$base/"
+  if [ -f "$save/lucid-gateway.service" ]; then cp -a "$save/lucid-gateway.service" "$gwunit"; fi
   if [ "$prior" = 1 ]; then
     cp -a "$save/lucid-turn" "$save/turn.env" "$base/"
     cp -a "$save/lucid-turn.service" "$unit"
@@ -58,10 +63,27 @@ rollback(){
 trap rollback ERR HUP INT TERM
 stage=upgrade
 echo LUCID_STEP upgrade >&2
-install -m 0644 server/*.mjs "$base/server/"
+install -m 0644 server/*.mjs server/package.json "$base/server/"
 install -m 0755 lucid-turn "$base/lucid-turn"
 install -m 0600 turn.env "$base/turn.env"
 install -m 0644 lucid-turn.service "$unit"
+if [ -f "$gwunit" ] && grep -Fxq 'DynamicUser=yes' "$gwunit" && ! grep -Fq 'StateDirectory=' "$gwunit"; then
+  sed -i '/^DynamicUser=yes$/a StateDirectory=lucid-media lucid-media/updates' "$gwunit"
+  if grep -Fxq "UPDATES=$base/updates" "$base/service.env"; then
+    sed -i "s|^UPDATES=$base/updates$|UPDATES=/var/lib/lucid-media/updates|" "$base/service.env"
+  fi
+  if ! grep -Eq '^CORE_FALLBACKS_FILE=' "$base/service.env"; then
+    printf '\nCORE_FALLBACKS_FILE=/var/lib/lucid-media/core-fallbacks.json\n' >>"$base/service.env"
+  fi
+fi
+if ! grep -Eq '^TRAFFIC_STATE_FILE=' "$base/service.env"; then
+  printf '\nTRAFFIC_STATE_FILE=/var/lib/lucid-media/traffic-state.json\n' >>"$base/service.env"
+fi
+if [ -f "$gwunit" ] && ! grep -Fq 'IPAccounting=' "$gwunit"; then
+  sed -i '/^\[Service\]$/a IPAccounting=yes' "$gwunit"
+fi
+mkdir -p /etc/systemd/system/lucid-livekit.service.d
+printf '[Service]\nIPAccounting=yes\n' >/etc/systemd/system/lucid-livekit.service.d/traffic.conf
 if [ "$prior" = 0 ]; then
   printf '\nTURN_PORT=%s\n' "$turn" >>"$base/service.env"
   recover=/etc/systemd/system/lucid-recover.service
@@ -70,9 +92,13 @@ if [ "$prior" = 0 ]; then
   fi
 fi
 systemctl daemon-reload
+systemctl set-property lucid-livekit.service IPAccounting=yes 2>/dev/null || true
 systemctl enable lucid-turn.service
 systemctl restart lucid-turn.service
 systemctl restart lucid-gateway.service
+if [ -d "$base/updates" ] && [ ! -L "$base/updates" ] && [ -d /var/lib/lucid-media/updates ]; then
+  cp -an "$base/updates/." /var/lib/lucid-media/updates/ 2>/dev/null || true
+fi
 stage=health
 echo LUCID_STEP health >&2
 ok=0

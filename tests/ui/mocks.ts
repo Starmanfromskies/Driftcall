@@ -226,7 +226,7 @@ if ((window as any).__fontLab) {
     }),
   )
 }
-;(window as any).__harness = { state, messages }
+;(window as any).__harness = { state, messages, notifications: [], dismissedNotifications: [] }
 const realFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)
@@ -301,13 +301,15 @@ class FakeSocket extends EventTarget {
   }
 }
 ;(window as any).WebSocket = FakeSocket
+const isWebMock = location.search === '?web'
+if (isWebMock) document.documentElement.dataset.web = 'true'
 let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
 ;(window as any).drift = {
   route: async () =>
     location.search === '?linux'
       ? { via: 'gateway.example.org', reachable: true, ms: 31 }
       : { reachable: true },
-  platform: location.search === '?linux' ? 'linux' : 'win32',
+  platform: isWebMock ? 'web' : location.search === '?linux' ? 'linux' : 'win32',
   expand:
     location.search === '?intro'
       ? async () => {
