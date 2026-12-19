@@ -353,7 +353,7 @@ try {
       const initialPatchText = await patchCard.innerText()
       assert.match(initialPatchText, new RegExp('v' + pkgVersion.replace(/\./g, '\\.')))
       assert.equal(await patchCard.locator('.st-patch-item').count(), 4)
-      assert.match(initialPatchText, /v1\.0\.42/)
+      assert.match(initialPatchText, /v1\.0\.43/)
       assert.doesNotMatch(initialPatchText, /v1\.0\.38/)
       await patchCard.getByRole('button', { name: /earlier updates/i }).click()
       const expandedPatchText = await patchCard.innerText()

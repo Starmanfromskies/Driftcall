@@ -14,6 +14,29 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.46',
+    date: '2026-12-19',
+    title: 'Native Tenor GIFs, Borderless Top-Screen Annotate Dock, Borderless Pop-Out & Context Menu Polish',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Replaced the embedded Tenor webpage view with a fully native Lucid GIF search grid, category tags, quick-save star buttons and isolated media caching — no browser window or external Tenor UI opens.',
+      },
+      {
+        kind: 'new',
+        text: 'Added a borderless floating Lucid annotation dock at the top of the streamer’s Windows screen so hosts can draw directly over their main display (with Draw / Interact click-through toggle) while hiding the self-stream mirror tile.',
+      },
+      {
+        kind: 'improved',
+        text: 'Made the pop-out stream window borderless with Lucid’s own draggable title bar and window controls, fixed normal pen and shapes to draw cleanly without neon glow (defaulting to Pen), and replaced width dots with a smooth 0–100 slider with no numeric clutter.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Fixed chat right-click context menus to stay cleanly left-aligned (LTR) with proper icon spacing, and added full silent MP4/WebM GIF support (including Telegram saved GIFs) in both My GIFs and inline chat playback.',
+      },
+    ],
+  },
+  {
     version: '1.0.45',
     date: '2026-12-19',
     title: 'Lucid Portal Live Content, Multi-Core Failover & Desktop Notifications',
