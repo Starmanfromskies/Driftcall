@@ -13,14 +13,9 @@
       "published_at": "2026-12-19T04:03:22Z",
       "assets": [
         {
-          "name": "Lucid-Update-1.0.41.exe",
-          "size": 28100096,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.41/Lucid-Update-1.0.41.exe"
-        },
-        {
-          "name": "Lucid-Setup-1.0.41.exe",
-          "size": 150894736,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.41/Lucid-Setup-1.0.41.exe"
+          "name": "Lucid-1.0.41-linux-amd64.deb",
+          "size": 131664228,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.41/Lucid-1.0.41-linux-amd64.deb"
         },
         {
           "name": "Lucid-1.0.41-linux-SHA256SUMS.txt",
@@ -31,42 +26,21 @@
           "name": "Lucid-1.0.41-linux-update.json",
           "size": 541,
           "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.41/Lucid-1.0.41-linux-update.json"
-        }
-      ]
-    },
-    {
-      "tag_name": "v1.0.40",
-      "published_at": "2026-12-19T03:24:54Z",
-      "assets": [
-        {
-          "name": "Lucid-Update-1.0.40.exe",
-          "size": 14027264,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.40/Lucid-Update-1.0.40.exe"
         },
         {
-          "name": "Lucid-1.0.40-linux-x86_64.AppImage",
-          "size": 159226206,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.40/Lucid-1.0.40-linux-x86_64.AppImage"
+          "name": "Lucid-1.0.41-linux-x86_64.AppImage",
+          "size": 159230758,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.41/Lucid-1.0.41-linux-x86_64.AppImage"
         },
         {
-          "name": "Lucid-1.0.40-linux-amd64.deb",
-          "size": 131663140,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.40/Lucid-1.0.40-linux-amd64.deb"
+          "name": "Lucid-Setup-1.0.41.exe",
+          "size": 150894736,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.41/Lucid-Setup-1.0.41.exe"
         },
         {
-          "name": "Lucid-Setup-1.0.40.exe",
-          "size": 150893036,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.40/Lucid-Setup-1.0.40.exe"
-        },
-        {
-          "name": "Lucid-1.0.40-linux-SHA256SUMS.txt",
-          "size": 196,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.40/Lucid-1.0.40-linux-SHA256SUMS.txt"
-        },
-        {
-          "name": "Lucid-1.0.40-linux-update.json",
-          "size": 541,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.40/Lucid-1.0.40-linux-update.json"
+          "name": "Lucid-Update-1.0.41.exe",
+          "size": 28100096,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.41/Lucid-Update-1.0.41.exe"
         }
       ]
     }
