@@ -7,9 +7,9 @@ import { createHmac, randomBytes } from 'node:crypto'
 
 const accepted = 'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: lucid-tls\r\n\r\n'
 const valid = (req) => req.method === 'GET' && req.headers.upgrade === 'lucid-tls'
-export function edgeTransport(config, available) {
-  const ca = readFileSync(config.CORE_CERT)
-  const target = new URL('https://' + config.CORE + '/ingress')
+export function edgeTransport(config, available, getCore, onTraffic) {
+  const defaultCa = readFileSync(config.CORE_CERT)
+  const defaultTarget = 'https://' + config.CORE + '/ingress'
   const counts = new Map(),
     active = new Set()
   function stop() {
@@ -28,6 +28,9 @@ export function edgeTransport(config, available) {
       return client.destroy()
     active.add(client)
     counts.set(ip, (counts.get(ip) || 0) + 1)
+    const activeCore = typeof getCore === 'function' ? getCore() : null
+    const target = new URL(activeCore?.target ? 'https://' + activeCore.target + '/ingress' : defaultTarget)
+    const ca = activeCore?.ca || defaultCa
     const upstream = request(target, {
       ca,
       agent: false,
@@ -63,8 +66,15 @@ export function edgeTransport(config, available) {
         return peer.destroy()
       }
       client.write(accepted)
-      if (extra.length) client.write(extra)
+      if (extra.length) {
+        client.write(extra)
+        onTraffic?.(0, extra.length)
+      }
       client.pipe(peer).pipe(client)
+      if (onTraffic) {
+        client.on('data', (d) => onTraffic(d.length, 0))
+        peer.on('data', (d) => onTraffic(0, d.length))
+      }
     })
     upstream.end()
   }

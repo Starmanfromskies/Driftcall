@@ -23,6 +23,7 @@ import '@fontsource-variable/rubik/index.css'
 import './app.css'
 import './settings.css'
 import './pwaMobile.css'
+import './cosmetics/portal.css'
 import {
   dismissInstallBanner,
   getBrowserPwaState,
@@ -45,6 +46,7 @@ import {
 } from './updates'
 import Workspace from './Workspace'
 import { Launch, useLaunchReady } from './Launch'
+import { refreshPortal } from './portal'
 const bridge = window.drift
 diagnostics.setUploader((report) => api('diagReport', report))
 function Art() {
@@ -387,6 +389,7 @@ export function App() {
     void bridge.session('')
   }
   useEffect(() => {
+    void refreshPortal()
     bridge.init().then(
       (info) => {
         setInvite(info.invite)
@@ -396,6 +399,7 @@ export function App() {
         setAppVersion(info.version)
         diagnostics.setVersion(info.version)
         void checkForUpdates(false)
+        void refreshPortal(true)
       },
       () => setInitFailed(true),
     )

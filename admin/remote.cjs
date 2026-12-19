@@ -121,7 +121,7 @@ function reporter(send) {
     },
   }
 }
-function script(root, host, core, mode, sshPort = 22) {
+function script(root, host, core, mode, sshPort = 22, extra = {}) {
   validate(host)
   validate(core)
   if (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) throw Error('Invalid SSH port.')
@@ -136,7 +136,11 @@ function script(root, host, core, mode, sshPort = 22) {
     'server/entitlements.mjs',
     'server/features.mjs',
     'server/livekit.mjs',
+    'server/portal.mjs',
     'server/store.mjs',
+    'server/traffic.mjs',
+    'server/updateSync.mjs',
+    'server/version.mjs',
     'server/package.json',
     'server/package-lock.json',
 
@@ -159,6 +163,12 @@ function script(root, host, core, mode, sshPort = 22) {
     'core=' + core,
     'sshport=' + sshPort,
   ]
+  if (mode === 'upgrade' && host !== core) {
+    commands.push('export SKIP_PRIMARY_PIN=1')
+    const fp = typeof extra?.targetCertSha256 === 'string' ? extra.targetCertSha256.trim().toUpperCase() : ''
+    if (/^[0-9A-F]{2}(?::[0-9A-F]{2}){31}$/.test(fp))
+      commands.push("export TARGET_CORE_CERT_SHA256='" + fp + "'")
+  }
   if (mode === 'install' || mode === 'gateway') {
     const binary = readFileSync(join(__dirname, 'lucid-turn.gz'))
     const hash = createHash('sha256').update(binary).digest('hex')
@@ -218,7 +228,7 @@ async function run(options, root, core, verify, onStage, release) {
   if (['install', 'attach'].includes(mode) && (!options.name?.trim() || options.name.trim().length > 48))
     throw Error('Use 1–48 characters for the location name.')
   if (['install', 'attach'].includes(mode) && endpoint === core) throw Error('Use a separate host for media.')
-  const input = release ? null : script(root, endpoint, core, mode, port)
+  const input = release ? null : script(root, endpoint, core, mode, port, options)
   const ssh = new Client()
   let denied = false
   const report = reporter(onStage)

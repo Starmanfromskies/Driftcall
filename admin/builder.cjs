@@ -14,6 +14,8 @@ module.exports = {
     'preload.cjs',
     'remote.cjs',
     'publish.cjs',
+    'hello.cjs',
+    'auth-store.cjs',
     '*.sh',
     'ports.py',
     'lucid-turn.gz',

@@ -226,7 +226,7 @@ if ((window as any).__fontLab) {
     }),
   )
 }
-;(window as any).__harness = { state, messages }
+;(window as any).__harness = { state, messages, notifications: [], dismissedNotifications: [] }
 const realFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)

@@ -119,10 +119,22 @@ function catalog(roots, read = (f) => fs.readFileSync(f, 'utf8'), list = (f) => 
     } catch {}
   return dirs
 }
+function normalizeCustom(custom) {
+  const out = Object.create(null)
+  if (!custom || typeof custom !== 'object') return out
+  for (const [k, v] of Object.entries(custom)) {
+    const key = String(k || '').trim().toLowerCase()
+    const val = title(v)
+    if (key && val) out[key] = val
+  }
+  return out
+}
 function detect(files, dirs, custom = {}, paths = path) {
+  const customMap = normalizeCustom(custom)
   for (const file of files) {
     const exe = paths.basename(file).toLowerCase()
-    if (Object.hasOwn(custom, exe) && title(custom[exe])) return title(custom[exe])
+    if (customMap[exe]) return customMap[exe]
+    if (paths.sep === '/' && customMap[exe + '.exe']) return customMap[exe + '.exe']
     if (/(?:launcher|unins\d*|crashreport|webhelper|installer|updater|easyanticheat|redist)/i.test(exe))
       continue
     if (Object.hasOwn(names, exe)) return names[exe]
@@ -139,7 +151,8 @@ function detect(files, dirs, custom = {}, paths = path) {
   return ''
 }
 function observe(custom, emit) {
-  if (process.platform === 'linux') return require('./linux-games.cjs').observe(custom, emit)
+  const normalized = normalizeCustom(custom)
+  if (process.platform === 'linux') return require('./linux-games.cjs').observe(normalized, emit)
   // A single idle worker avoids starting a shell on every sample. No command lines or window titles.
   // Run the entire poll loop in compiled Win32/C# (EnumWindows + QueryFullProcessImageNameW +
   // WaitForSingleObject + K32EmptyWorkingSet) so PowerShell never stays resident in RAM (~6-10 MB WS)
@@ -270,7 +283,7 @@ function observe(custom, emit) {
       if (stopped) return
       try {
         const obj = JSON.parse(line)
-        if (Array.isArray(obj.files)) emit(detect(obj.files, dirs, custom))
+        if (Array.isArray(obj.files)) emit(detect(obj.files, dirs, normalized))
         else
           dirs = catalog({
             steam: obj.steam,
@@ -294,4 +307,4 @@ function observe(custom, emit) {
     p?.kill()
   }
 }
-module.exports = { catalog, detect, observe }
+module.exports = { catalog, detect, normalizeCustom, observe }

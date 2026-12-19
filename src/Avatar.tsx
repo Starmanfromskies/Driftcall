@@ -4,6 +4,8 @@ import { usePicture } from './pictures'
 import { AvatarFrame } from './AvatarFrame'
 import type { Look } from './model'
 import { shownNameStyle } from './cosmetics/names'
+import { findPortalFrame, findPortalNameStyle, usePortal } from './portal'
+import { portalNameStyleProps } from './cosmetics/portalRenderers'
 import './avatar.css'
 import './cosmetics/names.css'
 
@@ -96,13 +98,18 @@ export function lightColor(value?: string) {
 // The name stays one text node so Persian and Arabic letters keep joining. Layered styles draw their
 // copies from `data-text` in pseudo-elements, which screen readers skip.
 export const DisplayName = memo(function DisplayName({ user }: { user: Identity }) {
+  usePortal()
+  const styleId = shownNameStyle(user.nameStyle, user.vip)
+  const portalStyle = styleId ? findPortalNameStyle(styleId) : undefined
+  const portalProps = portalStyle ? portalNameStyleProps(portalStyle) : undefined
   return (
     <span
-      ref={user.nameStyle ? pauseOffscreen : undefined}
+      ref={styleId ? pauseOffscreen : undefined}
       className="dc-display"
-      data-style={shownNameStyle(user.nameStyle, user.vip)}
+      data-style={styleId}
+      data-portal-anim={portalProps?.['data-portal-anim']}
       data-text={user.displayName}
-      style={{ '--dc-ink': lightColor(user.accent) } as CSSProperties}
+      style={{ '--dc-ink': lightColor(user.accent), ...portalProps?.style } as CSSProperties}
       dir="auto"
     >
       {user.displayName}
@@ -119,7 +126,10 @@ export const Avatar = memo(function Avatar({
   size?: number
   speaking?: boolean
 }) {
-  const decoration = user.decoration === 'royal' && !user.vip ? '' : user.decoration
+  usePortal()
+  const portalFrame = user.decoration ? findPortalFrame(user.decoration) : undefined
+  const blockedFrame = (user.decoration === 'royal' || !!portalFrame?.vip) && !user.vip
+  const decoration = blockedFrame ? '' : user.decoration
   const shade = user.accent ? lightColor(user.accent) : palette[(user.id - 1) % palette.length]
   return (
     <span

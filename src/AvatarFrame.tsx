@@ -2,6 +2,8 @@ import { pauseOffscreen } from './cosmetics/motion'
 import { memo, useId } from 'react'
 import { Pair, Repeat, Spark } from './cosmetics/framesKit'
 import { gameDesigns } from './cosmetics/frames'
+import { findPortalFrame, usePortal } from './portal'
+import { PortalAvatarFrame } from './cosmetics/portalRenderers'
 
 // ID, display name, shadow, main tone, highlight. IDs are part of saved profiles: only append.
 export const frames = [
@@ -518,8 +520,12 @@ export const AvatarFrame = memo(function AvatarFrame({
   compact: boolean
 }) {
   const uid = useId()
+  usePortal()
   const entry = frames.find(([id]) => id === frame)
-  if (!entry) return null
+  if (!entry) {
+    const portalFrame = findPortalFrame(frame)
+    return portalFrame ? <PortalAvatarFrame item={portalFrame} compact={compact} /> : null
+  }
   const [id, , low, mid, bright] = entry
   const paint = 'url(#' + uid + ')'
   return (

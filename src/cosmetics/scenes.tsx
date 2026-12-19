@@ -3,6 +3,8 @@ import { memo, useId } from 'react'
 import { cyberArt, retroArt, spaceArt } from './scenesArt'
 import { kit, type Art } from './scenesKit'
 import { fantasyArt, wildArt } from './scenesWorlds'
+import { findPortalScene, usePortal } from '../portal'
+import { PortalBannerScene } from './portalRenderers'
 import './scenes.css'
 
 export type SceneInfo = { id: string; label: string; group: string }
@@ -44,23 +46,27 @@ export const scenes: SceneInfo[] = [
 
 const art: Record<string, Art> = { ...retroArt, ...cyberArt, ...spaceArt, ...fantasyArt, ...wildArt }
 
-export const hasScene = (id?: string) => !!id && Object.hasOwn(art, id)
+export const hasScene = (id?: string) => !!id && (Object.hasOwn(art, id) || !!findPortalScene(id))
 
 // Every scene has its own paint IDs, so several previews can share a page.
 export const Scene = memo(function Scene({ id }: { id: string }) {
   const uid = useId()
-  if (!hasScene(id)) return null
-  return (
-    <svg
-      ref={pauseOffscreen}
-      className="sc-scene"
-      data-scene={id}
-      viewBox="0 0 800 250"
-      preserveAspectRatio="xMidYMid slice"
-      aria-hidden
-      focusable="false"
-    >
-      {art[id](kit(uid, id))}
-    </svg>
-  )
+  usePortal()
+  if (Object.hasOwn(art, id)) {
+    return (
+      <svg
+        ref={pauseOffscreen}
+        className="sc-scene"
+        data-scene={id}
+        viewBox="0 0 800 250"
+        preserveAspectRatio="xMidYMid slice"
+        aria-hidden
+        focusable="false"
+      >
+        {art[id](kit(uid, id))}
+      </svg>
+    )
+  }
+  const portalScene = findPortalScene(id)
+  return portalScene ? <PortalBannerScene item={portalScene} /> : null
 })

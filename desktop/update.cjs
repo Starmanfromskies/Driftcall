@@ -1,36 +1,63 @@
 const crypto = require('node:crypto')
 const https = require('node:https')
+const tls = require('node:tls')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const network = require('./network.cjs')
-const { publicKey } = require('./host.json')
-async function download(name, offset = 0) {
+
+const hostDir = process.env.LUCID_HOST_DIR || __dirname
+const { publicKey } = JSON.parse(fs.readFileSync(path.join(hostDir, 'host.json'), 'utf8'))
+
+async function download(name, offset = 0, timeout) {
+  const effectiveTimeout = timeout ?? (name.endsWith('.json') ? 10000 : 30000)
   let problem
   for (const endpoint of network.origins())
     try {
-      return await fetchFile(endpoint, name, offset)
+      return await fetchFile(endpoint, name, offset, effectiveTimeout)
     } catch (e) {
       problem = e
     }
-  throw problem
+  throw problem || Error('Update service unavailable')
 }
-function fetchFile({ host, ca, port = 443, agent }, name, offset) {
+
+function fetchFile({ host, ca, port = 443, agent, pin }, name, offset, timeout = 30000) {
   const headers = offset ? { Range: 'bytes=' + offset + '-' } : {}
   return new Promise((resolve, reject) => {
-    const req = https.get(
-      { hostname: host, port, agent, path: '/updates/' + name, ca, headers, timeout: 30000 },
-      (res) => {
-        if (res.statusCode === 200 || (offset && res.statusCode === 206)) return resolve(res)
-        res.resume()
-        reject(Error('Update service returned ' + res.statusCode))
-      },
-    )
+    const opts = {
+      hostname: host,
+      port,
+      agent: agent ?? false,
+      path: '/updates/' + name,
+      ca,
+      headers,
+      timeout,
+    }
+    if (pin && !agent) {
+      opts.checkServerIdentity = (servername, cert) => {
+        const err = tls.checkServerIdentity(servername, cert)
+        if (err) return err
+        return cert.fingerprint256 === pin ? undefined : Error('Certificate pin mismatch')
+      }
+    }
+    const req = https.get(opts, (res) => {
+      if (pin && res.socket?.getPeerCertificate) {
+        const peer = res.socket.getPeerCertificate()
+        if (peer?.fingerprint256 && peer.fingerprint256 !== pin) {
+          res.destroy()
+          return reject(Error('Certificate pin mismatch'))
+        }
+      }
+      if (res.statusCode === 200 || (offset && res.statusCode === 206)) return resolve(res)
+      res.resume()
+      reject(Error('Update service returned ' + res.statusCode))
+    })
     req.on('timeout', () => req.destroy(Error('Update timed out')))
     req.on('error', reject)
   })
 }
-function verify(info, current, admin = false) {
+
+function verify(info, current, admin = false, key = publicKey) {
   const { version, sha256, size, signature } = info
   if (
     typeof signature !== 'string' ||
@@ -41,7 +68,7 @@ function verify(info, current, admin = false) {
     !crypto.verify(
       null,
       Buffer.from([...(admin ? ['lucid-admin'] : []), version, sha256, size].join('\n')),
-      publicKey,
+      key,
       Buffer.from(signature, 'base64'),
     )
   )
@@ -54,20 +81,31 @@ function verify(info, current, admin = false) {
       .find((n) => n !== 0) > 0
   )
 }
-async function check(current, admin = false) {
+
+async function check(current, admin = false, key = publicKey) {
   await network.refresh(true)
-  const res = await download(admin ? 'admin-latest.json' : 'latest.json')
-  let text = ''
-  for await (const part of res) {
-    text += part
-    if (text.length > 16384) {
-      res.destroy()
-      throw Error('Invalid release information')
+  const manifestName = admin ? 'admin-latest.json' : 'latest.json'
+  let problem
+  for (const endpoint of network.origins()) {
+    try {
+      const res = await fetchFile(endpoint, manifestName, 0, 10000)
+      let text = ''
+      for await (const part of res) {
+        text += part
+        if (text.length > 16384) {
+          res.destroy()
+          throw Error('Invalid release information')
+        }
+      }
+      const info = JSON.parse(text)
+      return verify(info, current, admin, key) ? info : null
+    } catch (e) {
+      problem = e
     }
   }
-  const info = JSON.parse(text)
-  return verify(info, current, admin) ? info : null
+  throw problem || Error('Update service unavailable')
 }
+
 // A partial download is only useful for this signed digest. Verify all bytes,
 // including the cached prefix, before giving the file an executable extension.
 async function install(info, dir, onProgress, get = download, admin = false) {
@@ -124,6 +162,16 @@ async function install(info, dir, onProgress, get = download, admin = false) {
     throw Error('Incorrect download checksum')
   }
   await fs.promises.rename(partial, target)
+  try {
+    const fallbackOrigins = network
+      .origins()
+      .filter((o) => !o.agent && o.host && o.pin)
+      .map((o) => ({ host: o.host, port: o.port || 443, pin: o.pin }))
+    if (fallbackOrigins.length) {
+      await fs.promises.writeFile(target + '.origins.json', JSON.stringify(fallbackOrigins), { mode: 0o600 })
+    }
+  } catch {}
   return target
 }
-module.exports = { check, install, verify }
+
+module.exports = { check, install, verify, download, fetchFile }

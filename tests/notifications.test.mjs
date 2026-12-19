@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { detectMessageMention, formatMessagePreview, upsertNotification } from '../src/notifications.ts'
 
 const require = createRequire(import.meta.url)
@@ -145,4 +147,16 @@ test('desktop overlay bounds anchor cleanly to bottom-right workArea and sanitiz
   )
   assert.equal(desktopList.length, 1)
   assert.equal(desktopList[0].id, 'b')
+})
+
+test('desktop notification card omits the left accent bar and main process always shows desktop notifications when focused', () => {
+  const notifyHtml = readFileSync(fileURLToPath(new URL('../desktop/notify.html', import.meta.url)), 'utf8')
+  assert.doesNotMatch(notifyHtml, /\.card::before\b/)
+  assert.match(notifyHtml, /padding:\s*13px 14px;/)
+
+  const mainCjs = readFileSync(fileURLToPath(new URL('../desktop/main.cjs', import.meta.url)), 'utf8')
+  assert.doesNotMatch(mainCjs, /win\.on\('focus',\s*\(\)\s*=>\s*notifications\.clearAll\(\)\)/)
+  const notifyHandler = mainCjs.match(/on\('notify',\s*\([\s\S]*?\n\s*\}\)/)?.[0] ?? ''
+  assert.ok(notifyHandler.includes('notifications.show'))
+  assert.doesNotMatch(notifyHandler, /isFocused\s*\(\)/)
 })

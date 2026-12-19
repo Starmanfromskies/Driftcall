@@ -64,10 +64,11 @@ import { ProfileBanner, themes as profileThemes } from './ProfileArt'
 import { RoleBadge } from './RoleBadge'
 import { FeatureBadge, FeatureGuard, FeatureNotice, useFeature } from './FeatureGate'
 import { checkForUpdates, installEndsCall, installUpdate, megabytes, useInCall, useUpdates } from './updates'
-import { PATCH_NOTES, type PatchChangeKind } from './patchNotes'
+import { PATCH_NOTES, type PatchChange, type PatchChangeKind } from './patchNotes'
 import { diagnostics, saveAutoDiagnostics, subscribeDiagnostics } from './diagnostics'
 import { getBrowserPwaState, subscribeInstallPrompt, triggerNativeInstall } from './pwaInstall'
 import { VoiceSettingsForm } from './VoiceSettings'
+import { isPortalItemNew, usePortal, type PortalItem } from './portal'
 import './settings.css'
 
 export type SettingsSection =
@@ -852,15 +853,9 @@ function NotificationsSection({ state, me }: { state: State; me: User }) {
       <Card title="Notification cards">
         <Toggle
           title="Desktop pop-up alerts"
-          detail="Show Lucid's bottom-right notification cards for calls, voice invites, mentions and messages when Lucid is in the background."
+          detail="Show Lucid's desktop notification cards in the bottom-right corner for calls, voice invites, mentions and messages."
           checked={notifyPrefs.desktopPopups}
           onChange={(desktopPopups) => saveNotificationPrefs({ desktopPopups })}
-        />
-        <Toggle
-          title="In-app notification cards"
-          detail="Show bottom-right alert cards inside Lucid for incoming calls, voice invites, mentions and activity in other channels."
-          checked={notifyPrefs.inAppToasts}
-          onChange={(inAppToasts) => saveNotificationPrefs({ inAppToasts })}
         />
         <Toggle
           title="Mentions and direct messages only"
@@ -1426,8 +1421,81 @@ function InstallWebAppCard() {
   )
 }
 
+type DisplayPatchNote = {
+  key: string
+  version: string
+  versionBadge: string
+  date: string
+  title: string
+  changes: readonly PatchChange[]
+  isPortal?: boolean
+  isNew?: boolean
+}
+
+function normalizePortalPatchNote(item: PortalItem): DisplayPatchNote {
+  const cfg = item.config || {}
+  const rawVer = typeof cfg.version === 'string' && cfg.version.trim() ? cfg.version.trim() : ''
+  const versionBadge = rawVer
+    ? /^\d/.test(rawVer)
+      ? 'v' + rawVer
+      : rawVer
+    : item.group && item.group !== 'Portal'
+      ? item.group
+      : 'Live'
+  const date =
+    typeof cfg.date === 'string' && cfg.date.trim()
+      ? cfg.date.trim()
+      : item.createdAt
+        ? new Date(item.createdAt).toISOString().slice(0, 10)
+        : ''
+  const title = item.label || (typeof cfg.title === 'string' && cfg.title.trim()) || 'Live update'
+  const changes: PatchChange[] = []
+  const validKind = (k: unknown): PatchChangeKind =>
+    k === 'improved' || k === 'fixed' || k === 'new' ? k : 'new'
+
+  if (Array.isArray(cfg.changes)) {
+    for (const c of cfg.changes) {
+      if (typeof c === 'string' && c.trim()) changes.push({ kind: 'new', text: c.trim() })
+      else if (c && typeof c === 'object' && typeof c.text === 'string' && c.text.trim()) {
+        changes.push({ kind: validKind(c.kind), text: c.text.trim() })
+      }
+    }
+  } else if (Array.isArray(cfg.items) || Array.isArray(cfg.bullets)) {
+    const arr = (Array.isArray(cfg.items) ? cfg.items : cfg.bullets) as unknown[]
+    for (const c of arr) {
+      if (typeof c === 'string' && c.trim()) changes.push({ kind: 'new', text: c.trim() })
+    }
+  } else {
+    const rawBody =
+      typeof cfg.body === 'string'
+        ? cfg.body
+        : typeof cfg.summary === 'string'
+          ? cfg.summary
+          : typeof cfg.text === 'string'
+            ? cfg.text
+            : ''
+    for (const line of rawBody.split(/\r?\n/)) {
+      const cleaned = line.replace(/^[-*•]\s*/, '').trim()
+      if (cleaned) changes.push({ kind: 'new', text: cleaned })
+    }
+  }
+  if (!changes.length) changes.push({ kind: 'new', text: title })
+
+  return {
+    key: 'portal:' + item.id,
+    version: rawVer,
+    versionBadge,
+    date,
+    title,
+    changes,
+    isPortal: true,
+    isNew: isPortalItemNew(item),
+  }
+}
+
 function AboutSection() {
   const { version, available, message, checking, progress } = useUpdates()
+  const portal = usePortal()
   const inCall = useInCall()
   const [confirming, setConfirming] = useState(false)
   const [showAllNotes, setShowAllNotes] = useState(false)
@@ -1440,8 +1508,19 @@ function AboutSection() {
     if (!available || downloading) setConfirming(false)
   }, [available, downloading])
   const failed = message && message !== 'Up to date' && message !== 'Checking…'
-  const visibleNotes = showAllNotes ? PATCH_NOTES : PATCH_NOTES.slice(0, 4)
-  const hiddenCount = PATCH_NOTES.length - visibleNotes.length
+  const allNotes: DisplayPatchNote[] = [
+    ...(portal?.patchNotes ?? []).map(normalizePortalPatchNote),
+    ...PATCH_NOTES.map((note) => ({
+      key: note.version,
+      version: note.version,
+      versionBadge: 'v' + note.version,
+      date: note.date,
+      title: note.title,
+      changes: note.changes,
+    })),
+  ]
+  const visibleNotes = showAllNotes ? allNotes : allNotes.slice(0, 4)
+  const hiddenCount = allNotes.length - visibleNotes.length
   return (
     <>
       <section className="st-card st-about">
@@ -1553,25 +1632,28 @@ function AboutSection() {
       <Card
         title="Patch notes"
         className="st-patch-card"
-        aside={<span className="st-count">Latest: v{PATCH_NOTES[0].version}</span>}
+        aside={<span className="st-count">Latest: {allNotes[0]?.versionBadge ?? 'v' + PATCH_NOTES[0].version}</span>}
       >
         <p className="st-card-text">Highlights from the latest Lucid updates.</p>
         <div className="st-patch-list" role="region" aria-label="Patch notes">
           {visibleNotes.map((note, idx) => {
-            const isCurrent = !!version && version === note.version
+            const isCurrent = !!version && !!note.version && version === note.version
             return (
-              <details key={note.version} className="st-patch-item" open={idx < 2}>
+              <details key={note.key} className="st-patch-item" open={idx < 2}>
                 <summary>
-                  <span className="st-patch-ver">v{note.version}</span>
+                  <span className="st-patch-ver">{note.versionBadge}</span>
+                  {note.isNew && <span className="portal-new-badge">NEW</span>}
                   {isCurrent ? (
                     <span className="st-patch-pill current">Current</span>
-                  ) : idx === 0 ? (
+                  ) : idx === 0 && !note.isNew ? (
                     <span className="st-patch-pill latest">Latest</span>
                   ) : null}
                   <strong className="st-patch-title">{note.title}</strong>
-                  <time className="st-patch-date" dateTime={note.date}>
-                    {note.date}
-                  </time>
+                  {note.date && (
+                    <time className="st-patch-date" dateTime={note.date}>
+                      {note.date}
+                    </time>
+                  )}
                   <ChevronDown size={15} className="st-patch-chevron" aria-hidden />
                 </summary>
                 <ul className="st-patch-changes">
@@ -1586,7 +1668,7 @@ function AboutSection() {
             )
           })}
         </div>
-        {PATCH_NOTES.length > 4 && (
+        {allNotes.length > 4 && (
           <div className="st-patch-more">
             <button type="button" className="st-link" onClick={() => setShowAllNotes((v) => !v)}>
               {showAllNotes ? 'Show fewer updates' : `Show ${hiddenCount} earlier updates`}

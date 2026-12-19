@@ -1,11 +1,13 @@
 const fs = require('node:fs/promises')
-const { createWriteStream } = require('node:fs')
+const { createWriteStream, readFileSync } = require('node:fs')
 const { pipeline } = require('node:stream/promises')
 const https = require('node:https')
+const tls = require('node:tls')
 const path = require('node:path')
 const { createHash, verify } = require('node:crypto')
 const { spawn, execFile } = require('node:child_process')
-const { publicKey } = require('./host.json')
+const hostDir = process.env.LUCID_HOST_DIR || __dirname
+const { publicKey } = JSON.parse(readFileSync(path.join(hostDir, 'host.json'), 'utf8'))
 const { promisify } = require('node:util')
 
 const formats = ['x86_64.AppImage', 'amd64.deb']
@@ -59,28 +61,49 @@ function validateManifest(manifest, current, format, key = publicKey) {
   }
 }
 
-function fetchHostFile({ host, ca, port = 443, agent }, asset, offset = 0) {
+function fetchHostFile({ host, ca, port = 443, agent, pin }, asset, offset = 0, timeout = 30000) {
   const headers = offset ? { Range: 'bytes=' + offset + '-' } : {}
   return new Promise((resolve, reject) => {
-    const req = https.get(
-      { hostname: host, port, agent, path: '/updates/' + asset, ca, headers, timeout: 30000 },
-      (res) => {
-        if (res.statusCode === 200 || (offset && res.statusCode === 206)) return resolve(res)
-        res.resume()
-        reject(Error('Update service returned ' + res.statusCode))
-      },
-    )
+    const opts = {
+      hostname: host,
+      port,
+      agent: agent ?? false,
+      path: '/updates/' + asset,
+      ca,
+      headers,
+      timeout,
+    }
+    if (pin && !agent) {
+      opts.checkServerIdentity = (servername, cert) => {
+        const err = tls.checkServerIdentity(servername, cert)
+        if (err) return err
+        return cert.fingerprint256 === pin ? undefined : Error('Certificate pin mismatch')
+      }
+    }
+    const req = https.get(opts, (res) => {
+      if (pin && res.socket?.getPeerCertificate) {
+        const peer = res.socket.getPeerCertificate()
+        if (peer?.fingerprint256 && peer.fingerprint256 !== pin) {
+          res.destroy()
+          return reject(Error('Certificate pin mismatch'))
+        }
+      }
+      if (res.statusCode === 200 || (offset && res.statusCode === 206)) return resolve(res)
+      res.resume()
+      reject(Error('Update service returned ' + res.statusCode))
+    })
     req.on('timeout', () => req.destroy(Error('Update timed out')))
     req.on('error', reject)
   })
 }
 
-async function fetchFromHost(asset, offset = 0) {
+async function fetchFromHost(asset, offset = 0, timeout) {
   const network = require('./network.cjs')
+  const effectiveTimeout = timeout ?? (asset.endsWith('.json') ? 10000 : 30000)
   let problem
   for (const endpoint of network.origins()) {
     try {
-      return await fetchHostFile(endpoint, asset, offset)
+      return await fetchHostFile(endpoint, asset, offset, effectiveTimeout)
     } catch (e) {
       problem = e
     }
@@ -88,19 +111,27 @@ async function fetchFromHost(asset, offset = 0) {
   throw problem || Error('Update service unavailable')
 }
 
-async function checkHost(current, format = formats[process.env.APPIMAGE ? 0 : 1]) {
+async function checkHost(current, format = formats[process.env.APPIMAGE ? 0 : 1], key = publicKey) {
   const network = require('./network.cjs')
   await network.refresh(true)
-  const res = await fetchFromHost('linux-latest.json')
-  let text = ''
-  for await (const part of res) {
-    text += part
-    if (text.length > 16384) {
-      res.destroy()
-      throw Error('Invalid Linux update manifest')
+  let problem
+  for (const endpoint of network.origins()) {
+    try {
+      const res = await fetchHostFile(endpoint, 'linux-latest.json', 0, 10000)
+      let text = ''
+      for await (const part of res) {
+        text += part
+        if (text.length > 16384) {
+          res.destroy()
+          throw Error('Invalid Linux update manifest')
+        }
+      }
+      return validateManifest(JSON.parse(text), current, format, key)
+    } catch (e) {
+      problem = e
     }
   }
-  return validateManifest(JSON.parse(text), current, format)
+  throw problem || Error('Update service unavailable')
 }
 
 async function download(response, item, dest, progress) {

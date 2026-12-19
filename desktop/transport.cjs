@@ -6,6 +6,7 @@ const { once } = require('node:events')
 const { verify, X509Certificate } = require('node:crypto')
 
 function signedDirectory(value, ca, now = Date.now()) {
+  if (!value || typeof value !== 'object') throw Error('Untrusted route directory')
   const { issued, nodes, signature } = value
   if (
     !Number.isSafeInteger(issued) ||
@@ -24,11 +25,67 @@ function signedDirectory(value, ca, now = Date.now()) {
   return nodes
 }
 
+function normalizeCas(trustedCas) {
+  const list = Array.isArray(trustedCas) ? trustedCas : [trustedCas]
+  const certs = []
+  for (const item of list) {
+    if (!item) continue
+    try {
+      certs.push(item instanceof X509Certificate ? item : new X509Certificate(item))
+    } catch {}
+  }
+  return certs
+}
+
+function signedDirectoryV2(value, trustedCas, now = Date.now()) {
+  if (!value || typeof value !== 'object') throw Error('Untrusted route directory')
+  const { issued, nodes, cores, updateOrigin, trafficPriority, signatureV2 } = value
+  if (!Number.isSafeInteger(issued) || issued > now + 300000 || issued < now - 7 * 86400000)
+    throw Error('Untrusted route directory')
+  const certs = normalizeCas(trustedCas)
+  if (!certs.length) throw Error('Untrusted route directory')
+  if (typeof signatureV2 === 'string') {
+    if (!Array.isArray(nodes) || (cores !== undefined && !Array.isArray(cores)))
+      throw Error('Untrusted route directory')
+    const payload = Buffer.from(
+      'lucid-routes-v2\n' +
+        JSON.stringify({ issued, cores, nodes, updateOrigin, trafficPriority }),
+    )
+    const sig = Buffer.from(signatureV2, 'base64')
+    const ok = certs.some((cert) => {
+      try {
+        return verify('sha256', payload, cert.publicKey, sig)
+      } catch {
+        return false
+      }
+    })
+    if (!ok) throw Error('Untrusted route directory')
+    return {
+      nodes,
+      cores: Array.isArray(cores) ? cores : [],
+      updateOrigin: updateOrigin ?? null,
+      trafficPriority: typeof trafficPriority === 'string' ? trafficPriority : 'preferred-first',
+    }
+  }
+  for (const cert of certs) {
+    try {
+      const verifiedNodes = signedDirectory(value, cert.toString(), now)
+      return {
+        nodes: verifiedNodes,
+        cores: [],
+        updateOrigin: null,
+        trafficPriority: 'preferred-first',
+      }
+    } catch {}
+  }
+  throw Error('Untrusted route directory')
+}
+
 function tunnel(edge, timeout = 4200) {
   return new Promise((resolve, reject) => {
     const req = https.request({
       hostname: edge.host,
-      port: edge.port,
+      port: edge.port || 443,
       ca: edge.ca,
       agent: edge.agent ?? false,
       path: '/relay',
@@ -62,15 +119,16 @@ function tunnel(edge, timeout = 4200) {
 
 // For main-process transfers, TLS is authenticated against the original
 // service certificate inside the tunnel. Never forward a bearer to the edge.
-function agent(core, edge) {
+function agent(target, edge) {
   const pool = new https.Agent({ keepAlive: false, maxCachedSessions: 0 })
   pool.createConnection = (_options, cb) => {
     tunnel(edge).then((socket) => {
       const s = tls.connect({
         socket,
-        host: core.host,
-        ca: core.ca,
-        ...(net.isIP(core.host) ? {} : { servername: core.host }),
+        host: target.host,
+        port: target.port || 443,
+        ca: target.ca,
+        ...(net.isIP(target.host) ? {} : { servername: target.host }),
       })
       const fail = (err) => {
         s.destroy()
@@ -81,7 +139,7 @@ function agent(core, edge) {
       s.once('secureConnect', () => {
         s.setTimeout(0)
         s.off('error', fail)
-        if (s.getPeerCertificate().fingerprint256 !== core.pin) return fail(Error('Wrong core certificate'))
+        if (s.getPeerCertificate().fingerprint256 !== target.pin) return fail(Error('Wrong core certificate'))
         cb(null, s)
       })
     }, cb)
@@ -90,7 +148,8 @@ function agent(core, edge) {
 }
 
 // Only the app's Electron session uses this ephemeral loopback listener.
-// Chromium still validates the original core certificate for HTTPS and WSS.
+// Chromium still validates the pinned core certificate for HTTPS and WSS,
+// while open() may dial either the primary core, a relay, or a failover core.
 async function bridge(core, open) {
   const server = http.createServer({ headersTimeout: 5000 }, (_req, res) => res.writeHead(403).end())
   server.maxConnections = 96
@@ -100,7 +159,7 @@ async function bridge(core, open) {
     client.setKeepAlive(true, 15000)
     if (req.url !== core.host + ':' + (core.port || 443)) return client.destroy()
     try {
-      const peer = await open()
+      const peer = await open(req.url)
       if (client.destroyed) return peer.destroy()
       peer.on('error', () => client.destroy())
       peer.on('close', () => client.destroy())
@@ -123,9 +182,9 @@ function rank(samples, current) {
   const cost = (s) => s.ms + (s.edge ? 12 : 0) - (s.host === current ? 20 : 0)
   return samples.filter((s) => Number.isFinite(s.ms) && s.ms > 0).sort((a, b) => cost(a) - cost(b))
 }
-function direct(core) {
+function direct(endpoint) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect(core.port || 443, core.host)
+    const socket = net.connect(endpoint.port || 443, endpoint.host)
     socket.on('error', reject)
     socket.setTimeout(4200, () => socket.destroy(Error('Core timeout')))
     socket.once('connect', () => {
@@ -140,4 +199,4 @@ function misses(active, current, selected, count, failed) {
   if (!active || current === selected || failed === current) return 0
   return count + 1
 }
-module.exports = { direct, misses, signedDirectory, agent, tunnel, bridge, rank }
+module.exports = { direct, misses, signedDirectory, signedDirectoryV2, agent, tunnel, bridge, rank }

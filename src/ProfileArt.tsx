@@ -4,6 +4,8 @@ import { Scene, hasScene } from './cosmetics/scenes'
 import { BannerOverlay, effects } from './cosmetics/effects'
 import { Picture } from './Avatar'
 import type { Look } from './model'
+import { findPortalEffect, findPortalScene, usePortal } from './portal'
+import { PortalBannerEffect } from './cosmetics/portalRenderers'
 
 export const themes = [
   ['Twilight', '#baafff', '#372a62'],
@@ -132,8 +134,12 @@ export function Horizon() {
 }
 
 export function ProfileEffect({ effect }: { effect?: string }) {
+  usePortal()
   const entry = effects.find((item) => item.id === effect)
-  if (!entry?.id) return null
+  if (!entry?.id) {
+    const portalEffect = effect ? findPortalEffect(effect) : undefined
+    return portalEffect ? <PortalBannerEffect item={portalEffect} /> : null
+  }
   if (entry.group !== 'Classic') return <BannerOverlay id={entry.id} />
   return (
     <div ref={pauseOffscreen} className="pc-effect" data-effect={effect} aria-hidden>
@@ -161,19 +167,24 @@ export function ProfileEffect({ effect }: { effect?: string }) {
 }
 
 // The banner shown on profile cards and member menus: an uploaded image first,
-// then the chosen built-in scene, then the default horizon.
+// then the chosen built-in or Portal scene, then the default horizon.
 export function ProfileBanner({ user }: { user: Look & { vip?: boolean } }) {
+  usePortal()
   const effect = effects.find((item) => item.id === user.effect)
+  const portalEffect = !effect && user.effect ? findPortalEffect(user.effect) : undefined
+  const effectVip = effect?.vip || portalEffect?.vip
+  const portalScene = user.scene ? findPortalScene(user.scene) : undefined
+  const allowScene = !!user.scene && hasScene(user.scene) && (!portalScene?.vip || !!user.vip)
   return (
     <>
       {user.banner ? (
         <Picture picture={user.banner} className="pc-image" />
-      ) : user.scene && hasScene(user.scene) ? (
-        <Scene id={user.scene} />
+      ) : allowScene ? (
+        <Scene id={user.scene!} />
       ) : (
         <Horizon />
       )}
-      {(!effect?.vip || user.vip) && <ProfileEffect effect={user.effect} />}
+      {(!effectVip || user.vip) && <ProfileEffect effect={user.effect} />}
     </>
   )
 }

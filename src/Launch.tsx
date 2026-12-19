@@ -6,13 +6,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { Minus, X } from 'lucide-react'
 import { Clearwave } from './Clearwave'
 import { applyInterfaceScale } from './scale'
-import { shufflePhrases } from './launchPhrases'
+import { buildLaunchSequence, getPortal, refreshPortal, subscribe } from './portal'
 import './launch.css'
 
 const Ready = createContext<(() => void) | undefined>(undefined)
@@ -38,15 +39,36 @@ export function useLaunchReady(ready: boolean) {
 }
 
 function Splash({ phase, update }: { phase: Exclude<Phase, 'done'>; update: LaunchUpdateStatus }) {
-  const [lines] = useState(shufflePhrases)
+  const [plan, setPlan] = useState(() => buildLaunchSequence(getPortal()))
   const [index, setIndex] = useState(0)
   const expanding = phase === 'expanding' || phase === 'revealing'
+  const expandingRef = useRef(expanding)
+  expandingRef.current = expanding
+  const portalSigRef = useRef(() => {
+    const p = getPortal()
+    return p ? `${p.revision}:${p.updatedAt}` : ''
+  })
+  const lastSig = useRef(portalSigRef.current())
   const updating = update.stage !== 'idle'
   useEffect(() => {
-    if (expanding || updating) return
-    const timer = window.setInterval(() => setIndex((n) => (n + 1) % lines.length), 1700)
+    const off = subscribe(() => {
+      const next = getPortal()
+      const sig = next ? `${next.revision}:${next.updatedAt}` : ''
+      if (!next || sig === lastSig.current) return
+      lastSig.current = sig
+      if (!expandingRef.current) {
+        setPlan(buildLaunchSequence(next))
+        setIndex(0)
+      }
+    })
+    void refreshPortal()
+    return off
+  }, [])
+  useEffect(() => {
+    if (expanding || updating || !plan.lines.length) return
+    const timer = window.setInterval(() => setIndex((n) => (n + 1) % plan.lines.length), plan.intervalMs)
     return () => clearInterval(timer)
-  }, [expanding, updating, lines])
+  }, [expanding, updating, plan])
   useLayoutEffect(() => {
     const root = document.getElementById('root')!
     root.inert = true
@@ -87,11 +109,14 @@ function Splash({ phase, update }: { phase: Exclude<Phase, 'done'>; update: Laun
           <strong>lucid</strong>
           <span className="launch-beta">BETA</span>
         </div>
-        <div className="launch-phrase">
+        <div
+          className="launch-phrase"
+          style={{ '--launch-phrase-ms': `${plan.intervalMs}ms` } as CSSProperties}
+        >
           {statusText ? (
             <span className="launch-status">{statusText}</span>
           ) : (
-            <span key={index}>{lines[index]}</span>
+            <span key={`${plan.intervalMs}-${index}`}>{plan.lines[index % plan.lines.length]}</span>
           )}
         </div>
         <div className="launch-progress" aria-hidden="true">

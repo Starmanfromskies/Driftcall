@@ -389,7 +389,7 @@ test('Driftcall HTTPS integration', { timeout: 60000 }, async (t) => {
     const st = await ada('state')
     assert.equal(st.users.find((u) => u.id === k).scene, 'aurora')
     assert.equal(st.servers[0].members.find((m) => m.userId === k).look.scene, 'harbor')
-    await kai('profile', { scene: 'x'.repeat(25) }, 400)
+    await kai('profile', { scene: 'x'.repeat(49) }, 400)
     await kai('profile', { scope: 'server', serverId: home.id, reset: true })
     await kai('profile', { scene: '' })
     const after = await ada('state')

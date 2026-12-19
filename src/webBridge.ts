@@ -99,8 +99,7 @@ async function download(messageId: number, name: string, token: string) {
 function notify(payload: string | DesktopNotificationPayload, body?: string) {
   const item: DesktopNotificationPayload =
     typeof payload === 'string' ? { id: crypto.randomUUID(), kind: 'message', title: payload, body } : payload
-  // In-app toasts cover a focused tab. The browser shows system notifications otherwise.
-  if (!('Notification' in window) || (document.hasFocus() && !item.forceDesktop)) return
+  if (!('Notification' in window)) return
   const show = () => {
     if (Notification.permission !== 'granted') return
     shown.get(item.id)?.close()

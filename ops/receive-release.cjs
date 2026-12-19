@@ -129,6 +129,10 @@ function receive(dir, key, fd = 0) {
 module.exports = { receive }
 if (require.main === module) {
   if (process.env.SSH_ORIGINAL_COMMAND !== 'lucid-publish-v1') process.exit(2)
-  receive('/opt/driftcall/updates', fs.readFileSync('/opt/driftcall/publisher.pub'))
+  const base =
+    fs.existsSync('/opt/lucid-media/media-endpoint') && fs.existsSync('/opt/lucid-media/publisher.pub')
+      ? '/opt/lucid-media'
+      : '/opt/driftcall'
+  receive(join(base, 'updates'), fs.readFileSync(join(base, 'publisher.pub')))
   console.log('Published')
 }

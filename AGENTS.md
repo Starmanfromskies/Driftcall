@@ -25,8 +25,32 @@ This directory is the complete, independent Driftcall Git checkout. Opening the 
 | Electron, tray and capture sources | [desktop/main.cjs](desktop/main.cjs), [desktop/tray.cjs](desktop/tray.cjs), [desktop/preload.cjs](desktop/preload.cjs), [src/env.d.ts](src/env.d.ts) |
 | Clearwave and speaking indicators | [src/Clearwave.tsx](src/Clearwave.tsx), [src/wave.ts](src/wave.ts), [src/Appearance.tsx](src/Appearance.tsx), [tests/tray.test.mjs](tests/tray.test.mjs) |
 | Owner panel and call routing | [admin](admin/package.json), [APP control](admin/ui/AppControl.tsx), [owner commands](server/admin.mjs), [feature registry](server/features.mjs), [entitlements](server/entitlements.mjs), [role badges](src/RoleBadge.tsx), [feature gates](src/FeatureGate.tsx), [routing](server/fleet.mjs), [media gateway](server/node.mjs), [node discovery](desktop/network.cjs), [operations](ops/README.md#lucid-admin-and-call-servers) |
+| Lucid Portal (live zero-update content) | [src/portal.ts](src/portal.ts), [src/portalModel.ts](src/portalModel.ts), [src/cosmetics/portalRenderers.tsx](src/cosmetics/portalRenderers.tsx), [src/cosmetics/portal.css](src/cosmetics/portal.css), [src/launchPhrases.ts](src/launchPhrases.ts), [tests/portal.test.mjs](tests/portal.test.mjs) |
 | Installer and in-app updates | [desktop/update.cjs](desktop/update.cjs), [build/installer.nsh](build/installer.nsh), [ops/delta.cjs](ops/delta.cjs), [ops/Update.cs](ops/Update.cs), [ops/release.cjs](ops/release.cjs), [ops/publish.cjs](ops/publish.cjs), [ops/verify-update.cjs](ops/verify-update.cjs) |
 | Lucid web version | [browser bridge](src/webBridge.ts), [web gateway](web/server.mjs), [web build mode](vite.config.mjs), [web package](ops/web-package.cjs), [gateway test](tests/web.test.mjs), [operations](ops/README.md#lucid-web) |
+
+## Mandatory Lucid Portal-First Delivery Rule
+
+Lucid includes **Lucid Portal** (`GET /portal/manifest` & `/portal/asset/<id>` on Core, live WebSocket `portal` push events, and the **Lucid Admin Portal tab** / `/api/admin` `portal*` operations) so content, cosmetics, and UX polish reach every Desktop and Web user **instantly with zero binary update** and an automatic **`NEW` badge** (`isNew: true`).
+
+### Portal-managed content areas
+
+1. **Launch phrases, ordering & weights** (`launch.mode`: `'random'` weighted shuffle or `'sequential'` order, `launch.intervalMs`, and `launch.phrases`) — synced pre-login and cached in `localStorage['lucid:portal']`.
+2. **Avatar frames** (`frames`) — animated SVG templates (`orbit-ring`, `prism-halo`, `pulse-crown`, `cyber-hex`, `ember-sparks`, `starlight`, `neon-double`, `crystal-shards`, `flame-aura`, `aurora-wave`) or uploaded transparent PNG/GIF/WebP overlays.
+3. **Animated banner scenes** (`scenes`) — animated SVG templates (`aurora-ribbons`, `cyber-grid`, `starfield-warp`, `neon-horizon`, `ember-drift`, `ocean-waves`, `prism-mesh`, `floating-orbs`) or uploaded artwork.
+4. **Animated display name styles** (`nameStyles`) — single-text-node CSS variable presets (`flow`, `shimmer`, `pulse`, `rainbow`, `neon-flicker`, `wave-glow`, `glitch-tint`, `static`) preserving Persian/Arabic ligatures.
+5. **Banner/profile effects** (`effects`) — SVG particle overlays (`sparks`, `snow`, `petals`, `rain`, `orbs`, `stars`, `scanlines`, `embers`, `bubbles`) or uploaded transparent overlays.
+6. **Profile & App color themes** (`profileThemes`, `appThemes`) — appended dynamically without reindexing built-in palettes.
+7. **Patch notes & live announcements** (`patchNotes`, `announcements`) — prepended into Settings → About Patch notes and displayed as dismissible Workspace banners.
+8. **Camera virtual backgrounds** (`cameraBackgrounds`) — curated 1-click backgrounds fetched through Blob object URLs.
+9. **Stickers, GIFs & animated emojis** (`expressions`) — merged into the chat expression picker and sent via standard attachments.
+10. **Recognized game titles** (`games`) — merged dynamically into `trackGames` alongside built-in and user custom games on Windows and Linux.
+
+### Explicit directive for all future agents and chats
+
+> **Whenever a requested change can be delivered through Lucid Portal, DO NOT rebuild or release new desktop/web client binaries — publish or update the content via Lucid Portal (Admin Portal tab or `/api/admin` `portal*` ops) with `isNew: true` so every client updates live with a `NEW` badge and zero binary update.**
+>
+> Only bump the app version and release new Desktop/Web binaries when changing client code, native Electron features, security/network transport, or adding new Portal renderer templates/capabilities.
 
 ## Mandatory Lucid Admin Synchronization (APP Feature Registry)
 

@@ -171,13 +171,15 @@ async function start() {
       return done({ cancel: true })
     }
     if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return done({})
+    const isCoreHost = url.hostname === network.core.host
     const endpoint = network.lookup(url.hostname)
+    const expectedPort = isCoreHost ? (network.core.port ?? 443) : (endpoint?.port ?? 443)
     done({
       cancel:
         !endpoint ||
-        Number(url.port || 443) !== (endpoint.port ?? 443) ||
+        Number(url.port || 443) !== expectedPort ||
         !['https:', 'wss:'].includes(url.protocol) ||
-        (endpoint !== network.core && !/^\/rtc(?:\/|$)/.test(url.pathname)),
+        (!isCoreHost && !/^\/rtc(?:\/|$)/.test(url.pathname)),
     })
   })
   ses.setCertificateVerifyProc(({ hostname, certificate }, done) => {
@@ -185,7 +187,9 @@ async function start() {
     if (!endpoint) return done(-2)
     try {
       const cert = new crypto.X509Certificate(certificate.data)
-      return done(cert.fingerprint256 === endpoint.pin ? 0 : -2)
+      if (cert.fingerprint256 === endpoint.pin) return done(0)
+      if (hostname === network.core.host && network.trustedCorePin(cert.fingerprint256)) return done(0)
+      return done(-2)
     } catch {
       return done(-2)
     }
@@ -293,7 +297,6 @@ async function start() {
     iconPath: path.join(__dirname, 'icon.png'),
   })
   let lastSharedDisplayId = ''
-  win.on('focus', () => notifications.clearAll())
   win.webContents.on('render-process-gone', () => {
     notifications.clearAll()
     streamOverlay.stop()
@@ -425,8 +428,27 @@ async function start() {
       }
     })
     let ready
+    let readyFallback
     const initialScreen = new Promise((resolve) => {
-      ready = resolve
+      ready = () => {
+        if (readyFallback) {
+          clearTimeout(readyFallback)
+          readyFallback = undefined
+        }
+        resolve()
+      }
+      // Fail-safe so no renderer state edge case can ever softlock the splash screen forever.
+      readyFallback = setTimeout(() => {
+        readyFallback = undefined
+        resolve()
+      }, 15000)
+      readyFallback.unref?.()
+    })
+    layer.once('closed', () => {
+      if (readyFallback) {
+        clearTimeout(readyFallback)
+        readyFallback = undefined
+      }
     })
     on('launch-ready', () => ready())
     const intro = (name, action) =>
@@ -680,8 +702,6 @@ async function start() {
     if (what === 'close') win.close()
   })
   on('notify', (payload, body) => {
-    const force = !!(payload && typeof payload === 'object' && payload.forceDesktop)
-    if (!force && win.isFocused() && win.isVisible() && !win.isMinimized()) return
     if (typeof payload === 'string' && typeof body === 'string') {
       notifications.show({ kind: 'message', title: payload, body })
       return

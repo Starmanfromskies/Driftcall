@@ -60,10 +60,11 @@ mv node-v24.20.0-linux-x64 bundle/runtime
 export PATH="$PWD/bundle/runtime/bin:$PATH"
 step dependencies
 (cd server && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --cache "$work/npm-cache")
+for file in server/*.mjs; do node --check "$file"; done
 mv server bundle/server
 chmod -R a+rX bundle/server bundle/runtime
 install -m 0644 core.crt bundle/core.crt
-install -d -m 0755 bundle/updates
+ln -s /var/lib/lucid-media/updates bundle/updates
 step ports
 chosen=$(python3 ports.py "$sshport") || fail ports
 read -r gateway signaling tcp udp <<<"$chosen"
@@ -84,7 +85,9 @@ LK_PORT=$signaling
 TLS_CERT=$base/tls.crt
 CORE=$core
 CORE_CERT=$base/core.crt
-UPDATES=$base/updates
+UPDATES=/var/lib/lucid-media/updates
+CORE_FALLBACKS_FILE=/var/lib/lucid-media/core-fallbacks.json
+TRAFFIC_STATE_FILE=/var/lib/lucid-media/traffic-state.json
 LK_KEY=$key
 LK_SECRET=$secret
 EOF
@@ -117,11 +120,13 @@ Wants=lucid-livekit.service
 StartLimitIntervalSec=0
 [Service]
 DynamicUser=yes
+StateDirectory=lucid-media lucid-media/updates
 WorkingDirectory=$base/server
 LoadCredential=tls.key:$base/tls.key
 Environment=TLS_KEY=%d/tls.key
 EnvironmentFile=$base/service.env
 ExecStart=$base/runtime/bin/node node.mjs
+IPAccounting=yes
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 EOF
@@ -135,6 +140,7 @@ DynamicUser=yes
 WorkingDirectory=$base
 LoadCredential=livekit.yaml:$base/livekit.yaml
 ExecStart=$base/livekit-server --config %d/livekit.yaml
+IPAccounting=yes
 LimitNOFILE=65536
 EOF
 for svc in lucid-gateway.service lucid-livekit.service; do

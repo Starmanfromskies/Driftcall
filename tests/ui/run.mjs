@@ -377,10 +377,18 @@ try {
       await choices.selectOption('stream')
       await button('Preview').click()
       await page.waitForFunction(() => window.__harness.starts.length === 1)
+      assert.equal(await page.getByRole('switch', { name: 'In-app notification cards' }).count(), 0)
       await button('Test card').click()
-      await $('.ln-card[data-kind="mention"]').waitFor()
-      await $('.ln-card[data-kind="mention"] .ln-close').click()
-      await $('.ln-card[data-kind="mention"]').waitFor({ state: 'detached' })
+      await page.waitForFunction(() =>
+        window.__harness.notifications.some((n) => n.kind === 'mention' && n.id?.startsWith('test:')),
+      )
+      assert.equal(await $('.ln-card').count(), 0)
+      const testNote = await page.evaluate(() =>
+        window.__harness.notifications.findLast((n) => n.kind === 'mention' && n.id?.startsWith('test:')),
+      )
+      assert.equal(testNote.badge, 'MENTIONED YOU')
+      assert.equal(testNote.title, 'Alex')
+      assert.equal(testNote.forceDesktop, true)
       const volume = page.getByLabel('Sound volume')
       await volume.press('Home')
       assert.ok(await button('Preview').isDisabled())
@@ -681,26 +689,54 @@ try {
     window.__harness.state.users[1].voiceId = 30
     window.__harness.emit({ type: 'state' })
   })
-  await $('.ln-card[data-kind="call"]').waitFor()
-  await button('Answer', $('.ln-card[data-kind="call"]')).waitFor()
-  await button('Decline', $('.ln-card[data-kind="call"]')).waitFor()
+  assert.equal(await $('.ln-card').count(), 0)
   assert.equal(await page.evaluate(() => window.__harness.starts.length), 0)
+  assert.equal(
+    await page.evaluate(() => window.__harness.notifications.some((n) => n.kind === 'call')),
+    false,
+  )
   await page.evaluate(() => {
     localStorage.removeItem('silent:1:30')
     window.dispatchEvent(new Event('lucid-alerts'))
   })
   await page.waitForFunction(() => window.__harness.starts.some((node) => node.loop))
-  await shot('notify-call')
-  await button('Decline', $('.ln-card[data-kind="call"]')).click()
-  await $('.ln-card[data-kind="call"]').waitFor({ state: 'detached' })
+  await page.waitForFunction(() =>
+    window.__harness.notifications.some((n) => n.kind === 'call' && n.id === 'call:30'),
+  )
+  assert.equal(await $('.ln-card').count(), 0)
+  const callNote = await page.evaluate(() =>
+    window.__harness.notifications.findLast((n) => n.kind === 'call' && n.id === 'call:30'),
+  )
+  assert.equal(callNote.badge, 'INCOMING CALL')
+  assert.equal(callNote.title, 'Mina')
+  assert.equal(callNote.acceptLabel, 'Answer')
+  assert.equal(callNote.declineLabel, 'Decline')
+  assert.equal(callNote.persistent, true)
+  await page.evaluate(() => {
+    window.__harness.notificationAction?.({
+      id: 'call:30',
+      kind: 'call',
+      action: 'decline',
+      channelId: 30,
+    })
+  })
   await page.waitForFunction(() => window.__harness.ended === 1)
+  assert.ok(await page.evaluate(() => window.__harness.dismissedNotifications.includes('call:30')))
   await page.evaluate(() => {
     window.__harness.state.users[1].voiceId = null
     window.__harness.emit({ type: 'state' })
   })
-  // Verify mention & direct message bottom-right cards and click-to-jump navigation
+  // Verify mention & direct message dispatch to desktop overlay (not in-app cards) and click-to-jump IPC
   await page.evaluate(() => {
     localStorage.removeItem('silent:1:12')
+    window.__harness.emit({
+      type: 'messages',
+      action: 'send',
+      channelId: 10,
+      userId: 2,
+      messageId: 900,
+      preview: 'Already reading #general right now',
+    })
     window.__harness.emit({
       type: 'messages',
       action: 'send',
@@ -718,17 +754,46 @@ try {
       preview: 'سلام! آماده بازی هستی؟',
     })
   })
-  await $('.ln-card[data-kind="mention"]').waitFor()
-  await $('.ln-card[data-kind="message"]').waitFor()
-  assert.match(await $('.ln-card[data-kind="mention"]').innerText(), /MENTIONED YOU/)
-  assert.match(await $('.ln-card[data-kind="message"]').innerText(), /DIRECT MESSAGE/)
-  await shot('notify-mention-dm')
-  await $('.ln-card[data-kind="mention"]').click()
-  await $('.ln-card[data-kind="mention"]').waitFor({ state: 'detached' })
+  await page.waitForFunction(
+    () =>
+      window.__harness.notifications.some((n) => n.kind === 'mention' && n.channelId === 12) &&
+      window.__harness.notifications.some((n) => n.kind === 'message' && n.channelId === 30),
+  )
+  assert.equal(await $('.ln-card').count(), 0)
+  const msgNotes = await page.evaluate(() => ({
+    sameChannel: window.__harness.notifications.some((n) => n.channelId === 10),
+    mention: window.__harness.notifications.findLast((n) => n.kind === 'mention' && n.channelId === 12),
+    dm: window.__harness.notifications.findLast((n) => n.kind === 'message' && n.channelId === 30),
+  }))
+  assert.equal(msgNotes.sameChannel, false)
+  assert.equal(msgNotes.mention.badge, 'MENTIONED YOU')
+  assert.equal(msgNotes.mention.title, 'Mina')
+  assert.equal(msgNotes.dm.badge, 'DIRECT MESSAGE')
+  assert.equal(msgNotes.dm.title, 'Mina')
+  await page.evaluate((note) => {
+    window.__harness.notificationAction?.({
+      id: note.id,
+      kind: note.kind,
+      action: 'open',
+      serverId: note.serverId,
+      channelId: note.channelId,
+      messageId: note.messageId,
+    })
+  }, msgNotes.mention)
   await page.waitForFunction(() => document.querySelector('.dc-header')?.textContent?.includes('clips'))
-  await $('.ln-card[data-kind="message"]').click()
-  await $('.ln-card[data-kind="message"]').waitFor({ state: 'detached' })
+  assert.ok(await page.evaluate((id) => window.__harness.dismissedNotifications.includes(id), msgNotes.mention.id))
+  await page.evaluate((note) => {
+    window.__harness.notificationAction?.({
+      id: note.id,
+      kind: note.kind,
+      action: 'open',
+      serverId: note.serverId,
+      channelId: note.channelId,
+      messageId: note.messageId,
+    })
+  }, msgNotes.dm)
   await page.waitForFunction(() => document.querySelector('.dc-header')?.textContent?.includes('Mina'))
+  assert.ok(await page.evaluate((id) => window.__harness.dismissedNotifications.includes(id), msgNotes.dm.id))
   // Verify desktop overlay action IPC opens the requested channel directly
   await page.evaluate(() => {
     window.__harness.notificationAction?.({
@@ -740,6 +805,23 @@ try {
     })
   })
   await page.waitForFunction(() => document.querySelector('.dc-header')?.textContent?.includes('general'))
+  // Verify opening a channel manually dismisses pending desktop notifications for that channel
+  await page.evaluate(() => {
+    window.__harness.emit({
+      type: 'messages',
+      action: 'send',
+      channelId: 12,
+      userId: 2,
+      messageId: 903,
+      preview: 'New clip posted',
+    })
+  })
+  await page.waitForFunction(() =>
+    window.__harness.notifications.some((n) => n.id === 'msg:12:903'),
+  )
+  await $('[data-channel-id="12"]').click()
+  await page.waitForFunction(() => window.__harness.dismissedNotifications.includes('msg:12:903'))
+  await $('[data-channel-id="10"]').click()
   await $('.spaces [title="Friends and direct messages"]').click()
   await $('.sidebar .person[data-member-id="2"]').click()
   await button('Start a voice call').click()
@@ -879,11 +961,29 @@ try {
   })
   await $('[data-channel-id="15"]').waitFor()
   await page.evaluate(() => window.__harness.emit({ type: 'inviteVoice', userId: 2, channelId: 11 }))
-  await $('.ln-card[data-kind="invite"]').waitFor()
-  await button('Decline', $('.ln-card[data-kind="invite"]')).waitFor()
-  await shot('notify-invite')
-  await button('Join voice', $('.ln-card[data-kind="invite"]')).click()
+  await page.waitForFunction(() =>
+    window.__harness.notifications.some((n) => n.kind === 'invite' && n.channelId === 11),
+  )
+  assert.equal(await $('.ln-card').count(), 0)
+  const inviteNote = await page.evaluate(() =>
+    window.__harness.notifications.findLast((n) => n.kind === 'invite' && n.channelId === 11),
+  )
+  assert.equal(inviteNote.badge, 'VOICE INVITE')
+  assert.equal(inviteNote.title, 'Mina')
+  assert.equal(inviteNote.acceptLabel, 'Join voice')
+  assert.equal(inviteNote.declineLabel, 'Decline')
+  await page.evaluate((note) => {
+    window.__harness.notificationAction?.({
+      id: note.id,
+      kind: 'invite',
+      action: 'join',
+      serverId: note.serverId,
+      channelId: note.channelId,
+      userId: note.userId,
+    })
+  }, inviteNote)
   await $('.vc-call .vc-status:not(.off)').waitFor()
+  assert.ok(await page.evaluate((id) => window.__harness.dismissedNotifications.includes(id), inviteNote.id))
   await page.evaluate(() => window.__harness.quality('poor'))
   await $('.vc-smart-pill').waitFor()
   assert.match(await $('.vc-smart-pill').innerText(), /Smart · 48 kbps/)

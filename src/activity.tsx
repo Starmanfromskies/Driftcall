@@ -32,11 +32,15 @@ export function useGames(
   online: boolean,
   send: (value: unknown) => void,
   allowed = true,
+  extraGames?: Record<string, string>,
 ) {
   const [revision, update] = useState(0)
   const current = useRef<{ name: string; total: number; since: number } | undefined>(undefined)
   const dispatch = useRef(send)
   dispatch.current = send
+  const extraKey = extraGames ? JSON.stringify(extraGames) : ''
+  const extraRef = useRef(extraGames)
+  extraRef.current = extraGames
   useEffect(() => {
     const reload = () => update((v) => v + 1)
     window.addEventListener('game-config', reload)
@@ -84,13 +88,14 @@ export function useGames(
       window.dispatchEvent(new CustomEvent('game-sample', { detail: title }))
     }
     const off = window.drift.onGame(sample)
-    window.drift.trackGames(config.custom)
+    const mergedCustom = extraRef.current ? { ...extraRef.current, ...config.custom } : config.custom
+    window.drift.trackGames(mergedCustom)
     return () => {
       off()
       window.drift.trackGames(null)
       sample('')
     }
-  }, [uid, revision, allowed])
+  }, [uid, revision, allowed, extraKey])
   useEffect(() => {
     const game = current.current
     if (online && allowed && game)

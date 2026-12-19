@@ -1,0 +1,416 @@
+/* Dynamic zero-update Lucid Portal cosmetics, NEW badge, camera backgrounds and live announcement banner. */
+
+/* Crisp high-contrast NEW pill badge across pickers, themes, expressions, backgrounds & patch notes. */
+.portal-new-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 1.5px 5.5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #11160c;
+  background: var(--green, #b5f369);
+  box-shadow:
+    0 1px 4px #00000066,
+    0 0 0 1px #0000002e;
+  user-select: none;
+}
+
+/* Corner-anchored badge inside gallery tiles, theme cards, expressions and camera backgrounds. */
+.pc-frame-grid button > .portal-new-badge,
+.pc-picks button > .portal-new-badge,
+.pc-names button > .portal-new-badge,
+.pc-palettes button > .portal-new-badge,
+.ap-theme > .portal-new-badge,
+.dc-card > .portal-new-badge,
+.vc-portal-bg-btn > .portal-new-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pc-palettes button {
+  position: relative;
+}
+
+.pc-palettes button > .portal-new-badge {
+  top: 2px;
+  left: 2px;
+  font-size: 8px;
+  padding: 1px 4px;
+}
+
+.ap-theme {
+  position: relative;
+}
+
+/* Portal avatar frame image overlay (loaded via blob: URL for CSP compliance). */
+.dc-avatar-face > img.af-portal-img {
+  position: absolute;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+.af-portal-img[data-compact='true'] {
+  scale: 0.94;
+}
+.dc-avatar-face.speaking .af-portal-img {
+  opacity: 0.86;
+}
+.dc-avatar-face.speaking .af-portal-img[data-compact='true'] {
+  opacity: 0.38;
+}
+
+/* Speed-scaled animations inside Portal SVG avatar frames. */
+@media (prefers-reduced-motion: no-preference) {
+  .af-portal-svg .af-revolve {
+    animation-duration: calc(8s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-twirl {
+    animation-duration: calc(22s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-tilt {
+    animation-duration: calc(4s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-pulse {
+    animation-duration: calc(2.8s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-drift {
+    animation-duration: calc(2.4s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-ember {
+    animation-duration: calc(2s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-shimmer {
+    animation-duration: calc(3.2s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-flame {
+    animation-duration: calc(1.55s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-sway {
+    animation-duration: calc(3s / var(--p-speed, 1));
+  }
+  .af-portal-svg .af-bubble {
+    animation-duration: calc(3.2s / var(--p-speed, 1));
+  }
+}
+
+/* Portal banner scene & effect image layers. */
+.pc-portal-scene-img,
+.pc-portal-effect-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Dynamic Portal display-name styles: single text node so Persian/Arabic ligatures never break. */
+.dc-display[data-portal-anim] {
+  font-weight: var(--pn-weight, 720);
+  font-style: var(--pn-style, normal);
+  letter-spacing: var(--pn-spacing, normal);
+  font-family: var(--pn-font, inherit);
+  color: transparent;
+  background-image: var(--pn-grad);
+  background-size: 220% 100%;
+  background-position: 0% 50%;
+  background-repeat: repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 0 3px var(--pn-glow, transparent));
+}
+
+.dc-display[data-portal-anim='static'] {
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+.dc-display[data-portal-anim='shimmer'] {
+  background-image:
+    linear-gradient(105deg, transparent 32%, #ffffffeb 50%, transparent 68%),
+    var(--pn-grad);
+  background-size:
+    2.8em 100%,
+    100% 100%;
+  background-repeat: no-repeat;
+  background-position:
+    25% 0,
+    0 0;
+}
+
+.dc-display[data-portal-anim='rainbow'] {
+  background-image: linear-gradient(
+    90deg,
+    #ff6b7b 0%,
+    #ffc254 17%,
+    #b5f369 33%,
+    #52e8ff 50%,
+    #9e88ff 67%,
+    #ff79db 83%,
+    #ff6b7b 100%
+  );
+  background-size: 9em 100%;
+  background-position: 0 0;
+}
+
+.dc-display[data-portal-anim='neon-flicker'] {
+  background-size: 100% 100%;
+  filter: drop-shadow(0 0 2px var(--pn-glow, transparent)) drop-shadow(0 0 8px var(--pn-glow, transparent));
+}
+
+.dc-display[data-portal-anim='glitch-tint'] {
+  background-size: 200% 100%;
+  filter: drop-shadow(-1px 0 0 #38e8ffaa) drop-shadow(1px 0 0 #ff4f9aaa);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dc-display[data-portal-anim='flow'] {
+    animation: pn-flow var(--pn-speed, 3.6s) linear infinite;
+  }
+  .dc-display[data-portal-anim='shimmer'] {
+    animation: pn-shimmer var(--pn-speed, 3.2s) ease-in-out infinite;
+  }
+  .dc-display[data-portal-anim='pulse'] {
+    animation: pn-pulse var(--pn-speed, 2.8s) ease-in-out infinite;
+  }
+  .dc-display[data-portal-anim='rainbow'] {
+    animation: pn-rainbow var(--pn-speed, 3.6s) linear infinite;
+  }
+  .dc-display[data-portal-anim='neon-flicker'] {
+    animation: pn-flicker var(--pn-speed, 4.4s) steps(1, end) infinite;
+  }
+  .dc-display[data-portal-anim='wave-glow'] {
+    animation:
+      pn-flow var(--pn-speed, 4s) linear infinite,
+      pn-pulse var(--pn-speed, 3s) ease-in-out infinite;
+  }
+  .dc-display[data-portal-anim='glitch-tint'] {
+    animation: pn-glitch var(--pn-speed, 3.4s) steps(1, end) infinite;
+  }
+}
+
+@keyframes pn-flow {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 220% 50%;
+  }
+}
+
+@keyframes pn-shimmer {
+  0%,
+  46% {
+    background-position:
+      -3em 0,
+      0 0;
+  }
+  100% {
+    background-position:
+      calc(100% + 3em) 0,
+      0 0;
+  }
+}
+
+@keyframes pn-pulse {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 2px var(--pn-glow, transparent));
+  }
+  50% {
+    filter: drop-shadow(0 0 7px var(--pn-glow, transparent))
+      drop-shadow(0 0 13px var(--pn-glow, transparent));
+  }
+}
+
+@keyframes pn-rainbow {
+  to {
+    background-position: 9em 0;
+  }
+}
+
+@keyframes pn-flicker {
+  0%,
+  44%,
+  47%,
+  100% {
+    opacity: 1;
+  }
+  42%,
+  45.5% {
+    opacity: 0.52;
+  }
+  43% {
+    opacity: 0.86;
+  }
+}
+
+@keyframes pn-glitch {
+  0%,
+  78%,
+  88%,
+  100% {
+    filter: drop-shadow(-0.8px 0 0 #38e8ff88) drop-shadow(0.8px 0 0 #ff4f9a88);
+    background-position: 0% 50%;
+  }
+  80% {
+    filter: drop-shadow(-2px 0 0 #38e8ffdd) drop-shadow(2px 0 0 #ff4f9add);
+    background-position: 35% 50%;
+  }
+  83% {
+    filter: drop-shadow(2px 0 0 #38e8ffdd) drop-shadow(-2px 0 0 #ff4f9add);
+    background-position: 70% 50%;
+  }
+  86% {
+    filter: drop-shadow(-1.5px 0 0 #38e8ffcc) drop-shadow(1.5px 0 0 #ff4f9acc);
+    background-position: 100% 50%;
+  }
+}
+
+@media (forced-colors: active) {
+  .dc-display[data-portal-anim] {
+    color: CanvasText;
+    background: none;
+    filter: none;
+  }
+}
+
+/* Curated Portal camera virtual backgrounds picker inside Voice & Video settings. */
+.vc-portal-bgs {
+  margin-top: 10px;
+}
+.vc-portal-bgs-title {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #a6a8b5;
+  margin-bottom: 6px;
+}
+.vc-portal-bg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+}
+.vc-portal-bg-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #17181d;
+  border: 1px solid #ffffff16;
+  color: #dcdee8;
+  font-size: 11px;
+  font-weight: 540;
+  text-align: left;
+  overflow: hidden;
+  transition:
+    border-color 0.14s,
+    background-color 0.14s;
+}
+.vc-portal-bg-btn:enabled:hover {
+  border-color: #ffffff44;
+  background: #21232b;
+}
+.vc-portal-bg-btn[aria-pressed='true'] {
+  border-color: var(--green, #b5f369);
+  box-shadow: inset 0 0 0 1px var(--green, #b5f369);
+  color: #ffffff;
+}
+.vc-portal-bg-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #22242c;
+}
+.vc-portal-bg-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vc-portal-bg-label {
+  display: block;
+  width: 100%;
+  padding: 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Live Portal announcement strip at the top of Workspace. */
+.portal-announcement {
+  justify-content: space-between;
+  padding: 9px 14px;
+  background: color-mix(in srgb, var(--green, #b5f369) 10%, #1c1e24);
+  border-bottom: 1px solid color-mix(in srgb, var(--green, #b5f369) 24%, transparent);
+  color: #eef0f6;
+}
+.portal-announcement[data-tone='warn'],
+.portal-announcement[data-tone='warning'] {
+  background: rgba(255, 200, 87, 0.12);
+  border-bottom-color: rgba(255, 200, 87, 0.3);
+}
+.portal-announcement[data-tone='alert'],
+.portal-announcement[data-tone='danger'] {
+  background: rgba(242, 84, 102, 0.14);
+  border-bottom-color: rgba(242, 84, 102, 0.32);
+}
+.portal-announcement-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+.portal-announcement-main > svg {
+  color: var(--green, #b5f369);
+  flex-shrink: 0;
+}
+.portal-announcement[data-tone='warn'] .portal-announcement-main > svg,
+.portal-announcement[data-tone='warning'] .portal-announcement-main > svg {
+  color: #ffd57a;
+}
+.portal-announcement[data-tone='alert'] .portal-announcement-main > svg,
+.portal-announcement[data-tone='danger'] .portal-announcement-main > svg {
+  color: #ff9aa6;
+}
+.portal-announcement-main strong {
+  font-weight: 660;
+  color: #ffffff;
+}
+.portal-announcement-main span:not(.portal-new-badge) {
+  color: #d7d9e3;
+}
+.portal-announcement-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.portal-announcement-dismiss {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: #b7bac6 !important;
+  padding: 0 !important;
+}
+.portal-announcement-dismiss:hover {
+  background: #ffffff14;
+  color: #ffffff !important;
+}

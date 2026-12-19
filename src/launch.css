@@ -120,7 +120,7 @@
   }
   .launch-phrase span:not(.launch-status) {
     display: block;
-    animation: launch-line 1700ms ease both;
+    animation: launch-line var(--launch-phrase-ms, 1700ms) ease both;
   }
   .launch[data-phase='loading']:not([data-update]) .launch-progress i {
     width: 38%;

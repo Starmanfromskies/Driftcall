@@ -24,6 +24,7 @@ import {
   Headphones,
   HeadphoneOff,
   LockKeyhole,
+  Megaphone,
   MessageCircle,
   Mic,
   MicOff,
@@ -61,20 +62,26 @@ import { playBuiltinSound, shouldPlayEntrance } from './soundPlayer'
 import type { Channel, Panel, Server, State, Status, User } from './model'
 import { FeatureProvider } from './FeatureGate'
 import { RoleBadge } from './RoleBadge'
-import { NotificationStack } from './NotificationStack'
 import {
   avatarColorFor,
   avatarInitialFor,
   detectMessageMention,
   formatMessagePreview,
   getNotificationPrefs,
-  upsertNotification,
   type NotificationActionEvent,
-  type NotificationActionType,
   type NotificationPayload,
 } from './notifications'
 import { cachedPictureDataUrl } from './pictures'
 import { featureMessage, getFeatureState, isFeatureEnabled } from '../server/features.mjs'
+import {
+  dismissAnnouncement,
+  extractPortalGames,
+  isAnnouncementActive,
+  isPortalItemNew,
+  refreshPortal,
+  usePortal,
+  usePortalDismissalVersion,
+} from './portal'
 
 // Servers older than 1.0.7 answer new actions with this message.
 function friendlyError(e: unknown) {
@@ -373,24 +380,47 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       }),
     [call, status.sharing, deafened],
   )
-  const [toasts, setToasts] = useState<NotificationPayload[]>([])
+  const channelNotifications = useRef<Map<number, Set<string>>>(new Map())
   const latest = useRef({ state, active, watch, call, status, volumes, chatOpen, settings, dms, invitation })
   latest.current = { state, active, watch, call, status, volumes, chatOpen, settings, dms, invitation }
-  const sendDesktop = useCallback((payload: NotificationPayload, avatarId?: string) => {
-    if (localStorage.silent === 'true' || !getNotificationPrefs().desktopPopups) return
+  const sendDesktop = useCallback((payload: NotificationPayload, avatarId?: string, force = false) => {
+    if (!force && (localStorage.silent === 'true' || !getNotificationPrefs().desktopPopups)) return
+    if ((payload.kind === 'message' || payload.kind === 'mention') && payload.channelId != null) {
+      let ids = channelNotifications.current.get(payload.channelId)
+      if (!ids) {
+        ids = new Set()
+        channelNotifications.current.set(payload.channelId, ids)
+      }
+      ids.add(payload.id)
+      if (ids.size > 12) {
+        const oldest = ids.values().next().value
+        if (oldest !== undefined) ids.delete(oldest)
+      }
+    }
+    const item = force ? { ...payload, forceDesktop: true } : payload
     if (!avatarId) {
-      window.drift.notify(payload)
+      window.drift.notify(item)
       return
     }
     void cachedPictureDataUrl(avatarId)
-      .then((avatarImage) => window.drift.notify(avatarImage ? { ...payload, avatarImage } : payload))
-      .catch(() => window.drift.notify(payload))
+      .then((avatarImage) => window.drift.notify(avatarImage ? { ...item, avatarImage } : item))
+      .catch(() => window.drift.notify(item))
   }, [])
   const send = useCallback((data: unknown) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data))
   }, [])
   const sendTyping = useCallback((cid: number) => send({ type: 'typing', channelId: cid }), [send])
-  useGames(me?.id, online, send, isFeatureEnabled(state?.features, 'app.gameActivity'))
+  const portal = usePortal()
+  const portalDismissals = usePortalDismissalVersion()
+  const portalGames = useMemo(() => extractPortalGames(portal), [portal?.games])
+  const activeAnnouncement = useMemo(() => {
+    void portalDismissals
+    return portal?.announcements.find((item) => isAnnouncementActive(item))
+  }, [portal?.announcements, portalDismissals])
+  useEffect(() => {
+    void refreshPortal(true)
+  }, [])
+  useGames(me?.id, online, send, isFeatureEnabled(state?.features, 'app.gameActivity'), portalGames)
   const targets = JSON.stringify(state?.nodes ?? [])
   async function measure() {
     const nodes = latest.current.state?.nodes
@@ -526,6 +556,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         )
           reconnect()
         if (event.type === 'state') void refresh()
+        if (event.type === 'portal') void refreshPortal(true)
         const { state, active, watch, status, volumes: mixVolumes } = latest.current
         if (
           event.type === 'entrance' &&
@@ -591,6 +622,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
               if (!cur.status.deafened && !focusedSameChannel) {
                 playCue(mention.isMention ? 'mention' : 'message')
               }
+              if (focusedSameChannel) return
               if (notifyPrefs.mentionsOnly && !dmInfo && !mention.isMention) return
 
               const kind = mention.isMention ? 'mention' : 'message'
@@ -627,9 +659,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
                 createdAt: Date.now(),
               }
               if (notifyPrefs.desktopPopups) sendDesktop(payload, sender?.avatar)
-              if (notifyPrefs.inAppToasts && !focusedSameChannel && document.hasFocus()) {
-                setToasts((prev) => upsertNotification(prev, payload))
-              }
             }
 
             if (typeof event.preview === 'string' || typeof event.filename === 'string') {
@@ -732,9 +761,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           createdAt: Date.now(),
         }
         if (notifyPrefs.desktopPopups) sendDesktop(payload, sender?.avatar)
-        if (notifyPrefs.inAppToasts && document.hasFocus()) {
-          setToasts((prev) => upsertNotification(prev, payload))
-        }
       }
       return
     }
@@ -815,11 +841,8 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
   ])
   useEffect(() => {
     if (!alert || !callNotification) return
-    const pushCall = () => sendDesktop({ ...callNotification, createdAt: Date.now() }, ringingCaller?.avatar)
-    pushCall()
-    window.addEventListener('blur', pushCall)
+    sendDesktop({ ...callNotification, createdAt: Date.now() }, ringingCaller?.avatar)
     return () => {
-      window.removeEventListener('blur', pushCall)
       window.drift.dismissNotification?.(callNotification.id)
     }
   }, [alert?.id, callNotification, ringingCaller?.avatar, sendDesktop])
@@ -836,10 +859,11 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     const id = active?.id
     if (id && !watch && chatOpen) {
       unread((old) => (old[id] ? { ...old, [id]: 0 } : old))
-      setToasts((prev) => {
-        const next = prev.filter((item) => item.channelId !== id)
-        return next.length === prev.length ? prev : next
-      })
+      const ids = channelNotifications.current.get(id)
+      if (ids?.size) {
+        for (const nid of ids) window.drift.dismissNotification?.(nid)
+        channelNotifications.current.delete(id)
+      }
     }
   }, [active?.id, watch, chatOpen])
   useEffect(() => {
@@ -1025,7 +1049,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
       >,
     ) => {
       window.drift.dismissNotification?.(event.id)
-      setToasts((prev) => prev.filter((item) => item.id !== event.id))
+      if (event.channelId != null) channelNotifications.current.get(event.channelId)?.delete(event.id)
       const cur = latest.current
       if (event.kind === 'call') {
         if (event.action === 'answer' && event.channelId != null) {
@@ -1086,20 +1110,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     },
     [],
   )
-  const onInAppNotificationAction = useCallback(
-    (item: NotificationPayload, act: NotificationActionType) => {
-      handleNotificationAction({
-        id: item.id,
-        kind: item.kind,
-        action: act,
-        channelId: item.channelId,
-        serverId: item.serverId,
-        userId: item.userId,
-        messageId: item.messageId,
-      })
-    },
-    [handleNotificationAction],
-  )
   useEffect(() => window.drift.onNotificationAction?.(handleNotificationAction), [handleNotificationAction])
   useEffect(() => {
     const onTest = () => {
@@ -1120,17 +1130,17 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
         durationMs: 7000,
         createdAt: Date.now(),
       }
-      setToasts((prev) => upsertNotification(prev, sample))
+      sendDesktop(sample, selfUser?.avatar, true)
     }
     window.addEventListener('lucid-test-notification', onTest)
     return () => window.removeEventListener('lucid-test-notification', onTest)
-  }, [])
+  }, [sendDesktop])
 
   const openDMByUser = useCallback((uid: number) => {
     const dm = latest.current.state?.dms.find((d) => d.userId === uid)
     if (dm) actionsRef.current.navigate(0, dm.channelId)
   }, [])
-  useLaunchReady(!!error || (!!me && (!active || watch)))
+  useLaunchReady(!!error || (!!me && (!active || watch || !chatOpen)))
   if (!state || !me)
     return (
       <div className="loading">
@@ -1215,11 +1225,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     })
   }
   const sum = (list: Channel[]) => list.reduce((a, c) => a + (counts[c.id] || 0), 0)
-  const visibleNotifications: NotificationPayload[] = [
-    ...toasts,
-    ...(inviteNotification ? [inviteNotification] : []),
-    ...(callNotification ? [callNotification] : []),
-  ]
   const panelTitle =
     panel &&
     {
@@ -1605,6 +1610,59 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
           </aside>
         )}
         <div className="body">
+          {activeAnnouncement && (
+            <div
+              className="strip portal-announcement"
+              data-tone={
+                typeof activeAnnouncement.config?.tone === 'string'
+                  ? activeAnnouncement.config.tone
+                  : typeof activeAnnouncement.config?.level === 'string'
+                    ? activeAnnouncement.config.level
+                    : 'info'
+              }
+              role="status"
+            >
+              <div className="portal-announcement-main">
+                <Megaphone size={15} aria-hidden />
+                {isPortalItemNew(activeAnnouncement) && <span className="portal-new-badge">NEW</span>}
+                <strong>{activeAnnouncement.label}</strong>
+                {(() => {
+                  const body =
+                    typeof activeAnnouncement.config?.body === 'string'
+                      ? activeAnnouncement.config.body
+                      : typeof activeAnnouncement.config?.message === 'string'
+                        ? activeAnnouncement.config.message
+                        : typeof activeAnnouncement.config?.text === 'string'
+                          ? activeAnnouncement.config.text
+                          : ''
+                  return body && body.trim() !== activeAnnouncement.label.trim() ? <span>{body}</span> : null
+                })()}
+              </div>
+              <div className="portal-announcement-actions">
+                {typeof activeAnnouncement.config?.linkUrl === 'string' &&
+                  /^https:\/\//i.test(activeAnnouncement.config.linkUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => void window.drift.open(activeAnnouncement.config.linkUrl)}
+                    >
+                      {typeof activeAnnouncement.config?.linkLabel === 'string' &&
+                      activeAnnouncement.config.linkLabel.trim()
+                        ? activeAnnouncement.config.linkLabel.trim()
+                        : 'Learn more'}
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  className="portal-announcement-dismiss"
+                  aria-label="Dismiss announcement"
+                  title="Dismiss"
+                  onClick={() => dismissAnnouncement(activeAnnouncement.id)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          )}
           {entranceToast && (
             <div className="strip entrance-strip" role="status">
               <AudioLines size={16} />
@@ -2274,11 +2332,6 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             </form>
           </div>
         )}
-        <NotificationStack
-          items={visibleNotifications}
-          users={serverUserById}
-          onAction={onInAppNotificationAction}
-        />
       </div>
     </FeatureProvider>
   )

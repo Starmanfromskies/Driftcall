@@ -11,6 +11,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true
+IPAccounting=yes
 LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target

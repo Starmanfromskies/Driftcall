@@ -29,6 +29,8 @@ function verifyPackaged(unpackedDir = path.resolve(__dirname, '../release/admin/
     'preload.cjs',
     'remote.cjs',
     'publish.cjs',
+    'hello.cjs',
+    'auth-store.cjs',
     'dist/index.html',
     'desktop/network.cjs',
     'desktop/update.cjs',
@@ -49,6 +51,12 @@ function verifyPackaged(unpackedDir = path.resolve(__dirname, '../release/admin/
     'server/diagnostics.mjs',
     'server/features.mjs',
     'server/entitlements.mjs',
+    'server/portal.mjs',
+    'server/traffic.mjs',
+    'server/updateSync.mjs',
+    'server/version.mjs',
+    'server/package.json',
+    'server/package-lock.json',
   ]
   const missing = required.filter((entry) => !hasPath(header, entry))
   if (missing.length) throw Error('Packaged Lucid Admin app.asar is missing: ' + missing.join(', '))
