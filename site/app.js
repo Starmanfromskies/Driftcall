@@ -9,38 +9,38 @@
   // AUTO-FALLBACK-START
   const FALLBACK_RELEASES = [
     {
-      "tag_name": "v1.0.37",
-      "published_at": "2026-12-19T00:33:19Z",
+      "tag_name": "v1.0.43",
+      "published_at": "2026-12-19T04:58:28Z",
       "assets": [
         {
-          "name": "Lucid-1.0.37-linux-amd64.deb",
-          "size": 131656448,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.37/Lucid-1.0.37-linux-amd64.deb"
+          "name": "Lucid-1.0.43-linux-amd64.deb",
+          "size": 131668504,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-amd64.deb"
         },
         {
-          "name": "Lucid-1.0.37-linux-SHA256SUMS.txt",
+          "name": "Lucid-1.0.43-linux-SHA256SUMS.txt",
           "size": 196,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.37/Lucid-1.0.37-linux-SHA256SUMS.txt"
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-SHA256SUMS.txt"
         },
         {
-          "name": "Lucid-1.0.37-linux-update.json",
+          "name": "Lucid-1.0.43-linux-update.json",
           "size": 541,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.37/Lucid-1.0.37-linux-update.json"
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-update.json"
         },
         {
-          "name": "Lucid-1.0.37-linux-x86_64.AppImage",
-          "size": 159214134,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.37/Lucid-1.0.37-linux-x86_64.AppImage"
+          "name": "Lucid-1.0.43-linux-x86_64.AppImage",
+          "size": 159234912,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-x86_64.AppImage"
         },
         {
-          "name": "Lucid-Setup-1.0.37.exe",
-          "size": 150885709,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.37/Lucid-Setup-1.0.37.exe"
+          "name": "Lucid-Setup-1.0.43.exe",
+          "size": 150895751,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-Setup-1.0.43.exe"
         },
         {
-          "name": "Lucid-Update-1.0.37.exe",
-          "size": 13752320,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.37/Lucid-Update-1.0.37.exe"
+          "name": "Lucid-Update-1.0.43.exe",
+          "size": 28016128,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-Update-1.0.43.exe"
         }
       ]
     }

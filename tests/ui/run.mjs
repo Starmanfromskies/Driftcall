@@ -1,9 +1,13 @@
 // Run against the local Vite fixture only. Neither Electron nor the live chat service is needed.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
+
+const { version: pkgVersion } = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+)
 
 const executablePath = [
   process.env.DRIFTCALL_BROWSER,
@@ -96,6 +100,13 @@ try {
   assert.ok(delay >= 4990 && delay < 7500, 'Delay after initial history in ms ' + delay)
   assert.equal(await $('#root').evaluate((el) => el.inert), false)
   console.log('Launch hold after initial history', Math.round(delay), 'ms')
+  // Regression: launching with chat pane closed (chatOpen=false) must still signal ready instead of hanging on splash.
+  await page.evaluate(() => localStorage.setItem('chatOpen', 'false'))
+  await page.setViewportSize({ width: 420, height: 310 })
+  await page.goto(url + '?intro')
+  await $('.launch[data-phase="ready"]').waitFor({ timeout: 3000 })
+  await page.evaluate(() => localStorage.removeItem('chatOpen'))
+  console.log('Launch ready with closed chat pane passed')
   await page.setViewportSize({ width: 1000, height: 660 })
   await page.goto(url)
   await $('.dc-row').first().waitFor()
@@ -339,12 +350,15 @@ try {
       const patchCard = $('.st-patch-card')
       await patchCard.waitFor()
       await shot('about-patch-notes')
-      assert.match(await patchCard.innerText(), /v1\.0\.38/)
-      assert.match(await patchCard.innerText(), /Installable iPhone/)
-      assert.match(await patchCard.innerText(), /v1\.0\.35/)
+      const initialPatchText = await patchCard.innerText()
+      assert.match(initialPatchText, new RegExp('v' + pkgVersion.replace(/\./g, '\\.')))
+      assert.equal(await patchCard.locator('.st-patch-item').count(), 4)
+      assert.match(initialPatchText, /v1\.0\.42/)
+      assert.doesNotMatch(initialPatchText, /v1\.0\.38/)
       await patchCard.getByRole('button', { name: /earlier updates/i }).click()
-      assert.match(await patchCard.innerText(), /v1\.0\.34/)
-      assert.match(await patchCard.innerText(), /v1\.0\.22/)
+      const expandedPatchText = await patchCard.innerText()
+      assert.match(expandedPatchText, /v1\.0\.34/)
+      assert.match(expandedPatchText, /v1\.0\.22/)
       assert.ok(
         await $('.st-main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
         'About overflows after expanding patch notes',
@@ -1039,6 +1053,118 @@ try {
   await button('End call and install').waitFor()
   await button('Cancel').click()
   console.log('Linux in-call update confirmation passed')
+
+  // Mobile web / iPhone 390x844 layout & background continuity check
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(url + '?web')
+  await $('.dc-row').first().waitFor()
+  // Rooms drawer starts closed on mobile web so chat owns the full screen.
+  assert.equal(await $('.sidebar').count(), 0, 'Rooms drawer must start closed on mobile web')
+  const checkNoOverflow = async (label, selector = '#root') => {
+    const ok = await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+    assert.ok(ok, label + ' overflows horizontally on 390px mobile web')
+  }
+  await checkNoOverflow('Mobile Chat')
+  await shot('mobile-chat')
+
+  // Toggle Rooms drawer, verify scrim, and select Friends to close drawer automatically.
+  await $('.spaces-rooms').click()
+  await $('.sidebar').waitFor()
+  await $('.mobile-scrim').waitFor()
+  await shot('mobile-rooms-drawer')
+  await $('.sidebar .mobile-drawer-close').click()
+  await $('.sidebar').waitFor({ state: 'detached' })
+
+  // Members drawer opens cleanly after dismissing rooms via the backdrop scrim.
+  await $('.spaces-rooms').click()
+  await $('.sidebar').waitFor()
+  await $('.mobile-scrim').click({ position: { x: 370, y: 200 } })
+  await $('.sidebar').waitFor({ state: 'detached' })
+  await $('.ld-people').click()
+  await $('.roster').waitFor()
+  assert.equal(await $('.sidebar').count(), 0, 'Opening members must keep rooms closed on mobile web')
+  await $('.roster .mobile-drawer-close').click()
+  await $('.roster').waitFor({ state: 'detached' })
+
+  // Settings mobile web check: 8 tabs (no Desktop tab), zero horizontal overflow.
+  await button('Settings').click()
+  const webTabs = $('.st-tab')
+  assert.equal(await webTabs.count(), 8)
+  for (const tab of await webTabs.all()) {
+    await tab.click()
+    const label = await tab.innerText()
+    await checkNoOverflow('Mobile Settings: ' + label, '.st-main')
+  }
+  await shot('mobile-settings')
+  await button('Close settings').click()
+
+  // Profile view & edit preview toggle check
+  await $('.ld-self .person').click()
+  await $('.pc-dialog .pc-view').waitFor()
+  await checkNoOverflow('Mobile Profile View', '.pc-dialog')
+  await button('Edit profile', $('.pc-dialog')).click()
+  await $('.pc-editor').waitFor()
+  await button('Preview', $('.pc-editor')).click()
+  assert.equal(await $('.pc-editor').getAttribute('data-mobile-preview'), 'true')
+  await button('Edit', $('.pc-editor')).click()
+  assert.equal(await $('.pc-editor').getAttribute('data-mobile-preview'), null)
+  await button('Close profile', $('.pc-dialog')).click()
+
+  // Server settings modal overflow check
+  await $('.spaces-rooms').click()
+  await $('.sidebar [aria-label="Server settings"]').click()
+  await $('.sq-dialog').waitFor()
+  await checkNoOverflow('Mobile Server Settings', '.sq-dialog')
+  await $('.sq-dialog [aria-label="Close server settings"]').click()
+
+  // Join voice call on mobile web: verifies disconnectOnPageLeave: false & webAudioMix: false,
+  // auto-focuses Stage, and switching to Chat keeps Voice mounted while hiding it visually.
+  await page.evaluate(async () => {
+    await import('/tests/ui/sounds.ts')
+  })
+  await $('.spaces-rooms').click()
+  await $('[data-channel-id="11"]').click()
+  await $('.vc-call .vc-status:not(.off)').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.__harness.webRoomOptions), {
+    disconnectOnPageLeave: false,
+    webAudioMix: false,
+  })
+  assert.equal(
+    await $('.ld-stage-pane').getAttribute('data-mobile-hidden'),
+    null,
+    'Stage must be visible right after joining voice on mobile web',
+  )
+  await checkNoOverflow('Mobile Voice Stage')
+  await shot('mobile-voice')
+
+  // Dock buttons must not overlap at 390px width during an active call.
+  const dockOverlap = await page.evaluate(() => {
+    const els = Array.from(
+      document.querySelectorAll('.ld-dock > .ld-self, .ld-dock > .ld-center > *, .ld-dock > .ld-right > *'),
+    ).map((el) => el.getBoundingClientRect())
+    for (let i = 0; i < els.length; i++) {
+      for (let j = i + 1; j < els.length; j++) {
+        const a = els[i]
+        const b = els[j]
+        const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+        const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+        if (overlapX > 1 && overlapY > 1) return true
+      }
+    }
+    return false
+  })
+  assert.equal(dockOverlap, false, '.ld-dock controls must not overlap on 390px mobile web')
+
+  // Toggle to Chat via dock call-bar switch; Voice stays mounted while Stage pane hides visually.
+  await $('.ld-view-switch').click()
+  assert.equal(await $('.ld-stage-pane').getAttribute('data-mobile-hidden'), 'true')
+  assert.equal(await $('.vc-call').count(), 1, 'Voice must stay mounted when viewing Chat on mobile web')
+  await checkNoOverflow('Mobile Chat in Call')
+  await shot('mobile-chat-in-call')
+  await $('.ld-view-switch').click()
+  assert.equal(await $('.ld-stage-pane').getAttribute('data-mobile-hidden'), null)
+  console.log('Mobile web 390x844 layout, drawers, dialogs and call continuity passed')
+
   assert.deepEqual(errors, [])
 } catch (error) {
   console.error(error)

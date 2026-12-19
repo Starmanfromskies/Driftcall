@@ -107,7 +107,32 @@ Open http://localhost:4380. The gateway listens on 127.0.0.1 only. Browsers allo
 
 ### Deploy to a web host
 
-No public web host is configured yet. When one is chosen, run the gateway on Node 24 under its own unprivileged account and put a TLS proxy in front, because browsers allow microphones only on secure origins. Example with placeholders:
+Lucid Web is hosted on `https://lucidapp.ir/app/` alongside the main website using [deploy-lucid-web.sh](deploy-lucid-web.sh), with zero DNS changes required. Because browsers allow microphones, cameras and PWA installation only on secure origins, the gateway runs locally on Node 24 behind the host's HTTPS reverse proxy.
+
+Run the one-command installer as `root` over SSH:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Starmanfromskies/Lucid/main/ops/deploy-lucid-web.sh | bash
+```
+
+What [deploy-lucid-web.sh](deploy-lucid-web.sh) sets up:
+
+- Creates the unprivileged `lucid-web` system account, unpacks the verified `Lucid-Web-<version>.zip` release under `/opt/lucid-web`, and links `/opt/lucid-web/current` to the active release.
+- Installs and starts `lucid-web.service`, listening on loopback `127.0.0.1:4380`.
+- Installs `lucid-web-sync.timer`, which checks GitHub Releases every 10 minutes, verifies the `.sha256` digest before switching `/opt/lucid-web/current`, and automatically rolls back to the previous release if verification or the post-restart health check fails.
+- Adds idempotent Nginx or Caddy reverse-proxy rules for `/app/` plus the pinned gateway routes (`/api/*`, `/ws`, `/health`, `/routes`, `/rtc`, `/media/*` and `/lucid-web/probe`), with isolated response headers that suppress any inherited landing-page CSP. The existing proxy configuration is backed up first and automatically restored if `nginx -t` or `caddy validate` fails.
+
+Optional dedicated subdomain deployment (serving at the root path instead of `/app/`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Starmanfromskies/Lucid/main/ops/deploy-lucid-web.sh | DOMAIN=app.lucidapp.ir MOUNT_PATH=/ bash
+```
+
+Behind ArvanCloud CDN, WebRTC voice and video media still flows directly between the browser and LiveKit/TURN (bypassing the web proxy), while HTTP attachment upload limits follow the active CDN plan tier.
+
+#### Manual systemd reference
+
+For custom hosts without [deploy-lucid-web.sh](deploy-lucid-web.sh), unpack the release archive under `/opt/lucid-web` and run `web/server.mjs` on Node 24 behind an HTTPS proxy:
 
 ```sh
 sudo useradd --system --home /opt/lucid-web --shell /usr/sbin/nologin lucid-web
@@ -133,7 +158,7 @@ UNIT
 sudo systemctl daemon-reload && sudo systemctl enable --now lucid-web
 ```
 
-Point the HTTPS site `<web-domain>` at `http://127.0.0.1:4380` and pass WebSocket upgrades through (`proxy_http_version 1.1`, `Upgrade` and `Connection` headers in nginx). Long uploads need a request body limit of at least 1 GB and a two-hour timeout. Check `https://<web-domain>/version.json` and `https://<web-domain>/health` after each deployment.
+Proxy `/app/` (or `/` on a dedicated subdomain) and the gateway routes (`/api/*`, `/ws`, `/health`, `/routes`, `/rtc`, `/media/*`, `/lucid-web/probe`) to `http://127.0.0.1:4380` with WebSocket upgrades (`proxy_http_version 1.1`, `Upgrade` and `Connection` headers in Nginx), isolated security headers, at least a 1 GB request body limit and a two-hour timeout for long uploads. Check `https://lucidapp.ir/app/version.json` and `https://lucidapp.ir/health` after each deployment.
 
 Every web user reaches the core from the gateway's address. The core's sign-in limit of 30 attempts per minute per address therefore applies to all web users together. Before a large public rollout, run the gateway on the core host or teach the core to trust a forwarded client address from it.
 

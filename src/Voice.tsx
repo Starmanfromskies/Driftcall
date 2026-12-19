@@ -28,6 +28,7 @@ import {
   LockKeyhole,
   LogOut,
   Maximize,
+  MessageCircle,
   Mic,
   MicOff,
   Monitor,
@@ -86,12 +87,16 @@ import { StreamQualityFields, clampStreamQuality, streamPresetState } from './St
 import { FeatureBadge, useFeature, useFeatures } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
 import {
+  chooseScreenCodec,
   extractStreamMetrics,
+  initialScreenBitrate,
   motionController,
   sameStream,
   screenEncoding,
   streamPresets,
   streamValues,
+  type CodecProbeResult,
+  type ScreenVideoCodec,
   type StreamMetricsState,
 } from './streamQuality'
 import {
@@ -107,6 +112,25 @@ import {
   subscribePreferences,
   type Preferences,
 } from './preferences'
+import { useMobileWeb } from './useMobileWeb'
+import {
+  acquireScreenWakeLock,
+  canUseVideoPiP,
+  clearCallMediaSession,
+  currentWebEnv,
+  enterVideoFullscreen,
+  forgetWatchedStreams,
+  isVideoInPiP,
+  rememberWatchedStreams,
+  restoreWatchedStreams,
+  roomOptionsForPlatform,
+  setCallAudioSession,
+  shouldAutoReconnectOnForeground,
+  supportsScreenShare,
+  syncCallMediaSession,
+  toggleVideoPiP,
+  type WebKitVideoElement,
+} from './webMedia'
 export { localStreamQuality } from './preferences'
 import './voice.css'
 
@@ -122,6 +146,7 @@ type VoiceStatus = {
 type AudioControl = [boolean, React.Dispatch<React.SetStateAction<boolean>>]
 type Props = {
   toggleMembers?: () => void
+  onOpenChat?: () => void
   master: number
   micControl: AudioControl
   speakerControl: AudioControl
@@ -205,7 +230,7 @@ function Sound({
   blocked,
 }: {
   track: RemoteAudioTrack
-  context: AudioContext
+  context?: AudioContext
   enhancement: string
   volume: number
   output: string
@@ -215,24 +240,52 @@ function Sound({
   const ref = useRef<HTMLAudioElement>(null)
   useEffect(() => {
     const audio = ref.current!
-    audio.muted = true
-    track.setWebAudioPlugins(enhance(context, enhancement))
+    if (context) {
+      audio.muted = true
+      track.setWebAudioPlugins(enhance(context, enhancement))
+      track.attach(audio)
+      return () => {
+        track.detach(audio)
+        track.setWebAudioPlugins([])
+      }
+    }
+    track.setWebAudioPlugins([])
     track.attach(audio)
     return () => {
       track.detach(audio)
-      track.setWebAudioPlugins([])
     }
   }, [track, context, enhancement])
   useEffect(() => {
     const el = ref.current!
-    track.setVolume(muted ? 0 : volume / 100)
-    el.muted = true
-    if (!muted) {
-      el.play().catch((e) => {
-        if (e.name === 'NotAllowedError') blocked('Click to enable voice playback.')
-      })
+    if (context) {
+      track.setVolume(muted ? 0 : volume / 100)
+      el.muted = true
+    } else {
+      el.muted = muted
+      el.volume = Math.min(1, Math.max(0, volume / 100))
     }
-  }, [track, volume, muted, blocked, enhancement])
+    const ensurePlay = () => {
+      if (muted || document.hidden) return
+      if (!context && el.paused) {
+        el.play().catch((e) => {
+          if (e.name === 'NotAllowedError') blocked('Tap Enable sound to resume voice playback.')
+        })
+      } else if (context) {
+        el.play().catch((e) => {
+          if (e.name === 'NotAllowedError') blocked('Click to enable voice playback.')
+        })
+      }
+    }
+    ensurePlay()
+    document.addEventListener('visibilitychange', ensurePlay)
+    window.addEventListener('pageshow', ensurePlay)
+    window.addEventListener('focus', ensurePlay)
+    return () => {
+      document.removeEventListener('visibilitychange', ensurePlay)
+      window.removeEventListener('pageshow', ensurePlay)
+      window.removeEventListener('focus', ensurePlay)
+    }
+  }, [track, context, volume, muted, blocked, enhancement])
   useEffect(() => {
     let active = true
     const audio = ref.current!
@@ -245,7 +298,7 @@ function Sound({
       active = false
     }
   }, [track, output, blocked])
-  return <audio ref={ref} autoPlay muted />
+  return <audio ref={ref} autoPlay playsInline muted={context ? true : muted} />
 }
 
 function isWindowPaused() {
@@ -282,12 +335,22 @@ function Video({
   onStatsRef.current = onStats
   useEffect(() => {
     const el = ref.current!
+    const webkitEl = el as WebKitVideoElement
+    if (screen && !local && window.drift.platform === 'web') {
+      try {
+        webkitEl.autoPictureInPicture = true
+      } catch {}
+    }
     track.attach(el)
     const ensurePlay = () => {
+      if (document.hidden) return
       if (el.paused) void el.play().catch(() => {})
     }
     ensurePlay()
     el.addEventListener('loadedmetadata', ensurePlay)
+    document.addEventListener('visibilitychange', ensurePlay)
+    window.addEventListener('pageshow', ensurePlay)
+    window.addEventListener('focus', ensurePlay)
     const mediaTrack = track.mediaStreamTrack
     mediaTrack?.addEventListener?.('unmute', ensurePlay)
     let active = true
@@ -332,6 +395,9 @@ function Video({
       active = false
       clearInterval(timer)
       el.removeEventListener('loadedmetadata', ensurePlay)
+      document.removeEventListener('visibilitychange', ensurePlay)
+      window.removeEventListener('pageshow', ensurePlay)
+      window.removeEventListener('focus', ensurePlay)
       mediaTrack?.removeEventListener?.('unmute', ensurePlay)
       track.detach(el)
     }
@@ -346,6 +412,7 @@ function Video({
         autoPlay
         playsInline
         muted
+        disablePictureInPicture={false}
         className={screen ? 'vc-display' : local ? 'vc-mirror' : ''}
       />
       {screen && !local && streamPaused && (
@@ -457,6 +524,7 @@ const Tile = memo(function Tile({
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const [mix, setMix] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [inPiP, setInPiP] = useState(false)
   const [statsText, setStatsText] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
@@ -494,6 +562,24 @@ const Tile = memo(function Tile({
     document.addEventListener('fullscreenchange', syncFull)
     return () => document.removeEventListener('fullscreenchange', syncFull)
   }, [])
+
+  useEffect(() => {
+    const el = videoRef.current as WebKitVideoElement | null
+    if (!screen || !el || window.drift.platform !== 'web') {
+      setInPiP(false)
+      return
+    }
+    const syncPiP = () => setInPiP(isVideoInPiP(el))
+    syncPiP()
+    el.addEventListener('enterpictureinpicture', syncPiP)
+    el.addEventListener('leavepictureinpicture', syncPiP)
+    el.addEventListener('webkitpresentationmodechanged', syncPiP)
+    return () => {
+      el.removeEventListener('enterpictureinpicture', syncPiP)
+      el.removeEventListener('leavepictureinpicture', syncPiP)
+      el.removeEventListener('webkitpresentationmodechanged', syncPiP)
+    }
+  }, [screen, video])
 
   useEffect(() => {
     if (!watchingStream || poppedOut || audienceState !== 'enabled' || !isFullscreen) {
@@ -538,9 +624,20 @@ const Tile = memo(function Tile({
   const hue = Array.from(person.identity).reduce((a, b) => (a * 31 + b.charCodeAt(0)) % 360, 20)
   const full = () => {
     if (!watchingStream || poppedOut) return
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void ref.current?.requestFullscreen()
+    void enterVideoFullscreen(ref.current, videoRef.current as WebKitVideoElement | null)
   }
+  const canPiP =
+    screen &&
+    watchingStream &&
+    !poppedOut &&
+    !!video &&
+    window.drift.platform === 'web' &&
+    canUseVideoPiP(videoRef.current as WebKitVideoElement | null)
+  const togglePiP = canPiP
+    ? () => {
+        void toggleVideoPiP(videoRef.current as WebKitVideoElement | null).then(setInPiP)
+      }
+    : undefined
   const handleToggleAudience = () => {
     if (audienceState !== 'enabled' || !isFullscreen) return
     if (local) setHostMenuOpen((v) => !v)
@@ -733,6 +830,8 @@ const Tile = memo(function Tile({
             popoutState={popoutState}
             canPopout={popoutState === 'enabled' && !!onPopout}
             onPopout={onPopout ? () => onPopout(person.identity) : undefined}
+            onPiP={togglePiP}
+            inPiP={inPiP}
             onExpandForAudience={handleExpandForAudience}
             focused={focused}
             onPin={onPin ? () => onPin(id) : undefined}
@@ -1054,6 +1153,7 @@ function Picker({
 export default memo(function Voice({
   master,
   toggleMembers,
+  onOpenChat,
   micControl,
   speakerControl,
   users,
@@ -1081,6 +1181,12 @@ export default memo(function Voice({
   const [rejoining, setRejoining] = useState(false)
   const [, refresh] = useState(0)
   const [prefs, setPrefs] = useState(getPreferences)
+  const isMobileWeb = useMobileWeb()
+  const webEnv = currentWebEnv()
+  const canShareScreen = supportsScreenShare(webEnv)
+  const userLeftRef = useRef(false)
+  const rejoiningRef = useRef(false)
+  rejoiningRef.current = rejoining
   const features = useFeatures()
   const screenShareState = useFeature('stream.screenShare')
   const popoutState = useFeature('stream.popout')
@@ -1117,7 +1223,8 @@ export default memo(function Voice({
   const shareOptionsRef = useRef<StreamQuality | null>(null)
   const lastSmartTierRef = useRef<number>(audioBitrate)
   const lastSmartYieldRef = useRef<string>('none')
-  const [watchedStreams, setWatchedStreams] = useState<string[]>([])
+  const watchKey = url + '|' + channelName
+  const [watchedStreams, setWatchedStreams] = useState<string[]>(() => restoreWatchedStreams(watchKey))
   const [mutedStreams, setMutedStreams] = useState<string[]>([])
   const [pausedStreams, setPausedStreams] = useState<string[]>([])
   const [popoutId, setPopoutId] = useState<string | null>(null)
@@ -1125,6 +1232,9 @@ export default memo(function Voice({
   const [popoutPaletteToken, setPopoutPaletteToken] = useState(0)
   const watchedRef = useRef<string[]>(watchedStreams)
   watchedRef.current = watchedStreams
+  useEffect(() => {
+    rememberWatchedStreams(watchKey, watchedStreams)
+  }, [watchKey, watchedStreams])
   const popoutFocusRef = useRef<(() => void) | null>(null)
   const sanitizePrefs = useCallback(
     (p: Preferences): Preferences => {
@@ -1352,6 +1462,7 @@ export default memo(function Voice({
     const targetBps = (shareOptionsRef.current?.mbps ?? 16) * 1_000_000
     const adapt = motionController({
       targetMaxBitrate: targetBps,
+      warmupTicks: 4,
       onAdapt: (ev) => diagnostics.recordEvent('stream.adapt', ev),
     })
     let prev: StreamMetricsState | undefined
@@ -1390,7 +1501,10 @@ export default memo(function Voice({
     if (!room || !connected) return
     let active = true
     let prevOut: { bytes: number; time: number; pli: number; nack: number } | undefined
-    const prevIn = new Map<string, { bytes: number; time: number }>()
+    const prevIn = new Map<
+      string,
+      { bytes: number; time: number; lost: number; recv: number; nack: number; pli: number }
+    >()
     let sampleCounter = 0
 
     async function captureSample(client: Room) {
@@ -1490,17 +1604,37 @@ export default memo(function Voice({
           if (r?.type !== 'inbound-rtp' || r.kind !== 'video') return
           const bytes = typeof r.bytesReceived === 'number' ? r.bytesReceived : 0
           const ts = typeof r.timestamp === 'number' ? r.timestamp : Date.now()
+          const lost = typeof r.packetsLost === 'number' ? Math.max(0, r.packetsLost) : 0
+          const recv = typeof r.packetsReceived === 'number' ? Math.max(0, r.packetsReceived) : 0
+          const nack = typeof r.nackCount === 'number' ? Math.max(0, r.nackCount) : 0
+          const pli = typeof r.pliCount === 'number' ? Math.max(0, r.pliCount) : 0
           const p = prevIn.get(id)
           const recvKbps = p && ts > p.time ? Math.round(((bytes - p.bytes) * 8) / (ts - p.time)) : undefined
-          prevIn.set(id, { bytes, time: ts })
+          const lostDelta = p && lost >= p.lost ? lost - p.lost : 0
+          const recvDelta = p && recv >= p.recv ? recv - p.recv : 0
+          const lossPct =
+            p && lostDelta + recvDelta >= 10
+              ? Math.round((lostDelta / (lostDelta + recvDelta)) * 1000) / 10
+              : undefined
+          const nackDelta = p && nack >= p.nack ? nack - p.nack : 0
+          const pliDelta = p && pli >= p.pli ? pli - p.pli : 0
+          prevIn.set(id, { bytes, time: ts, lost, recv, nack, pli })
+          const codecObj = r.codecId ? rep.get(r.codecId) : undefined
           inScreens.push({
             peer: id,
+            codec: codecObj?.mimeType,
+            decoder: r.decoderImplementation,
+            hwDecode: typeof r.powerEfficientDecoder === 'boolean' ? r.powerEfficientDecoder : undefined,
             w: r.frameWidth,
             h: r.frameHeight,
             fps: typeof r.framesPerSecond === 'number' ? Math.round(r.framesPerSecond) : undefined,
             recvKbps,
             dropped: r.framesDropped,
             freezes: r.freezeCount,
+            freezeDurSec:
+              typeof r.totalFreezesDuration === 'number'
+                ? Math.round(r.totalFreezesDuration * 100) / 100
+                : undefined,
             jitterBufMs:
               typeof r.jitterBufferDelay === 'number' &&
               typeof r.jitterBufferEmittedCount === 'number' &&
@@ -1508,6 +1642,9 @@ export default memo(function Voice({
                 ? Math.round((r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000)
                 : undefined,
             loss: r.packetsLost,
+            lossPct,
+            nackDelta,
+            pliDelta,
             paused: pub?.isSubscribed === true && pub?.track?.streamState === Track.StreamState.Paused,
           })
         })
@@ -1574,17 +1711,52 @@ export default memo(function Voice({
     let disposed = false
     // A new token or retry starts from a clean call, as if the view had been mounted again.
     // Device, mute and deafen choices carry over.
-    const audioContext = new AudioContext({ sampleRate: 48000 })
+    const env = currentWebEnv()
+    const probeOpts = roomOptionsForPlatform(env)
+    const needsAudioContext = probeOpts.webAudioMix !== false
+    const audioContext = needsAudioContext ? new AudioContext({ sampleRate: 48000 }) : undefined
+    const roomOpts = roomOptionsForPlatform(env, audioContext)
     // Keep dynacast off for single-layer hardware screen sharing so Windows encoders never
     // stall on pause/resume when friends join opt-in streams (unwatching peers stay unsubscribed).
-    const client = new Room({ adaptiveStream: false, dynacast: false, webAudioMix: { audioContext } })
+    // On web, keep disconnectOnPageLeave off so switching apps/tabs never drops the call.
+    // On mobile web / iOS, webAudioMix stays false so WebKit background audio stays alive.
+    const client = new Room(roomOpts)
+    if (env.platform === 'web') setCallAudioSession(true)
+    const resumeAudio = () => {
+      if (disposed || document.hidden) return
+      if (env.platform === 'web') {
+        setCallAudioSession(true)
+        // iOS can end the microphone or camera capture while the web app is in the background.
+        // Screen captures need a new tap, so only these two restart on their own.
+        for (const source of [Track.Source.Microphone, Track.Source.Camera]) {
+          const media = client.localParticipant.getTrackPublication(source)?.track as
+            LocalAudioTrack | LocalVideoTrack | undefined
+          if (media?.mediaStreamTrack?.readyState === 'ended') void media.restartTrack().catch(() => {})
+        }
+      }
+      if (
+        audioContext &&
+        (audioContext.state === 'suspended' || (audioContext.state as string) === 'interrupted')
+      ) {
+        void audioContext.resume().catch(() => {})
+      }
+      if (env.platform === 'web' && client.state === ConnectionState.Connected) {
+        void client.startAudio().catch(() => {})
+      }
+    }
+    if (audioContext) audioContext.addEventListener('statechange', resumeAudio)
+    document.addEventListener('visibilitychange', resumeAudio)
+    window.addEventListener('pageshow', resumeAudio)
+    window.addEventListener('focus', resumeAudio)
+    userLeftRef.current = false
     pendingMic.current = null
     micJob.current = Promise.resolve()
-    watchedRef.current = []
+    const resumedWatch = restoreWatchedStreams(url + '|' + channelName)
+    watchedRef.current = resumedWatch
     setRejoining(false)
     setPanel(null)
     setFocus(undefined)
-    setWatchedStreams([])
+    setWatchedStreams(resumedWatch)
     setMutedStreams([])
     setPausedStreams([])
     setPopoutId(null)
@@ -1707,8 +1879,9 @@ export default memo(function Voice({
     const start = window.setTimeout(async () => {
       try {
         const sink = getPreferences().output
-        const sinkContext = audioContext as AudioContext & { setSinkId?: (id: string) => Promise<void> }
-        if (!disposed && sink && sinkContext.setSinkId)
+        const sinkContext = audioContext as
+          (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | undefined
+        if (!disposed && sink && sinkContext?.setSinkId)
           await sinkContext.setSinkId(sink).catch(() => {
             if (!disposed) setProblem('Selected speakers unavailable.')
           })
@@ -1752,13 +1925,20 @@ export default memo(function Voice({
     return () => {
       disposed = true
       clearTimeout(start)
+      if (audioContext) audioContext.removeEventListener('statechange', resumeAudio)
+      document.removeEventListener('visibilitychange', resumeAudio)
+      window.removeEventListener('pageshow', resumeAudio)
+      window.removeEventListener('focus', resumeAudio)
+      if (env.platform === 'web') setCallAudioSession(false)
       diagnostics.endCall()
       void diagnostics.maybeAutoUpload('auto-call-end', diagAllowedRef.current)
       void videoYieldRef.current?.restoreAll().catch(() => {})
       window.drift.streamOverlay?.stop()
       audienceStoreRef.current?.reset()
       publishSmartAudioState(null)
-      void client.dispose().finally(() => audioContext.close())
+      void client.dispose().finally(() => {
+        if (audioContext) void audioContext.close()
+      })
     }
   }, [url, token, attempt])
 
@@ -2034,10 +2214,49 @@ export default memo(function Voice({
     try {
       await window.drift.select(source.id, systemAudio)
       if (room.state !== ConnectionState.Connected) throw new Error('Voice connection lost.')
-      const h264 = RTCRtpSender.getCapabilities('video')?.codecs.some(
-        (c) => c.mimeType.toLowerCase() === 'video/h264',
-      )
+      const mimeTypes = (RTCRtpSender.getCapabilities('video')?.codecs ?? []).map((c) => c.mimeType)
       const currentRttMs = smartControllerRef.current?.snapshot().rttMs ?? null
+      const startBitrate = initialScreenBitrate(options, currentRttMs)
+      const probes: Partial<Record<ScreenVideoCodec, CodecProbeResult>> = {}
+      const probeCodec = async (contentType: string): Promise<CodecProbeResult | undefined> => {
+        if (typeof navigator === 'undefined' || !navigator.mediaCapabilities?.encodingInfo) return undefined
+        let timer: number | undefined
+        try {
+          const timeout = new Promise<undefined>((resolve) => {
+            timer = window.setTimeout(() => resolve(undefined), 250)
+          })
+          return await Promise.race([
+            navigator.mediaCapabilities
+              .encodingInfo({
+                type: 'webrtc',
+                video: { contentType, width, height, bitrate: startBitrate, framerate: fps },
+              })
+              .then((info) => ({
+                supported: info.supported,
+                powerEfficient: info.powerEfficient,
+                smooth: info.smooth,
+              }))
+              .catch(() => undefined),
+            timeout,
+          ])
+        } finally {
+          if (timer !== undefined) window.clearTimeout(timer)
+        }
+      }
+      const hasMime = (mime: string) => mimeTypes.some((m) => m.toLowerCase() === mime)
+      const [h264Probe, vp9Probe, av1Probe] = await Promise.all([
+        hasMime('video/h264')
+          ? probeCodec('video/H264; profile-level-id=42e01f; packetization-mode=1')
+          : Promise.resolve(undefined),
+        hasMime('video/vp9') ? probeCodec('video/VP9; profile-id=0') : Promise.resolve(undefined),
+        hasMime('video/av1') && height >= 1080
+          ? probeCodec('video/AV1; profile=0; level-idx=5; tier=0')
+          : Promise.resolve(undefined),
+      ])
+      if (h264Probe) probes.h264 = h264Probe
+      if (vp9Probe) probes.vp9 = vp9Probe
+      if (av1Probe) probes.av1 = av1Probe
+      const videoCodec = chooseScreenCodec(options, mimeTypes, probes)
       const pub = await local.setScreenShareEnabled(
         true,
         {
@@ -2046,7 +2265,7 @@ export default memo(function Voice({
           systemAudio: systemAudio ? 'include' : 'exclude',
           contentHint: options.priority === 'motion' ? 'motion' : 'detail',
         },
-        screenEncoding(options, !!h264, currentRttMs),
+        screenEncoding(options, videoCodec, currentRttMs),
       )
       if (!pub?.videoTrack) throw new Error('No video received. Refresh the picker and try again.')
       const screen = pub.videoTrack.mediaStreamTrack
@@ -2080,7 +2299,10 @@ export default memo(function Voice({
       const afterCap = typeof screen.getSettings === 'function' ? screen.getSettings() : captured
       diagnostics.recordEvent('stream.start', {
         preset: streamValues(options),
-        h264: !!h264,
+        videoCodec,
+        h264: videoCodec === 'h264',
+        h264PowerEfficient: probes.h264?.powerEfficient,
+        probes,
         systemAudio,
         captured: { w: captured.width, h: captured.height, fps: captured.frameRate },
         effective: { w: afterCap.width, h: afterCap.height, fps: afterCap.frameRate },
@@ -2451,6 +2673,77 @@ export default memo(function Voice({
   const popoutName = popoutPerson ? popoutUser?.displayName || popoutPerson.name || popoutPerson.identity : ''
   const disconnected = connection === ConnectionState.Disconnected
   const connecting = connection === ConnectionState.Connecting
+  const reconnectRef = useRef(reconnect)
+  reconnectRef.current = reconnect
+  const onLeaveRef = useRef(onLeave)
+  onLeaveRef.current = onLeave
+  const handleLeaveClick = useCallback(() => {
+    userLeftRef.current = true
+    forgetWatchedStreams()
+    onLeaveRef.current()
+  }, [])
+  const foregroundAtRef = useRef(0)
+  useEffect(() => {
+    if (window.drift.platform !== 'web') return
+    // A suspended iOS web app often notices the lost call only seconds after it comes back.
+    if (
+      disconnected &&
+      !document.hidden &&
+      Date.now() - foregroundAtRef.current < 30000 &&
+      shouldAutoReconnectOnForeground({
+        platform: window.drift.platform,
+        disconnected,
+        rejoining: rejoiningRef.current,
+        userLeft: userLeftRef.current,
+      })
+    ) {
+      reconnectRef.current()
+    }
+    const checkForeground = () => {
+      if (document.hidden) return
+      foregroundAtRef.current = Date.now()
+      if (
+        shouldAutoReconnectOnForeground({
+          platform: window.drift.platform,
+          disconnected,
+          rejoining: rejoiningRef.current,
+          userLeft: userLeftRef.current,
+        })
+      ) {
+        reconnectRef.current()
+      }
+    }
+    document.addEventListener('visibilitychange', checkForeground)
+    window.addEventListener('pageshow', checkForeground)
+    return () => {
+      document.removeEventListener('visibilitychange', checkForeground)
+      window.removeEventListener('pageshow', checkForeground)
+    }
+  }, [disconnected])
+  useEffect(() => {
+    if (window.drift.platform !== 'web' || !connected) {
+      if (window.drift.platform === 'web') clearCallMediaSession()
+      return
+    }
+    syncCallMediaSession({
+      channelName,
+      sharing,
+      muted: muted || deafened,
+      onPlay: () => {
+        void room?.startAudio().catch(() => {})
+        setDeafened(false)
+      },
+      onPause: () => {
+        setMuted(true)
+      },
+      onHangup: handleLeaveClick,
+    })
+    const releaseWakeLock = acquireScreenWakeLock()
+    return () => {
+      releaseWakeLock()
+      clearCallMediaSession()
+    }
+  }, [connected, channelName, sharing, muted, deafened, room, handleLeaveClick])
   const label = connected
     ? 'Connected'
     : connecting
@@ -2458,62 +2751,13 @@ export default memo(function Voice({
       : disconnected
         ? 'Disconnected'
         : 'Reconnecting'
+  const mixOption = room?.options?.webAudioMix
+  const roomAudioContext =
+    mixOption && typeof mixOption === 'object' && 'audioContext' in mixOption
+      ? (mixOption as { audioContext: AudioContext }).audioContext
+      : undefined
   return (
-    <section hidden={hidden} className="vc-call" aria-label="Voice room">
-      <div className="vc-head">
-        <Volume2 size={19} />
-        <strong title={topic || channelName}>{channelName}</strong>
-        {connected && <span className="vc-help">{people.length} in voice</span>}
-        {turn && !disconnected && (
-          <span
-            className="lucid-route"
-            title={'Voice, camera and screen sharing via ' + turn.host + ' to the Iran media server'}
-          >
-            Media via {turn.host} → Iran
-          </span>
-        )}
-        {topic && (
-          <span className="vc-topic" title={topic}>
-            {topic}
-          </span>
-        )}
-        <span
-          className={'vc-status' + (connected ? '' : ' off')}
-          title={connected && smartAudio?.enabled ? formatSmartAudioDetail(smartAudio) : undefined}
-        >
-          <Signal size={15} />
-          {label}
-        </span>
-        {connected && smartAudio?.enabled && smartAudio.adapted && (
-          <span
-            className={'vc-smart-pill' + (smartAudio.health === 'critical' ? ' critical' : '')}
-            title={formatSmartAudioDetail(smartAudio)}
-          >
-            <Activity size={13} />
-            Smart · {smartAudio.targetKbps} kbps
-          </span>
-        )}
-        {toggleMembers && (
-          <button title="Toggle members" onClick={toggleMembers}>
-            <Users />
-          </button>
-        )}
-      </div>
-      {problem && (
-        <div role="alert" className="vc-alert">
-          <CircleAlert size={16} />
-          {problem}
-          <button title="Dismiss" onClick={() => setProblem('')}>
-            <X />
-          </button>
-        </div>
-      )}
-      {playBlocked && !deafened && room && (
-        <div className="vc-alert">
-          Voice playback paused.
-          <button onClick={() => room.startAudio().catch((e) => setProblem(message(e)))}>Enable sound</button>
-        </div>
-      )}
+    <>
       {remotes.map((p) =>
         Array.from(p.audioTrackPublications.values()).map((pub) => {
           if (!pub.audioTrack) return null
@@ -2526,7 +2770,7 @@ export default memo(function Voice({
           return (
             <Sound
               key={pub.trackSid}
-              context={(room!.options.webAudioMix as { audioContext: AudioContext }).audioContext}
+              context={roomAudioContext}
               enhancement={pub.source === Track.Source.Microphone ? activePrefs.enhancement : 'off'}
               track={pub.audioTrack as RemoteAudioTrack}
               muted={deafened || streamMuted}
@@ -2537,309 +2781,380 @@ export default memo(function Voice({
           )
         }),
       )}
-      {disconnected || connecting ? (
-        <div className="vc-center">
-          <Headphones size={38} />
-          {connecting ? 'Joining voice…' : 'Voice disconnected'}
-          {disconnected && (
-            <button disabled={rejoining} onClick={reconnect}>
-              {rejoining ? 'Reconnecting…' : 'Reconnect'}
+      <section hidden={hidden} className="vc-call" aria-label="Voice room">
+        <div className="vc-head">
+          <Volume2 size={19} />
+          <strong title={topic || channelName}>{channelName}</strong>
+          {connected && <span className="vc-help">{people.length} in voice</span>}
+          {turn && !disconnected && (
+            <span
+              className="lucid-route"
+              title={'Voice, camera and screen sharing via ' + turn.host + ' to the Iran media server'}
+            >
+              Media via {turn.host} → Iran
+            </span>
+          )}
+          {topic && (
+            <span className="vc-topic" title={topic}>
+              {topic}
+            </span>
+          )}
+          <span
+            className={'vc-status' + (connected ? '' : ' off')}
+            title={connected && smartAudio?.enabled ? formatSmartAudioDetail(smartAudio) : undefined}
+          >
+            <Signal size={15} />
+            {label}
+          </span>
+          {connected && smartAudio?.enabled && smartAudio.adapted && (
+            <span
+              className={'vc-smart-pill' + (smartAudio.health === 'critical' ? ' critical' : '')}
+              title={formatSmartAudioDetail(smartAudio)}
+            >
+              <Activity size={13} />
+              Smart · {smartAudio.targetKbps} kbps
+            </span>
+          )}
+          {onOpenChat && (
+            <button
+              type="button"
+              className="vc-chat-switch"
+              title="Open chat"
+              aria-label="Open chat"
+              onClick={onOpenChat}
+            >
+              <MessageCircle />
+            </button>
+          )}
+          {toggleMembers && (
+            <button title="Toggle members" onClick={toggleMembers}>
+              <Users />
             </button>
           )}
         </div>
-      ) : (
-        <div
-          className={'vc-stage' + (focused ? ' focus' : '')}
-          style={{ '--vc-cols': cols } as React.CSSProperties}
-        >
-          {tiles.map((t) => {
-            const media = t.person.getTrackPublication(
-              t.screen ? Track.Source.ScreenShare : Track.Source.Camera,
-            )
-            const videoTrack = media && !media.isMuted ? media.videoTrack : undefined
-            const isLocal = t.person === local
-            return (
-              <Tile
-                key={t.id}
-                id={t.id}
-                person={t.person}
-                user={userById.get(t.person.identity)}
-                speaking={t.person.isSpeaking}
-                micOn={t.person.isMicrophoneEnabled}
-                videoTrack={videoTrack}
-                compact={focused && t.id !== focus}
-                screen={t.screen}
-                local={isLocal}
-                focused={focused && t.id === focus}
-                onPin={tiles.length > 1 ? handlePin : undefined}
-                volume={volumes[t.person.identity] ?? 100}
-                onVolume={onVolume}
-                joined={!t.screen || isLocal || watchedStreams.includes(t.person.identity)}
-                poppedOut={t.screen && popoutPerson?.identity === t.person.identity}
-                streamPaused={t.screen && !isLocal && pausedStreams.includes(t.person.identity)}
-                streamVolume={volumes['s:' + t.person.identity] ?? 100}
-                streamMuted={mutedStreams.includes(t.person.identity)}
-                onJoinStream={t.screen && !isLocal ? joinStream : undefined}
-                onLeaveStream={t.screen && !isLocal ? leaveStream : undefined}
-                onStopSharing={t.screen && isLocal ? toggleShare : undefined}
-                onStreamVolume={t.screen && !isLocal ? handleStreamVolume : undefined}
-                onToggleStreamMute={t.screen && !isLocal ? toggleStreamMute : undefined}
-                onPopout={t.screen ? openPopout : undefined}
-                onFocusPopout={focusPopout}
-                onReturnFromPopout={closePopout}
-                popoutState={popoutState}
-                selfId={selfId}
-                selfName={selfName}
-                audienceStore={t.screen ? audienceStoreRef.current! : undefined}
-                audiencePermissions={
-                  t.screen ? audienceStoreRef.current!.getPermissions(t.person.identity) : undefined
-                }
-                audienceState={audienceState}
-                audienceCount={
-                  t.screen ? audienceStoreRef.current!.getActiveItems(t.person.identity).length : 0
-                }
-                audienceTool={audienceTool}
-                audienceColor={audienceColor}
-                audienceWidth={audienceWidth}
-                audienceTextStyle={audienceTextStyle}
-                audienceTextSize={audienceTextSize}
-                onAudienceTool={setAudienceTool}
-                onAudienceColor={setAudienceColor}
-                onAudienceWidth={setAudienceWidth}
-                onAudienceTextStyle={setAudienceTextStyle}
-                onAudienceTextSize={setAudienceTextSize}
-                onSendAudiencePacket={sendAudiencePacket}
-                onUpdateHostPermissions={isLocal ? updateHostPermissions : undefined}
-                showDesktopOverlayToggle={showDesktopOverlayToggle}
-                hostAnnotateToken={t.screen && isLocal ? hostAnnotateToken : 0}
-              />
-            )
-          })}
-        </div>
-      )}
-      <div className="vc-actions">
-        <button
-          title={muted || deafened ? 'Unmute' : 'Mute'}
-          className={muted || deafened ? 'off' : ''}
-          onClick={toggleMute}
-        >
-          {muted || deafened ? <MicOff /> : <Mic />}
-        </button>
-        <button
-          title={deafened ? 'Enable sound' : 'Deafen'}
-          className={deafened ? 'off' : ''}
-          onClick={toggleDeafen}
-        >
-          {deafened ? <HeadphoneOff /> : <Headphones />}
-        </button>
-        {cameraState !== 'hidden' && (
-          <button
-            title={
-              cameraState !== 'enabled'
-                ? featureMessage(cameraState, 'Camera video')
-                : camera
-                  ? 'Turn camera off'
-                  : 'Turn camera on'
-            }
-            className={camera ? 'on' : ''}
-            disabled={cameraBusy || (!connected && !camera) || (!camera && cameraState !== 'enabled')}
-            onClick={toggleCamera}
-          >
-            {cameraState === 'locked' && !camera ? (
-              <LockKeyhole />
-            ) : cameraState === 'disabled' && !camera ? (
-              <Ban />
-            ) : camera ? (
-              <Camera />
-            ) : (
-              <CameraOff />
-            )}
-          </button>
-        )}
-        {soundboardState !== 'hidden' && (
-          <button
-            title={
-              soundboardState !== 'enabled' ? featureMessage(soundboardState, 'Soundboard') : 'Soundboard'
-            }
-            disabled={!connected || soundboardState !== 'enabled'}
-            onClick={() => setPanel('soundboard')}
-          >
-            {soundboardState === 'locked' ? (
-              <LockKeyhole />
-            ) : soundboardState === 'disabled' ? (
-              <Ban />
-            ) : (
-              <Music2 />
-            )}
-          </button>
-        )}
-        {screenShareState !== 'hidden' && (
-          <button
-            className={sharing ? 'off vc-share-stop' : 'share'}
-            title={
-              !sharing && screenShareState !== 'enabled'
-                ? featureMessage(screenShareState, 'Screen sharing')
-                : undefined
-            }
-            disabled={shareBusy || (!connected && !sharing) || (!sharing && screenShareState !== 'enabled')}
-            onClick={toggleShare}
-          >
-            {!sharing && screenShareState === 'locked' ? (
-              <LockKeyhole />
-            ) : !sharing && screenShareState === 'disabled' ? (
-              <Ban />
-            ) : sharing ? (
-              <ScreenShareOff />
-            ) : (
-              <MonitorUp />
-            )}
-            {sharing ? 'Stop sharing' : screenShareState === 'disabled' ? 'Unavailable' : 'Share screen'}
-          </button>
-        )}
-        {sharing && audienceState !== 'hidden' && (
-          <div className="vc-host-aud-wrap">
-            <button
-              ref={hostBarBtnRef}
-              type="button"
-              className={
-                'vc-host-aud-btn' + (hostBarAudOpen ? ' active' : '') + (!hostPerms.enabled ? ' paused' : '')
-              }
-              disabled={audienceState !== 'enabled'}
-              title={
-                audienceState !== 'enabled'
-                  ? featureMessage(audienceState, 'Audience Tools')
-                  : hostPerms.enabled
-                    ? 'Audience Tools (On) — click to manage mid-stream'
-                    : 'Audience Tools (Off) — click to turn on'
-              }
-              aria-label="Audience Tools"
-              aria-expanded={hostBarAudOpen}
-              onClick={() => setHostBarAudOpen((v) => !v)}
-            >
-              <span className="vc-host-aud-circle" aria-hidden="true">
-                {audienceState === 'locked' ? (
-                  <LockKeyhole size={14} />
-                ) : audienceState === 'disabled' ? (
-                  <Ban size={14} />
-                ) : (
-                  <PenTool size={14} />
-                )}
-              </span>
-              <span className={'vc-host-aud-dot' + (hostPerms.enabled ? ' on' : '')} aria-hidden="true" />
+        {problem && (
+          <div role="alert" className="vc-alert">
+            <CircleAlert size={16} />
+            {problem}
+            <button title="Dismiss" onClick={() => setProblem('')}>
+              <X />
             </button>
           </div>
         )}
-        <button className="end" title="Leave voice" onClick={onLeave}>
-          <PhoneOff />
-        </button>
-      </div>
-      {prefs.pushToTalk && (
-        <div className={'vc-label' + (enabled && micActive ? ' on' : '')}>
-          {muted || deafened
-            ? 'Microphone muted'
-            : pressed && micActive
-              ? 'Speaking'
-              : 'Hold ' + keyName(pushKey) + ' to talk'}
-        </div>
-      )}
-      {panel === 'picker' && (
-        <Picker values={prefs} serverStream={serverStream} close={() => setPanel(null)} share={share} />
-      )}
-      {panel === 'settings' && !hidden && (
-        <VoiceSettingsForm values={prefs} close={() => setPanel(null)} apply={configure} />
-      )}
-      {room && local?.identity && !disconnected && !connecting && (
-        <Soundboard
-          room={room}
-          profileEntrance={userById.get(local.identity)?.entranceSound}
-          output={soundboardOutput}
-          open={panel === 'soundboard' && !hidden}
-          close={() => setPanel(null)}
-          onError={setProblem}
-        />
-      )}
-      {!hidden &&
-        hostBarAudOpen &&
-        audienceState === 'enabled' &&
-        local?.identity &&
-        hostPopPos &&
-        createPortal(
-          <div
-            ref={hostPopRef}
-            className="vc-host-aud-portal"
-            style={
-              {
-                position: 'fixed',
-                left: hostPopPos.left,
-                bottom: hostPopPos.bottom,
-                zIndex: 9999,
-                '--aud-pop-max-h': `${hostPopPos.maxHeight}px`,
-              } as React.CSSProperties
-            }
-          >
-            <HostAudiencePopover
-              permissions={hostPerms}
-              onChange={updateHostPermissions}
-              onOpenPalette={() => {
-                setHostBarAudOpen(false)
-                if (popoutPerson === local) {
-                  setPopoutPaletteToken((n) => n + 1)
-                  focusPopout()
-                } else {
-                  setFocus(local.sid + '-screen')
-                  setHostAnnotateToken((n) => n + 1)
-                }
-              }}
-              onClearAll={() => {
-                audienceStoreRef.current!.applyPacket({ t: 'c', h: local.identity }, selfId)
-                sendAudiencePacket({ t: 'c', h: local.identity })
-              }}
-              activeCount={audienceStoreRef.current!.getActiveItems(local.identity).length}
-              showOverlayOption={showDesktopOverlayToggle}
-              onClose={() => setHostBarAudOpen(false)}
-            />
-          </div>,
-          document.body,
+        {playBlocked && !deafened && room && (
+          <div className="vc-alert">
+            Voice playback paused.
+            <button onClick={() => room.startAudio().catch((e) => setProblem(message(e)))}>
+              Enable sound
+            </button>
+          </div>
         )}
-      {popoutPerson && (
-        <StreamPopout
-          hostId={popoutPerson.identity}
-          selfId={selfId}
-          selfName={selfName}
-          name={popoutName}
-          local={popoutPerson === local}
-          track={popoutVideo}
-          streamPaused={popoutPerson !== local && pausedStreams.includes(popoutPerson.identity)}
-          streamVolume={volumes['s:' + popoutPerson.identity] ?? 100}
-          streamMuted={mutedStreams.includes(popoutPerson.identity)}
-          onStreamVolume={(value) => onVolume('s:' + popoutPerson.identity, value)}
-          onToggleStreamMute={() => toggleStreamMute(popoutPerson.identity)}
-          onReturn={closePopout}
-          onLeave={popoutPerson !== local ? () => leaveStream(popoutPerson) : undefined}
-          onStopSharing={popoutPerson === local ? toggleShare : undefined}
-          onError={setProblem}
-          focusRef={popoutFocusRef}
-          audienceStore={audienceStoreRef.current!}
-          audiencePermissions={audienceStoreRef.current!.getPermissions(popoutPerson.identity)}
-          audienceState={audienceState}
-          audienceCount={audienceStoreRef.current!.getActiveItems(popoutPerson.identity).length}
-          audienceTool={audienceTool}
-          audienceColor={audienceColor}
-          audienceWidth={audienceWidth}
-          audienceTextStyle={audienceTextStyle}
-          audienceTextSize={audienceTextSize}
-          onAudienceTool={setAudienceTool}
-          onAudienceColor={setAudienceColor}
-          onAudienceWidth={setAudienceWidth}
-          onAudienceTextStyle={setAudienceTextStyle}
-          onAudienceTextSize={setAudienceTextSize}
-          onSendAudiencePacket={sendAudiencePacket}
-          onUpdateHostPermissions={popoutPerson === local ? updateHostPermissions : undefined}
-          showDesktopOverlayToggle={showDesktopOverlayToggle}
-          autoOpenAudience={popoutAutoAudience}
-          openPaletteToken={popoutPaletteToken}
-        />
-      )}
-    </section>
+        {disconnected || connecting ? (
+          <div className="vc-center">
+            <Headphones size={38} />
+            {connecting ? 'Joining voice…' : 'Voice disconnected'}
+            {disconnected && (
+              <button disabled={rejoining} onClick={reconnect}>
+                {rejoining ? 'Reconnecting…' : 'Reconnect'}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div
+            className={'vc-stage' + (focused ? ' focus' : '')}
+            style={{ '--vc-cols': cols } as React.CSSProperties}
+          >
+            {tiles.map((t) => {
+              const media = t.person.getTrackPublication(
+                t.screen ? Track.Source.ScreenShare : Track.Source.Camera,
+              )
+              const videoTrack = media && !media.isMuted ? media.videoTrack : undefined
+              const isLocal = t.person === local
+              return (
+                <Tile
+                  key={t.id}
+                  id={t.id}
+                  person={t.person}
+                  user={userById.get(t.person.identity)}
+                  speaking={t.person.isSpeaking}
+                  micOn={t.person.isMicrophoneEnabled}
+                  videoTrack={videoTrack}
+                  compact={focused && t.id !== focus}
+                  screen={t.screen}
+                  local={isLocal}
+                  focused={focused && t.id === focus}
+                  onPin={tiles.length > 1 ? handlePin : undefined}
+                  volume={volumes[t.person.identity] ?? 100}
+                  onVolume={onVolume}
+                  joined={!t.screen || isLocal || watchedStreams.includes(t.person.identity)}
+                  poppedOut={t.screen && popoutPerson?.identity === t.person.identity}
+                  streamPaused={t.screen && !isLocal && pausedStreams.includes(t.person.identity)}
+                  streamVolume={volumes['s:' + t.person.identity] ?? 100}
+                  streamMuted={mutedStreams.includes(t.person.identity)}
+                  onJoinStream={t.screen && !isLocal ? joinStream : undefined}
+                  onLeaveStream={t.screen && !isLocal ? leaveStream : undefined}
+                  onStopSharing={t.screen && isLocal ? toggleShare : undefined}
+                  onStreamVolume={t.screen && !isLocal ? handleStreamVolume : undefined}
+                  onToggleStreamMute={t.screen && !isLocal ? toggleStreamMute : undefined}
+                  onPopout={t.screen && !isMobileWeb ? openPopout : undefined}
+                  onFocusPopout={focusPopout}
+                  onReturnFromPopout={closePopout}
+                  popoutState={popoutState}
+                  selfId={selfId}
+                  selfName={selfName}
+                  audienceStore={t.screen ? audienceStoreRef.current! : undefined}
+                  audiencePermissions={
+                    t.screen ? audienceStoreRef.current!.getPermissions(t.person.identity) : undefined
+                  }
+                  audienceState={audienceState}
+                  audienceCount={
+                    t.screen ? audienceStoreRef.current!.getActiveItems(t.person.identity).length : 0
+                  }
+                  audienceTool={audienceTool}
+                  audienceColor={audienceColor}
+                  audienceWidth={audienceWidth}
+                  audienceTextStyle={audienceTextStyle}
+                  audienceTextSize={audienceTextSize}
+                  onAudienceTool={setAudienceTool}
+                  onAudienceColor={setAudienceColor}
+                  onAudienceWidth={setAudienceWidth}
+                  onAudienceTextStyle={setAudienceTextStyle}
+                  onAudienceTextSize={setAudienceTextSize}
+                  onSendAudiencePacket={sendAudiencePacket}
+                  onUpdateHostPermissions={isLocal ? updateHostPermissions : undefined}
+                  showDesktopOverlayToggle={showDesktopOverlayToggle}
+                  hostAnnotateToken={t.screen && isLocal ? hostAnnotateToken : 0}
+                />
+              )
+            })}
+          </div>
+        )}
+        <div className="vc-actions">
+          <button
+            title={muted || deafened ? 'Unmute' : 'Mute'}
+            className={muted || deafened ? 'off' : ''}
+            onClick={toggleMute}
+          >
+            {muted || deafened ? <MicOff /> : <Mic />}
+          </button>
+          <button
+            title={deafened ? 'Enable sound' : 'Deafen'}
+            className={deafened ? 'off' : ''}
+            onClick={toggleDeafen}
+          >
+            {deafened ? <HeadphoneOff /> : <Headphones />}
+          </button>
+          {cameraState !== 'hidden' && (
+            <button
+              title={
+                cameraState !== 'enabled'
+                  ? featureMessage(cameraState, 'Camera video')
+                  : camera
+                    ? 'Turn camera off'
+                    : 'Turn camera on'
+              }
+              className={camera ? 'on' : ''}
+              disabled={cameraBusy || (!connected && !camera) || (!camera && cameraState !== 'enabled')}
+              onClick={toggleCamera}
+            >
+              {cameraState === 'locked' && !camera ? (
+                <LockKeyhole />
+              ) : cameraState === 'disabled' && !camera ? (
+                <Ban />
+              ) : camera ? (
+                <Camera />
+              ) : (
+                <CameraOff />
+              )}
+            </button>
+          )}
+          {soundboardState !== 'hidden' && (
+            <button
+              title={
+                soundboardState !== 'enabled' ? featureMessage(soundboardState, 'Soundboard') : 'Soundboard'
+              }
+              disabled={!connected || soundboardState !== 'enabled'}
+              onClick={() => setPanel('soundboard')}
+            >
+              {soundboardState === 'locked' ? (
+                <LockKeyhole />
+              ) : soundboardState === 'disabled' ? (
+                <Ban />
+              ) : (
+                <Music2 />
+              )}
+            </button>
+          )}
+          {canShareScreen && screenShareState !== 'hidden' && (
+            <button
+              className={sharing ? 'off vc-share-stop' : 'share'}
+              title={
+                !sharing && screenShareState !== 'enabled'
+                  ? featureMessage(screenShareState, 'Screen sharing')
+                  : undefined
+              }
+              disabled={shareBusy || (!connected && !sharing) || (!sharing && screenShareState !== 'enabled')}
+              onClick={toggleShare}
+            >
+              {!sharing && screenShareState === 'locked' ? (
+                <LockKeyhole />
+              ) : !sharing && screenShareState === 'disabled' ? (
+                <Ban />
+              ) : sharing ? (
+                <ScreenShareOff />
+              ) : (
+                <MonitorUp />
+              )}
+              {sharing ? 'Stop sharing' : screenShareState === 'disabled' ? 'Unavailable' : 'Share screen'}
+            </button>
+          )}
+          {sharing && audienceState !== 'hidden' && (
+            <div className="vc-host-aud-wrap">
+              <button
+                ref={hostBarBtnRef}
+                type="button"
+                className={
+                  'vc-host-aud-btn' +
+                  (hostBarAudOpen ? ' active' : '') +
+                  (!hostPerms.enabled ? ' paused' : '')
+                }
+                disabled={audienceState !== 'enabled'}
+                title={
+                  audienceState !== 'enabled'
+                    ? featureMessage(audienceState, 'Audience Tools')
+                    : hostPerms.enabled
+                      ? 'Audience Tools (On) — click to manage mid-stream'
+                      : 'Audience Tools (Off) — click to turn on'
+                }
+                aria-label="Audience Tools"
+                aria-expanded={hostBarAudOpen}
+                onClick={() => setHostBarAudOpen((v) => !v)}
+              >
+                <span className="vc-host-aud-circle" aria-hidden="true">
+                  {audienceState === 'locked' ? (
+                    <LockKeyhole size={14} />
+                  ) : audienceState === 'disabled' ? (
+                    <Ban size={14} />
+                  ) : (
+                    <PenTool size={14} />
+                  )}
+                </span>
+                <span className={'vc-host-aud-dot' + (hostPerms.enabled ? ' on' : '')} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          <button className="end" title="Leave voice" onClick={handleLeaveClick}>
+            <PhoneOff />
+          </button>
+        </div>
+        {prefs.pushToTalk && (
+          <div className={'vc-label' + (enabled && micActive ? ' on' : '')}>
+            {muted || deafened
+              ? 'Microphone muted'
+              : pressed && micActive
+                ? 'Speaking'
+                : 'Hold ' + keyName(pushKey) + ' to talk'}
+          </div>
+        )}
+        {panel === 'picker' && (
+          <Picker values={prefs} serverStream={serverStream} close={() => setPanel(null)} share={share} />
+        )}
+        {panel === 'settings' && !hidden && (
+          <VoiceSettingsForm values={prefs} close={() => setPanel(null)} apply={configure} />
+        )}
+        {room && local?.identity && !disconnected && !connecting && (
+          <Soundboard
+            room={room}
+            profileEntrance={userById.get(local.identity)?.entranceSound}
+            output={soundboardOutput}
+            open={panel === 'soundboard' && !hidden}
+            close={() => setPanel(null)}
+            onError={setProblem}
+          />
+        )}
+        {!hidden &&
+          hostBarAudOpen &&
+          audienceState === 'enabled' &&
+          local?.identity &&
+          hostPopPos &&
+          createPortal(
+            <div
+              ref={hostPopRef}
+              className="vc-host-aud-portal"
+              style={
+                {
+                  position: 'fixed',
+                  left: hostPopPos.left,
+                  bottom: hostPopPos.bottom,
+                  zIndex: 9999,
+                  '--aud-pop-max-h': `${hostPopPos.maxHeight}px`,
+                } as React.CSSProperties
+              }
+            >
+              <HostAudiencePopover
+                permissions={hostPerms}
+                onChange={updateHostPermissions}
+                onOpenPalette={() => {
+                  setHostBarAudOpen(false)
+                  if (popoutPerson === local) {
+                    setPopoutPaletteToken((n) => n + 1)
+                    focusPopout()
+                  } else {
+                    setFocus(local.sid + '-screen')
+                    setHostAnnotateToken((n) => n + 1)
+                  }
+                }}
+                onClearAll={() => {
+                  audienceStoreRef.current!.applyPacket({ t: 'c', h: local.identity }, selfId)
+                  sendAudiencePacket({ t: 'c', h: local.identity })
+                }}
+                activeCount={audienceStoreRef.current!.getActiveItems(local.identity).length}
+                showOverlayOption={showDesktopOverlayToggle}
+                onClose={() => setHostBarAudOpen(false)}
+              />
+            </div>,
+            document.body,
+          )}
+        {popoutPerson && !isMobileWeb && (
+          <StreamPopout
+            hostId={popoutPerson.identity}
+            selfId={selfId}
+            selfName={selfName}
+            name={popoutName}
+            local={popoutPerson === local}
+            track={popoutVideo}
+            streamPaused={popoutPerson !== local && pausedStreams.includes(popoutPerson.identity)}
+            streamVolume={volumes['s:' + popoutPerson.identity] ?? 100}
+            streamMuted={mutedStreams.includes(popoutPerson.identity)}
+            onStreamVolume={(value) => onVolume('s:' + popoutPerson.identity, value)}
+            onToggleStreamMute={() => toggleStreamMute(popoutPerson.identity)}
+            onReturn={closePopout}
+            onLeave={popoutPerson !== local ? () => leaveStream(popoutPerson) : undefined}
+            onStopSharing={popoutPerson === local ? toggleShare : undefined}
+            onError={setProblem}
+            focusRef={popoutFocusRef}
+            audienceStore={audienceStoreRef.current!}
+            audiencePermissions={audienceStoreRef.current!.getPermissions(popoutPerson.identity)}
+            audienceState={audienceState}
+            audienceCount={audienceStoreRef.current!.getActiveItems(popoutPerson.identity).length}
+            audienceTool={audienceTool}
+            audienceColor={audienceColor}
+            audienceWidth={audienceWidth}
+            audienceTextStyle={audienceTextStyle}
+            audienceTextSize={audienceTextSize}
+            onAudienceTool={setAudienceTool}
+            onAudienceColor={setAudienceColor}
+            onAudienceWidth={setAudienceWidth}
+            onAudienceTextStyle={setAudienceTextStyle}
+            onAudienceTextSize={setAudienceTextSize}
+            onSendAudiencePacket={sendAudiencePacket}
+            onUpdateHostPermissions={popoutPerson === local ? updateHostPermissions : undefined}
+            showDesktopOverlayToggle={showDesktopOverlayToggle}
+            autoOpenAudience={popoutAutoAudience}
+            openPaletteToken={popoutPaletteToken}
+          />
+        )}
+      </section>
+    </>
   )
 })

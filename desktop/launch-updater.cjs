@@ -88,7 +88,7 @@ function createLaunchUpdater({
     cancelled = true
   }
 
-  async function runStartupCheck({ timeoutMs = 3500 } = {}) {
+  async function runStartupCheck({ timeoutMs = 3500, stallTimeoutMs = 20000 } = {}) {
     if (isLinux || running || cancelled) return { found: false }
     if (!updates || typeof updates.check !== 'function' || typeof updates.install !== 'function' || !version)
       return { found: false }
@@ -124,14 +124,41 @@ function createLaunchUpdater({
 
       try {
         let lastPercent = 0
+        let stallTimer
+        let stalled = false
+        let triggerStall
+        const armStall = () => {
+          clearTimeout(stallTimer)
+          if (!stallTimeoutMs || stallTimeoutMs <= 0) return
+          stallTimer = setTimeout(() => {
+            stalled = true
+            triggerStall?.()
+          }, stallTimeoutMs)
+          stallTimer.unref?.()
+        }
         emit({ stage: 'downloading', version: info.version, percent: 0 })
-        const file = await updates.install(info, tempDirOf(), (percent) => {
-          if (cancelled) return
-          const clamped = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
-          lastPercent = clamped
-          emit({ stage: 'downloading', version: info.version, percent: clamped })
+        const stallPromise = new Promise((_, reject) => {
+          triggerStall = () => reject(new Error('Update download stalled'))
         })
+        armStall()
+        const installPromise = Promise.resolve().then(() =>
+          updates.install(info, tempDirOf(), (percent) => {
+            if (cancelled || stalled) return
+            armStall()
+            const clamped = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
+            lastPercent = clamped
+            emit({ stage: 'downloading', version: info.version, percent: clamped })
+          }),
+        )
+        installPromise.catch(() => {})
+        let file
+        try {
+          file = await Promise.race([installPromise, stallPromise])
+        } finally {
+          clearTimeout(stallTimer)
+        }
         if (cancelled) return { found: false }
+        if (stalled) return { found: false, stalled: true }
 
         if (lastPercent < 100) {
           emit({ stage: 'downloading', version: info.version, percent: 100 })
@@ -168,7 +195,9 @@ function createLaunchUpdater({
         return { found: true, handoff: true, version: info.version, file, compact }
       } catch (error) {
         emit({ stage: 'idle' })
-        return { found: false, error }
+        return error && error.message === 'Update download stalled'
+          ? { found: false, stalled: true, error }
+          : { found: false, error }
       }
     } finally {
       running = false

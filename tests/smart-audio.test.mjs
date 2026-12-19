@@ -516,3 +516,37 @@ test('regression: zero-loss video queue spikes degrade gently (never 12 kbps), r
   }
   assert.ok(cleanTicks >= 2, 'Expected link to reach clean state and release yield within 2 clean ticks')
 })
+
+test('regression: zero-loss video queue spike around 220-245 ms does not trigger videoYield, while >=260 ms still yields', () => {
+  const ctrl = new SmartAudioController(128, true)
+  let t = 1000
+  ctrl.setConnectionQuality('excellent', t, true)
+
+  for (let i = 0; i < 6; i++) {
+    ctrl.ingest(
+      makeSample({ timestamp: (t += 1500), rttMs: 40, packetLossPct: 0, jitterMs: 10, availableKbps: 6000 }),
+      { videoActive: true },
+    )
+  }
+
+  // Queue buildup settling around ~245 ms with 0% loss & low jitter must NOT yield video
+  let snap
+  for (let i = 0; i < 6; i++) {
+    snap = ctrl.ingest(
+      makeSample({ timestamp: (t += 1500), rttMs: 285, packetLossPct: 0, jitterMs: 16, availableKbps: 6000 }),
+      { videoActive: true },
+    )
+  }
+  assert.ok(snap.queuingDelayMs >= 200 && snap.queuingDelayMs < 260, `Got queue ${snap.queuingDelayMs} ms`)
+  assert.equal(snap.videoYield, 'none', 'Moderate 220-245 ms zero-loss queue must not yield video')
+
+  // Sustained deeper queue (>= 260 ms) still yields video to protect voice
+  for (let i = 0; i < 4; i++) {
+    snap = ctrl.ingest(
+      makeSample({ timestamp: (t += 1500), rttMs: 360, packetLossPct: 0, jitterMs: 16, availableKbps: 6000 }),
+      { videoActive: true },
+    )
+  }
+  assert.ok(snap.queuingDelayMs >= 260, `Got queue ${snap.queuingDelayMs} ms`)
+  assert.equal(snap.videoYield, 'moderate', 'Sustained >= 260 ms queue must still yield video')
+})

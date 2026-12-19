@@ -286,7 +286,7 @@ test('launch softlock regression: Workspace checks !chatOpen in useLaunchReady a
   )
   assert.match(
     mainSrc,
-    /readyFallback\s*=\s*setTimeout\([\s\S]{0,160}resolve\(\)[\s\S]{0,60},\s*\d+\s*\)/,
-    'desktop/main.cjs must keep the splash fail-safe timeout so launch can never hang indefinitely',
+    /(?:readyFallback\s*=\s*setTimeout|STALL_TIMEOUT_MS\s*=\s*\d+|triggerWatchdog)/,
+    'desktop/main.cjs must keep the splash fail-safe watchdog so launch can never hang indefinitely',
   )
 })

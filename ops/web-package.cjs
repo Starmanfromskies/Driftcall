@@ -76,8 +76,18 @@ async function smoke() {
     if (page.status !== 200 || !page.body.includes('<div id="root">'))
       throw Error('The staged page is missing.')
     if (JSON.parse(served.body).version !== version) throw Error('The staged gateway serves another version.')
-    if (manifest.status !== 200 || JSON.parse(manifest.body).display !== 'standalone')
-      throw Error('The staged PWA manifest is invalid.')
+    if (manifest.status !== 200) throw Error('The staged PWA manifest is missing.')
+    const parsedManifest = JSON.parse(manifest.body)
+    if (
+      parsedManifest.display !== 'standalone' ||
+      parsedManifest.id !== './' ||
+      parsedManifest.start_url !== './' ||
+      parsedManifest.scope !== './'
+    ) {
+      throw Error(
+        `The staged PWA manifest is invalid (display=${parsedManifest.display}, id=${parsedManifest.id}, start_url=${parsedManifest.start_url}, scope=${parsedManifest.scope}).`,
+      )
+    }
     if (sw.status !== 200 || !sw.body.includes('lucid-web-'))
       throw Error('The staged service worker is missing.')
     if (touchIcon.status !== 200 || !touchIcon.buffer.subarray(0, 8).equals(pngSignature))

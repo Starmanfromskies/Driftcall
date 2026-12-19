@@ -310,3 +310,311 @@ test('analyzeDiagnostics does not false-flag static 10 FPS desktop as stream.low
   )
   assert.equal(collapsedResult.metrics.outMinEncH, 135)
 })
+
+test('analyzeDiagnostics does not false-flag idle 1440p desktop as stream.bwe_bottleneck', () => {
+  const idleSamples = Array.from({ length: 5 }, (_, i) => ({
+    t: 1000 + i * 3000,
+    transport: { protocol: 'udp', localType: 'prflx', rttMs: 28, availOutKbps: 900 },
+    audio: {
+      targetKbps: 128,
+      ceilingKbps: 128,
+      health: 'excellent',
+      reason: null,
+      adapted: false,
+      adaptivePtime: false,
+      videoYield: 'none',
+      lossPct: 0,
+      jitterMs: 12,
+      rttMs: 28,
+      minRttMs: 25,
+      queueMs: 3,
+      sendKbps: 10,
+    },
+    outScreen: {
+      encoder: 'MediaFoundationVideoEncodeAccelerator (AMDh264Encoder)',
+      hw: true,
+      capW: 2560,
+      capH: 1440,
+      srcFps: 12,
+      encW: 2560,
+      encH: 1440,
+      fps: 12,
+      sendKbps: 30,
+      maxKbps: 4000,
+      qLim: 'none',
+      pliDelta: 0,
+    },
+  }))
+  const result = analyzeDiagnostics({
+    samples: idleSamples,
+    events: [],
+    call: { active: true, streamPreset: { height: 1440, fps: 60, mbps: 4, priority: 'detail' } },
+  })
+  const codes = new Set(result.findings.map((f) => f.code))
+  assert.equal(codes.has('stream.bwe_bottleneck'), false)
+  assert.equal(result.severity, 'healthy')
+  assert.equal(result.attribution, 'healthy')
+})
+
+test('Lucid Diagnostic classifies app, network and hardware issues accurately and detects expanded conditions', () => {
+  // App-side bugs: SW encoder despite gpu.videoEncode=enabled, slow encode, huge-frame burst, thrashing, recovery trap, capture mismatch
+  const appSamples = Array.from({ length: 6 }, (_, i) => ({
+    t: 1000 + i * 3000,
+    transport: { protocol: 'udp', localType: 'prflx', rttMs: 28, availOutKbps: 5000 },
+    audio: {
+      targetKbps: 128,
+      ceilingKbps: 128,
+      health: 'excellent',
+      reason: null,
+      adapted: false,
+      adaptivePtime: false,
+      videoYield: 'none',
+      lossPct: 0,
+      jitterMs: 8,
+      rttMs: 28,
+      minRttMs: 25,
+      queueMs: 5,
+      sendKbps: 30,
+    },
+    outScreen: {
+      encoder: 'OpenH264',
+      hw: false,
+      capW: 1920,
+      capH: 1080,
+      srcFps: 20,
+      encW: 960,
+      encH: 540,
+      fps: 20,
+      sendKbps: 200,
+      maxKbps: 800,
+      scale: 2,
+      qLim: 'none',
+      pliDelta: 0,
+      avgEncMs: 22,
+      hugeFrames: i * 4,
+      lossPct: 0,
+    },
+  }))
+  const appEvents = Array.from({ length: 5 }, (_, i) => ({
+    t: 1000 + i * 1000,
+    type: 'stream.adapt',
+    detail: { kind: 'stepDown' },
+  }))
+  const appRes = analyzeDiagnostics({
+    samples: appSamples,
+    events: appEvents,
+    call: { active: true, streamPreset: { height: 1440, fps: 60, mbps: 16, priority: 'detail' } },
+    gpu: { vendor: 'NVIDIA', model: 'RTX 4070', videoEncode: 'enabled' },
+  })
+  assert.equal(appRes.attribution, 'app')
+  const appCodes = new Set(appRes.findings.map((f) => f.code))
+  assert.ok(appCodes.has('stream.software_encoder'))
+  assert.ok(appCodes.has('stream.encoder_slow'))
+  assert.ok(appCodes.has('stream.keyframe_burst'))
+  assert.ok(appCodes.has('stream.adaptation_thrashing'))
+  assert.ok(appCodes.has('stream.recovery_trapped'))
+  assert.ok(appCodes.has('stream.capture_mismatch'))
+  assert.ok(appRes.findings.every((f) => f.category === 'app'))
+
+  // Hardware-only GPU encode disabled
+  const hwRes = analyzeDiagnostics({
+    samples: [
+      {
+        t: 1000,
+        outScreen: {
+          encoder: 'AMDh264',
+          hw: true,
+          capH: 1080,
+          encH: 1080,
+          srcFps: 60,
+          fps: 60,
+          qLim: 'none',
+          pliDelta: 0,
+        },
+      },
+    ],
+    events: [],
+    call: { active: true, streamPreset: { height: 1080, fps: 60, mbps: 12, priority: 'motion' } },
+    gpu: { vendor: 'AMD', model: 'RX 6700 XT', videoEncode: 'disabled_software' },
+  })
+  assert.equal(hwRes.attribution, 'hardware')
+  assert.equal(hwRes.findings[0].code, 'stream.gpu_encode_disabled')
+  assert.equal(hwRes.findings[0].category, 'hardware')
+
+  // Network-only Iran ISP / viewer issues: high RTT, high jitter, jitter buffer bloat, downlink loss
+  const netSamples = Array.from({ length: 4 }, (_, i) => ({
+    t: 1000 + i * 3000,
+    transport: { protocol: 'udp', localType: 'relay', rttMs: 360, availOutKbps: 12000 },
+    audio: {
+      targetKbps: 64,
+      ceilingKbps: 64,
+      health: 'fair',
+      reason: null,
+      adapted: false,
+      adaptivePtime: false,
+      videoYield: 'none',
+      lossPct: 0.5,
+      jitterMs: 55,
+      rttMs: 360,
+      minRttMs: 340,
+      queueMs: 20,
+      sendKbps: 35,
+    },
+    inScreens: [
+      {
+        peer: '3',
+        fps: 24,
+        jitterBufMs: 220,
+        lossPct: 6,
+        freezes: 0,
+        paused: false,
+      },
+    ],
+  }))
+  const netRes = analyzeDiagnostics({
+    samples: netSamples,
+    events: [],
+    call: { active: true },
+  })
+  assert.equal(netRes.attribution, 'network')
+  const netCodes = new Set(netRes.findings.map((f) => f.code))
+  assert.ok(netCodes.has('transport.high_rtt'))
+  assert.ok(netCodes.has('transport.high_jitter'))
+  assert.ok(netCodes.has('viewer.jitter_buffer_bloat'))
+  assert.ok(netCodes.has('viewer.downlink_loss'))
+  assert.ok(netRes.findings.every((f) => f.category === 'network'))
+})
+
+test('server diagnostics preserves category and attribution fields', () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT, displayName TEXT)')
+  db.prepare('INSERT INTO users VALUES(1, ?, ?)').run('nika', 'Nika')
+  const diag = createDiagnostics({
+    db,
+    all: (sql, ...args) => db.prepare(sql).all(...args),
+    get: (sql, ...args) => db.prepare(sql).get(...args),
+    run: (sql, ...args) => db.prepare(sql).run(...args),
+    requireValue: (ok, msg = 'Invalid', status = 400) => {
+      if (!ok) {
+        const e = new Error(msg)
+        e.status = status
+        throw e
+      }
+    },
+    id: (v) => v,
+  })
+  const saved = diag.submit(1, {
+    version: '1.0.42',
+    platform: 'win32',
+    trigger: 'manual',
+    findings: [
+      {
+        code: 'transport.high_rtt',
+        severity: 'warning',
+        category: 'network',
+        title: 'High RTT',
+        detail: '360 ms',
+      },
+    ],
+  })
+  assert.equal(saved.attribution, 'network')
+  assert.equal(saved.findings[0].category, 'network')
+  const detail = diag.detail(saved.id)
+  assert.equal(detail.report.attribution, 'network')
+  assert.equal(detail.findings[0].category, 'network')
+  db.close()
+})
+
+test('analyzeDiagnostics classifies startup stalls, abandoned launches, freezes, renderer crashes, and GPU crashes', () => {
+  const res = analyzeDiagnostics({
+    samples: [],
+    events: [
+      {
+        t: 1000,
+        type: 'app.launch_stall',
+        detail: { stage: 'messages', elapsedMs: 20400, action: 'clear-cache-reload', routeReachable: true },
+      },
+      {
+        t: 2000,
+        type: 'app.launch_abandoned',
+        detail: { stage: 'messages', elapsedMs: 25000, reason: 'Launcher closed while stuck' },
+      },
+      {
+        t: 3000,
+        type: 'app.renderer_crash',
+        detail: { reason: 'crashed', message: 'Renderer process terminated' },
+      },
+      {
+        t: 4000,
+        type: 'app.unresponsive',
+        detail: { stage: 'state' },
+      },
+      {
+        t: 5000,
+        type: 'app.render_error',
+        detail: { reason: 'React ErrorBoundary', message: 'Cannot read properties of undefined' },
+      },
+      {
+        t: 6000,
+        type: 'app.gpu_process_crash',
+        detail: { reason: 'crashed' },
+      },
+    ],
+    call: null,
+    gpu: { vendor: 'AMD', model: 'Radeon RX 6700 XT', videoEncode: 'enabled' },
+  })
+
+  assert.equal(res.severity, 'critical')
+  assert.equal(res.attribution, 'mixed')
+  const byCode = new Map(res.findings.map((f) => [f.code, f]))
+  assert.equal(byCode.get('app.launch_stall')?.category, 'app')
+  assert.equal(byCode.get('app.launch_abandoned')?.category, 'app')
+  assert.equal(byCode.get('app.renderer_crash')?.category, 'app')
+  assert.equal(byCode.get('app.unresponsive')?.category, 'app')
+  assert.equal(byCode.get('app.render_error')?.category, 'app')
+  assert.equal(byCode.get('app.gpu_process_crash')?.category, 'hardware')
+  assert.equal(res.metrics.launchStallCount, 2)
+  assert.equal(res.metrics.appCrashCount, 2)
+  assert.equal(res.metrics.gpuCrashCount, 1)
+  assert.equal(res.metrics.unresponsiveCount, 1)
+
+  // Launch stall caused purely by unreachable network route classifies as network
+  const netStall = analyzeDiagnostics({
+    samples: [],
+    events: [
+      {
+        t: 1000,
+        type: 'app.launch_stall',
+        detail: { stage: 'routing', elapsedMs: 20100, action: 'retry-route', routeReachable: false },
+      },
+    ],
+    call: null,
+  })
+  assert.equal(netStall.attribution, 'network')
+  assert.equal(netStall.findings[0].code, 'app.launch_stall')
+  assert.equal(netStall.findings[0].category, 'network')
+})
+
+test('DiagnosticsEngine records incidents and auto-uploads auto-error even outside a voice call', async () => {
+  const { DiagnosticsEngine } = await import('../src/diagnostics.ts')
+  const engine = new DiagnosticsEngine()
+  const uploaded = []
+  engine.setVersion('1.0.44')
+  engine.setUploader(async (report) => {
+    uploaded.push(report)
+    return { id: 99, severity: report.severity, summary: report.summary }
+  })
+  engine.recordIncident({
+    kind: 'launch_stall',
+    stage: 'messages',
+    elapsedMs: 20500,
+    action: 'clear-cache-reload',
+    routeReachable: true,
+  })
+  const result = await engine.maybeAutoUpload('auto-error', true)
+  assert.ok(result)
+  assert.equal(result.uploaded, true)
+  assert.equal(result.id, 99)
+  assert.equal(uploaded.length, 1)
+  assert.equal(uploaded[0].findings[0].code, 'app.launch_stall')
+})

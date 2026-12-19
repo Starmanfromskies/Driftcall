@@ -176,7 +176,7 @@ type DiagSummary = {
   trigger: string
   severity: 'healthy' | 'warning' | 'critical'
   summary: string
-  findings: { code: string; severity: string; title: string; detail: string }[]
+  findings: { code: string; severity: string; category?: string; title: string; detail: string }[]
   size?: number
 }
 type Dashboard = {
@@ -216,7 +216,7 @@ type ProbeResult = {
   healthError?: string
 }
 const bridge = window.panel
-const pages = ['Accounts', 'Communities', 'Servers', 'Traffic', 'APP', 'Portal', 'Diagnostics', 'Activity']
+const pages = ['Accounts', 'Communities', 'Servers', 'Traffic', 'APP', 'Portal', 'Lucid Diagnostic', 'Activity']
 const icons = [Users, Layers, Server, BarChart3, SlidersHorizontal, Sparkles, Stethoscope, History]
 const bytes = (v: number) =>
   v == null ? '—' : v >= 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB'
@@ -340,6 +340,7 @@ function App() {
   const [portalState, setPortalState] = useState<PortalAdminState | null>(null)
   const [portalBusy, setPortalBusy] = useState(false)
   const [portalUnsupported, setPortalUnsupported] = useState(false)
+  const [diagFilter, setDiagFilter] = useState<'all' | 'app' | 'network' | 'hardware'>('all')
   async function loadPortal(background = false) {
     if (!background) {
       setPortalBusy(true)
@@ -1696,7 +1697,24 @@ function App() {
               />
             )}
             {page === 6 && (() => {
-              const diagList = data.diagnostics ?? []
+              const catOf = (f: { code: string; category?: string }) =>
+                f.category ||
+                (f.code.startsWith('transport.') ||
+                f.code.startsWith('viewer.') ||
+                f.code === 'stream.bwe_bottleneck' ||
+                f.code === 'stream.pli_storm' ||
+                f.code === 'stream.sfu_paused'
+                  ? 'network'
+                  : f.code === 'stream.gpu_encode_disabled'
+                    ? 'hardware'
+                    : 'app')
+              const catLabel = (cat: string) =>
+                cat === 'network' ? 'Network / ISP' : cat === 'hardware' ? 'Hardware' : 'App'
+              const allDiags = data.diagnostics ?? []
+              const diagList =
+                diagFilter === 'all'
+                  ? allDiags
+                  : allDiags.filter((d) => (d.findings ?? []).some((f) => catOf(f) === diagFilter))
               const selectedDiag = diagList.find((d) => d.id === chosen) ?? diagList[0]
               async function inspectDiag(reportId: number) {
                 pick(reportId)
@@ -1712,15 +1730,36 @@ function App() {
                 <div className="split">
                   <section className="list">
                     <div className="diag-head">
-                      <span>{diagList.length} reports stored</span>
-                      {diagList.length > 0 && (
+                      <span>
+                        {diagList.length} / {allDiags.length} reports
+                      </span>
+                      {allDiags.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => change('diagnosticsClear', {}, 'Clear all stored diagnostic reports?')}
+                          onClick={() => change('diagnosticsClear', {}, 'Clear all Lucid Diagnostic reports?')}
                         >
                           Clear all
                         </button>
                       )}
+                    </div>
+                    <div className="diag-filters" role="group" aria-label="Filter reports by category">
+                      {(
+                        [
+                          ['all', 'All'],
+                          ['app', 'App Issues'],
+                          ['network', 'Network / ISP'],
+                          ['hardware', 'Hardware'],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={diagFilter === key ? 'active' : ''}
+                          onClick={() => setDiagFilter(key)}
+                        >
+                          {label}
+                        </button>
+                      ))}
                     </div>
                     {diagList.map((d) => (
                       <button
@@ -1741,8 +1780,9 @@ function App() {
                     ))}
                     {!diagList.length && (
                       <p className="diag-empty">
-                        No diagnostic reports yet. Reports sent from Lucid Settings → About (or auto-reported
-                        stream/voice issues) appear here.
+                        {allDiags.length
+                          ? 'No Lucid Diagnostic reports match this category filter.'
+                          : 'No Lucid Diagnostic reports yet. Reports sent from Lucid Settings → About (or auto-reported stream/voice issues) appear here.'}
                       </p>
                     )}
                   </section>
@@ -1786,14 +1826,28 @@ function App() {
                         </div>
                       </div>
                       <p>{selectedDiag.summary}</p>
+                      {diagDetail?.id === selectedDiag.id && diagDetail.report?.env?.gpu?.vendor && (
+                        <p className="diag-gpu">
+                          GPU: {diagDetail.report.env.gpu.model || diagDetail.report.env.gpu.vendor}
+                          {diagDetail.report.env.gpu.videoEncode
+                            ? ` · Video encode: ${diagDetail.report.env.gpu.videoEncode}`
+                            : ''}
+                        </p>
+                      )}
                       {selectedDiag.findings?.length > 0 && (
                         <div className="diag-findings">
-                          {selectedDiag.findings.map((f, i) => (
-                            <div key={f.code + i} className={'diag-finding ' + f.severity}>
-                              <b>{f.title}</b>
-                              <span>{f.detail}</span>
-                            </div>
-                          ))}
+                          {selectedDiag.findings.map((f, i) => {
+                            const cat = catOf(f)
+                            return (
+                              <div key={f.code + i} className={'diag-finding ' + f.severity}>
+                                <div className="diag-finding-head">
+                                  <b>{f.title}</b>
+                                  <span className={'diag-cat ' + cat}>{catLabel(cat)}</span>
+                                </div>
+                                <span>{f.detail}</span>
+                              </div>
+                            )
+                          })}
                         </div>
                       )}
                       {diagDetail?.id === selectedDiag.id && (

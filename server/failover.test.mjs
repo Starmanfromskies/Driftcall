@@ -160,7 +160,8 @@ async function freeNodePort(host = '127.0.0.1', startPort = 21100) {
 test('server/version.mjs lists all 15 server modules sorted and hashes CRLF identically to LF', (t) => {
   assert.equal(CORE_FILES.length, 15)
   assert.deepEqual(CORE_FILES, [...CORE_FILES].sort())
-  assert.equal(coreVersion(), '1.0.40')
+  const expectedPkgVersion = JSON.parse(readFileSync(join(import.meta.dirname, 'package.json'), 'utf8')).version
+  assert.equal(coreVersion(), expectedPkgVersion)
 
   const actualServerModules = readdirSync(import.meta.dirname)
     .filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs'))
@@ -538,7 +539,8 @@ test('Multi-core fleet, SQLite legacy migration, Admin API, /routes v1 & v2, /he
   const health0 = JSON.parse((await httpsFetch('127.0.0.1', primaryPort, primaryTls.cert, '/health')).text)
   assert.equal(health0.ok, true)
   assert.equal(health0.role, 'core')
-  assert.equal(health0.coreVersion, '1.0.40')
+  const expectedPkgVersion = JSON.parse(readFileSync(join(import.meta.dirname, 'package.json'), 'utf8')).version
+  assert.equal(health0.coreVersion, expectedPkgVersion)
   assert.match(health0.coreHash, /^[a-f0-9]{64}$/)
   assert.equal(health0.coreName, 'Core')
 
@@ -579,7 +581,7 @@ test('Multi-core fleet, SQLite legacy migration, Admin API, /routes v1 & v2, /he
   const probed = await adminOp('probeCores')
   const secProbed = probed.cores.find((c) => c.id === secCoreId)
   assert.equal(secProbed.online, true)
-  assert.equal(secProbed.coreVersion, '1.0.40')
+  assert.equal(secProbed.coreVersion, expectedPkgVersion)
   assert.equal(secProbed.name, 'Frankfurt Standby Core')
   assert.equal(secProbed.region, 'DE-FRA')
   assert.equal(secProbed.syncHost, '127.0.0.2')

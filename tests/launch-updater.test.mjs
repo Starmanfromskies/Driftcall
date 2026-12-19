@@ -373,3 +373,30 @@ test('cancel stops handoff cleanly if splash closes during download', async () =
   assert.equal(spawned, false)
   assert.equal(quitCalled, false)
 })
+
+test('startup update download aborts cleanly if progress stalls past stallTimeoutMs', async () => {
+  const events = []
+  let quitCalled = false
+  const stalledUpdater = createLaunchUpdater({
+    updates: {
+      check: async () => ({ version: '1.0.44', size: 5_000_000, sha256: 'f'.repeat(64) }),
+      install: () => new Promise(() => {}),
+    },
+    currentVersion: '1.0.43',
+    isLinux: false,
+    resetDelayMs: 5,
+    handoffDelayMs: 5,
+    getTempDir: () => tmpdir(),
+    sendToSplash: (s) => events.push(s),
+    spawn: () => fakeChild(),
+    quitApp: () => {
+      quitCalled = true
+    },
+  })
+
+  const result = await stalledUpdater.runStartupCheck({ timeoutMs: 200, stallTimeoutMs: 40 })
+  assert.equal(result.found, false)
+  assert.equal(result.stalled, true)
+  assert.equal(quitCalled, false)
+  assert.deepEqual(events.at(-1), { stage: 'idle' })
+})

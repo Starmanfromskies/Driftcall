@@ -733,6 +733,6 @@ export function findBuiltinSound(idOrIndex: string | number): BuiltinSound | und
 }
 
 export function builtinSoundUrl(sound: BuiltinSound): string {
-  const path = location.protocol === 'file:' ? './sounds/' + sound.file : '/sounds/' + sound.file
-  return new URL(path, document.baseURI).href
+  const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://localhost/'
+  return new URL('./sounds/' + sound.file, base).href
 }

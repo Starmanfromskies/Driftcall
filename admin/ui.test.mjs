@@ -998,7 +998,6 @@ try {
   await page.getByRole('tab', { name: /Per-User Access/ }).click()
   await page.getByLabel('Assigned role').selectOption('pro')
   await shot('app-users')
-
   // 7. Lucid Portal tab: launch phrases (add, weight, reorder), avatar frames, banners, animated names & upgrade banner
   await button('Portal').click()
   const portalTab = page.locator('.portal-tab')
@@ -1077,8 +1076,8 @@ try {
   await button('Cancel').click()
   await page.evaluate(() => window.__setPortalUnsupported(false))
 
-  // 8. Diagnostics & Activity
-  await button('Diagnostics').click()
+  // 8. Lucid Diagnostic & Activity
+  await button('Lucid Diagnostic').click()
   await page.getByText('Screen share dropped below 15 FPS').first().waitFor()
   await button('Load full telemetry').click()
   await page.locator('.diag-json').waitFor()

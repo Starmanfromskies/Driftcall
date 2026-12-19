@@ -680,8 +680,12 @@ export class SmartAudioController {
       this.goodTicks = 0
       if (this.poorTicks >= 2 || escalated) {
         // Yield competing video only when actual voice audio upload is distressed.
+        const yieldQueueThreshold = videoOnlyQueuePressure ? 260 : 200
         const shouldYield =
-          this.ewmaLossPct >= 6 || queuingDelayMs >= 200 || this.ewmaJitterMs >= 75 || bandwidthStarvedPoor
+          this.ewmaLossPct >= 6 ||
+          queuingDelayMs >= yieldQueueThreshold ||
+          this.ewmaJitterMs >= 75 ||
+          bandwidthStarvedPoor
         this.stepDown(
           2,
           trigger ?? 'Poor connection',

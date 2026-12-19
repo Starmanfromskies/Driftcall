@@ -124,10 +124,33 @@ function notify(payload: string | DesktopNotificationPayload, body?: string) {
 
 function zoom(factor: number) {
   const value = Math.min(Math.max(Number(factor) || 1, 0.5), 2)
-  // Electron zooms the page with webFrame. CSS zoom also scales vh, so keep the root filled.
-  document.documentElement.style.zoom = String(value)
   const root = document.getElementById('root')
-  if (root) root.style.height = 100 / value + 'vh'
+  // Keep 100% zoom cleared so mobile CSS `var(--app-vh, 100dvh)` stays in control.
+  if (value === 1) {
+    document.documentElement.style.zoom = ''
+    if (root) root.style.height = ''
+    return
+  }
+  // Electron zooms the page with webFrame. CSS zoom also scales dvh, so keep the root filled.
+  document.documentElement.style.zoom = String(value)
+  if (root) root.style.height = 100 / value + 'dvh'
+}
+
+function syncMobileViewport() {
+  const root = document.documentElement
+  const mobile = window.innerWidth <= 760
+  if (mobile) root.dataset.mobile = 'true'
+  else delete root.dataset.mobile
+
+  const vv = window.visualViewport
+  if (mobile && vv) {
+    root.style.setProperty('--app-vh', Math.round(vv.height) + 'px')
+    if (window.innerHeight - vv.height > 120) root.dataset.keyboard = 'true'
+    else delete root.dataset.keyboard
+  } else {
+    root.style.removeProperty('--app-vh')
+    delete root.dataset.keyboard
+  }
 }
 
 function setFavicon(href: string) {
@@ -152,8 +175,44 @@ const off = () => () => {}
 
 export const webBridge: Window['drift'] = {
   platform: 'web',
+  launchStage() {},
+  async startupIncidents() {
+    return []
+  },
+  reportIncident() {},
+  onIncident: off,
+  onLaunchRetry: off,
+  async recoverLaunch(action) {
+    if (action === 'reset-session') {
+      try {
+        localStorage.removeItem(sessionKey)
+      } catch {}
+    }
+    location.reload()
+  },
   async init() {
     return { version, token: readSession(), invite: '' }
+  },
+  async gpuInfo(): Promise<GpuInfo | null> {
+    try {
+      const canvas = document.createElement('canvas')
+      const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl')
+      if (!gl || !('getExtension' in gl)) return null
+      const ext = gl.getExtension('WEBGL_debug_renderer_info')
+      const raw = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : ''
+      const vendor = /nvidia|geforce|rtx|gtx/i.test(raw)
+        ? 'NVIDIA'
+        : /amd|radeon/i.test(raw)
+          ? 'AMD'
+          : /intel|arc|uhd|iris/i.test(raw)
+            ? 'Intel'
+            : /apple/i.test(raw)
+              ? 'Apple'
+              : 'Unknown'
+      return { vendor, model: raw.slice(0, 140), videoEncode: 'web', videoDecode: 'web' }
+    } catch {
+      return null
+    }
   },
   async session(token) {
     try {
@@ -282,6 +341,10 @@ export const isWeb = import.meta.env.MODE === 'web'
 if (isWeb && !(window as Partial<Window>).drift) {
   window.drift = webBridge
   document.documentElement.dataset.web = 'true'
+  syncMobileViewport()
+  window.addEventListener('resize', syncMobileViewport, { passive: true })
+  window.visualViewport?.addEventListener('resize', syncMobileViewport, { passive: true })
+  window.visualViewport?.addEventListener('scroll', syncMobileViewport, { passive: true })
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault()
     ;(window as unknown as { __lucidInstallPrompt?: Event }).__lucidInstallPrompt = event

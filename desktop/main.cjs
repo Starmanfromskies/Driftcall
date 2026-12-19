@@ -25,6 +25,13 @@ const { trayAnimator, trayMenu } = require('./tray.cjs')
 const { createNotificationCenter } = require('./notifications.cjs')
 const { createStreamOverlay } = require('./stream-overlay.cjs')
 const { createLaunchUpdater, isCompactUpdater, cardOrigin } = require('./launch-updater.cjs')
+const {
+  SLOW_THRESHOLD_MS,
+  STALL_TIMEOUT_MS,
+  FORCE_REVEAL_EXTRA_MS,
+  planRecovery,
+  createLaunchHealth,
+} = require('./launch-health.cjs')
 const { normal, minimum, destination, splashOptions } = require('./launch.cjs')
 const network = require('./network.cjs')
 const { appId, taskbarDetails, brandWindow } = require('./identity.cjs')
@@ -42,7 +49,17 @@ if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? appId :
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 // Route Chromium's AEC through the audio service so Web Audio playback
 // (webAudioMix, Soundboard and cues) is cancelled on open microphones.
-app.commandLine.appendSwitch('enable-features', 'ChromeWideEchoCancellation')
+// Enable platform hardware video encoding across AMD, NVIDIA, and Intel GPUs:
+// - Windows MediaFoundation (including H.264 CBP 42e01f)
+// - Linux VA-API (including NVIDIA libva-nvidia-driver bridge)
+app.commandLine.appendSwitch(
+  'enable-features',
+  process.platform === 'win32'
+    ? 'ChromeWideEchoCancellation,AcceleratedVideoEncoder,PlatformH264CbpEncoding,MediaFoundationH264CbpEncoding'
+    : process.platform === 'linux'
+      ? 'ChromeWideEchoCancellation,AcceleratedVideoEncoder,VaapiVideoEncoder,VaapiVideoDecoder,VaapiOnNvidiaGPUs,VaapiIgnoreDriverChecks,PlatformH264CbpEncoding'
+      : 'ChromeWideEchoCancellation,PlatformH264CbpEncoding',
+)
 // Keep voice, WebRTC keepalives and chat sockets responsive when Lucid is
 // minimized, in the tray or behind fullscreen games on Windows 11.
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
@@ -156,7 +173,39 @@ async function start() {
   // Not every Linux desktop exposes a tray. Hiding on close is opt-in there.
   if (linux && !fs.existsSync(settingsFile)) settings.closeToTray = false
   const ses = session.defaultSession
+  const health = createLaunchHealth(folder)
+  const launchBoot = health.beginLaunch({ version: app.getVersion(), platform: process.platform })
+  let incidentSeq = 0
+  let rendererCrashCount = 0
+  let loadFailCount = 0
+  let incidentsConsumed = false
+  const pushIncident = (incident, { persist = true } = {}) => {
+    const tagged = {
+      id: Date.now() + '-' + ++incidentSeq,
+      ...incident,
+    }
+    const stored = persist || !incidentsConsumed ? health.recordIncident(tagged) : tagged
+    const payload = stored ? { ...stored, id: tagged.id } : tagged
+    if (incidentsConsumed && win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send('diag-incident', payload)
+    }
+    return payload
+  }
+  app.on('child-process-gone', (_event, details) => {
+    if (!details || details.reason === 'clean-exit') return
+    if (details.type === 'GPU' || details.reason === 'crashed' || details.reason === 'oom') {
+      pushIncident(
+        {
+          kind: details.type === 'GPU' ? 'gpu_process_crash' : 'child_process_crash',
+          reason: details.reason,
+          message: `${details.type} process exited (${details.reason}, code ${details.exitCode})`,
+        },
+        { persist: true },
+      )
+    }
+  })
   network.init(folder)
+  health.setStage('routing')
   const routing = network
     .boot(ses, (value) => {
       if (win && !win.isDestroyed()) win.webContents.send('route-change', value)
@@ -297,9 +346,52 @@ async function start() {
     iconPath: path.join(__dirname, 'icon.png'),
   })
   let lastSharedDisplayId = ''
-  win.webContents.on('render-process-gone', () => {
+  let onMainCrashDuringLaunch = null
+  let onMainLoadFailDuringLaunch = null
+  let onMainUnresponsiveDuringLaunch = null
+  win.webContents.on('render-process-gone', (_event, details) => {
     notifications.clearAll()
     streamOverlay.stop()
+    if (quitting || details?.reason === 'clean-exit') return
+    rendererCrashCount++
+    pushIncident(
+      {
+        kind: 'renderer_crash',
+        reason: details?.reason || 'crashed',
+        message: `Renderer process terminated (${details?.reason || 'crashed'}, code ${details?.exitCode ?? 'unknown'})`,
+      },
+      { persist: true },
+    )
+    if (onMainCrashDuringLaunch) {
+      onMainCrashDuringLaunch(details)
+      return
+    }
+    if (!win.isDestroyed() && rendererCrashCount <= 2) {
+      void win.loadFile(path.join(__dirname, '../dist/index.html')).catch(() => {})
+    }
+  })
+  win.webContents.on('unresponsive', () => {
+    if (quitting) return
+    pushIncident(
+      {
+        kind: 'renderer_unresponsive',
+        reason: 'Main window stopped responding',
+      },
+      { persist: true },
+    )
+    onMainUnresponsiveDuringLaunch?.()
+  })
+  win.webContents.on('did-fail-load', (_event, code, desc, _url, isMainFrame) => {
+    if (!isMainFrame || code === -3 || quitting) return
+    loadFailCount++
+    pushIncident(
+      {
+        kind: 'load_failed',
+        reason: `${desc || 'Load failed'} (${code})`,
+      },
+      { persist: true },
+    )
+    onMainLoadFailDuringLaunch?.(code, desc)
   })
   win.webContents.on('did-start-loading', () => {
     notifications.clearAll()
@@ -348,6 +440,28 @@ async function start() {
     ipcMain.on(name, (event, ...args) => {
       if (trusted(event)) fn(...args)
     })
+  const stageMessage = (stage) =>
+    ({
+      boot: 'Starting Lucid…',
+      routing: 'Finding best network route…',
+      init: 'Initializing desktop session…',
+      state: 'Connecting to Lucid servers…',
+      messages: 'Loading messages…',
+      update: 'Checking for updates…',
+      expanding: 'Opening Lucid…',
+    })[stage] || 'Still connecting to Lucid…'
+
+  const clearAppCache = async () => {
+    await ses.clearCache().catch(() => {})
+    if (typeof ses.clearCodeCaches === 'function') {
+      await ses.clearCodeCaches({}).catch(() => {})
+    }
+  }
+
+  if (startHidden) {
+    win.webContents.once('did-finish-load', () => health.markReady())
+  }
+
   if (!startHidden) {
     const layer = (splash = new BrowserWindow({
       ...splashOptions(win.getBounds()),
@@ -361,11 +475,36 @@ async function start() {
     }))
     brandWindow(layer, identity, () => defaultIcon)
     let dismissed = false,
-      revealed = false
+      revealed = false,
+      readyResolved = false,
+      watchdogTriggered = false,
+      launchUpdating = false,
+      recoveryAttempt = 0,
+      slowTimer,
+      stallTimer,
+      forceTimer
+
+    const clearWatchdog = () => {
+      clearTimeout(slowTimer)
+      clearTimeout(stallTimer)
+      clearTimeout(forceTimer)
+      slowTimer = undefined
+      stallTimer = undefined
+      forceTimer = undefined
+      onMainCrashDuringLaunch = null
+      onMainLoadFailDuringLaunch = null
+      onMainUnresponsiveDuringLaunch = null
+    }
+    const sendHealth = (payload) => {
+      if (!layer.isDestroyed() && !layer.webContents.isDestroyed()) {
+        layer.webContents.send('intro-health', payload)
+      }
+    }
     const reveal = () => {
       if (revealed || quitting || win.isDestroyed()) return
       revealed = true
       splash = undefined
+      clearWatchdog()
       if (dismissed) return
       if (!layer.isDestroyed()) {
         const bounds = layer.getBounds()
@@ -381,11 +520,22 @@ async function start() {
       } else win.show()
     }
     const finish = () => {
+      clearWatchdog()
       const focus = !layer.isDestroyed() && layer.isFocused()
       reveal()
       if (!layer.isDestroyed()) layer.destroy()
       if (focus && !dismissed && !win.isDestroyed() && win.isVisible()) win.focus()
     }
+    let ready
+    const initialScreen = new Promise((resolve) => {
+      ready = () => {
+        if (readyResolved) return
+        readyResolved = true
+        clearWatchdog()
+        health.markReady()
+        resolve()
+      }
+    })
     const launchUpdater = createLaunchUpdater({
       updates,
       app,
@@ -394,60 +544,257 @@ async function start() {
       currentVersion: app.getVersion(),
       getTempDir: () => app.getPath('temp'),
       sendToSplash: (status) => {
+        launchUpdating = Boolean(status && status.stage && status.stage !== 'idle')
+        if (launchUpdating) health.setStage('update')
         if (!layer.isDestroyed() && !layer.webContents.isDestroyed()) {
           layer.webContents.send('intro-update', status)
         }
       },
       getSplashBounds: () => (!layer.isDestroyed() ? layer.getBounds() : null),
       quitApp: () => {
+        clearWatchdog()
         quitting = true
         app.quit()
       },
     })
+
+    const runRecoveryAction = async (action, manual = false) => {
+      const snap = health.peekState()
+      if (manual) {
+        pushIncident(
+          {
+            kind: 'launch_stall',
+            stage: snap.stage,
+            elapsedMs: snap.elapsedMs,
+            action: 'manual:' + action,
+            routeReachable: network.status().reachable,
+            reason: `User triggered launcher recovery (${action})`,
+          },
+          { persist: true },
+        )
+      }
+      if (action === 'open' || action === 'reveal-main') {
+        launchUpdater.cancel()
+        ready()
+        finish()
+        return
+      }
+      if (action === 'cancel-update') {
+        launchUpdater.cancel()
+        launchUpdating = false
+        if (!layer.isDestroyed() && !layer.webContents.isDestroyed()) {
+          layer.webContents.send('intro-update', { stage: 'idle' })
+        }
+        return
+      }
+      if (action === 'reset-session') {
+        sendHealth({
+          state: 'recovering',
+          stage: snap.stage,
+          elapsedMs: snap.elapsedMs,
+          message: 'Signing out and opening login screen…',
+          action,
+        })
+        fs.rmSync(sessionFile, { force: true })
+        await clearAppCache()
+        if (!win.isDestroyed()) {
+          void win.loadFile(path.join(__dirname, '../dist/index.html')).catch(() => {})
+        }
+        return
+      }
+      if (action === 'clear-cache' || action === 'clear-cache-reload') {
+        sendHealth({
+          state: 'recovering',
+          stage: snap.stage,
+          elapsedMs: snap.elapsedMs,
+          message: 'Clearing cache and reloading Lucid…',
+          action,
+          suggestResetSession: fs.existsSync(sessionFile),
+          suggestClearCache: true,
+        })
+        await clearAppCache()
+        if (!win.isDestroyed()) {
+          void win.loadFile(path.join(__dirname, '../dist/index.html')).catch(() => {})
+        }
+        return
+      }
+      // Default: 'retry' or 'retry-route'
+      sendHealth({
+        state: 'recovering',
+        stage: snap.stage,
+        elapsedMs: snap.elapsedMs,
+        message: 'Retrying network route and reconnecting…',
+        action: 'retry-route',
+        suggestResetSession: fs.existsSync(sessionFile),
+        suggestClearCache: true,
+      })
+      await network.choose(true, undefined, true).catch(() => {})
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send('launch-retry')
+      }
+    }
+
+    const triggerWatchdog = async (reasonOverride) => {
+      if (readyResolved || revealed || quitting) return
+      const snap = health.peekState()
+      if (launchUpdating && snap.stage !== 'update') return
+      watchdogTriggered = true
+      recoveryAttempt++
+      const routeReachable = network.status().reachable
+      const hasSession = fs.existsSync(sessionFile)
+      const plan = planRecovery({
+        stage: snap.stage,
+        attempt: recoveryAttempt,
+        consecutiveFailures: launchBoot.consecutiveFailures,
+        routeReachable,
+        hasSession,
+      })
+      pushIncident(
+        {
+          kind: 'launch_stall',
+          stage: snap.stage,
+          elapsedMs: snap.elapsedMs,
+          action: plan.action,
+          routeReachable,
+          consecutiveFailures: launchBoot.consecutiveFailures,
+          reason: reasonOverride || plan.label,
+        },
+        { persist: true },
+      )
+      sendHealth({
+        state: 'recovering',
+        stage: snap.stage,
+        elapsedMs: snap.elapsedMs,
+        message: plan.label,
+        action: plan.action,
+        suggestResetSession: plan.suggestResetSession,
+        suggestClearCache: plan.suggestClearCache,
+      })
+      await runRecoveryAction(plan.action, false)
+      clearTimeout(forceTimer)
+      forceTimer = setTimeout(() => {
+        if (readyResolved || revealed || quitting) return
+        const late = health.peekState()
+        pushIncident(
+          {
+            kind: 'launch_stall',
+            stage: late.stage,
+            elapsedMs: late.elapsedMs,
+            action: 'force-reveal',
+            routeReachable: network.status().reachable,
+            reason: 'Auto-recovery timed out — forced main window open',
+          },
+          { persist: true },
+        )
+        ready()
+        finish()
+      }, FORCE_REVEAL_EXTRA_MS)
+      forceTimer.unref?.()
+    }
+
+    const armWatchdog = () => {
+      clearTimeout(slowTimer)
+      clearTimeout(stallTimer)
+      slowTimer = setTimeout(() => {
+        if (readyResolved || revealed || quitting || launchUpdating) return
+        const snap = health.peekState()
+        sendHealth({
+          state: 'slow',
+          stage: snap.stage,
+          elapsedMs: snap.elapsedMs,
+          message: stageMessage(snap.stage),
+        })
+      }, SLOW_THRESHOLD_MS)
+      slowTimer.unref?.()
+      stallTimer = setTimeout(() => {
+        void triggerWatchdog()
+      }, STALL_TIMEOUT_MS)
+      stallTimer.unref?.()
+    }
+    armWatchdog()
+
+    onMainCrashDuringLaunch = () => {
+      if (readyResolved || revealed || quitting) return
+      if (rendererCrashCount <= 1) {
+        void runRecoveryAction('clear-cache-reload', false)
+      } else {
+        ready()
+        finish()
+      }
+    }
+    onMainLoadFailDuringLaunch = () => {
+      if (readyResolved || revealed || quitting) return
+      if (loadFailCount <= 1) {
+        void runRecoveryAction('clear-cache-reload', false)
+      } else {
+        ready()
+        finish()
+      }
+    }
+    onMainUnresponsiveDuringLaunch = () => {
+      if (readyResolved || revealed || quitting) return
+      if (health.peekState().elapsedMs >= SLOW_THRESHOLD_MS) {
+        void triggerWatchdog('Main renderer became unresponsive during launch')
+      }
+    }
+
     layer.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     layer.webContents.on('will-navigate', (e) => e.preventDefault())
     layer.webContents.once('did-finish-load', () => {
       if (!layer.isDestroyed()) layer.show()
       if (app.isPackaged && !linux) {
-        void routing.then(() => launchUpdater.runStartupCheck({ timeoutMs: 3500 }))
+        void routing
+          .then(() => launchUpdater.runStartupCheck({ timeoutMs: 3500, stallTimeoutMs: STALL_TIMEOUT_MS }))
+          .then((res) => {
+            if (res?.stalled) {
+              pushIncident(
+                {
+                  kind: 'launch_stall',
+                  stage: 'update',
+                  action: 'cancel-update',
+                  reason: 'Startup update download stalled for 20s and was skipped',
+                },
+                { persist: true },
+              )
+            }
+          })
+          .catch(() => {})
       }
     })
     layer.once('closed', () => {
+      clearWatchdog()
       launchUpdater.cancel()
       reveal()
     })
-    layer.webContents.once('render-process-gone', () => {
+    layer.webContents.once('render-process-gone', (_event, details) => {
+      if (!quitting && details?.reason !== 'clean-exit') {
+        pushIncident(
+          {
+            kind: 'renderer_crash',
+            stage: health.peekState().stage,
+            reason: `Splash renderer terminated (${details?.reason || 'crashed'})`,
+          },
+          { persist: true },
+        )
+      }
       launchUpdater.cancel()
       finish()
     })
     layer.on('close', () => {
+      clearWatchdog()
       launchUpdater.cancel()
       if (!quitting && !revealed) {
-        dismissed = true
-        win.close()
-      }
-    })
-    let ready
-    let readyFallback
-    const initialScreen = new Promise((resolve) => {
-      ready = () => {
-        if (readyFallback) {
-          clearTimeout(readyFallback)
-          readyFallback = undefined
+        const snap = health.peekState()
+        if (!readyResolved && (watchdogTriggered || snap.elapsedMs >= 8000)) {
+          health.markAbandoned(`Launcher closed while stuck at stage "${snap.stage}"`)
         }
-        resolve()
-      }
-      // Fail-safe so no renderer state edge case can ever softlock the splash screen forever.
-      readyFallback = setTimeout(() => {
-        readyFallback = undefined
-        resolve()
-      }, 15000)
-      readyFallback.unref?.()
-    })
-    layer.once('closed', () => {
-      if (readyFallback) {
-        clearTimeout(readyFallback)
-        readyFallback = undefined
+        dismissed = true
+        if (watchdogTriggered) {
+          quitting = true
+          app.quit()
+        } else {
+          win.close()
+        }
       }
     })
     on('launch-ready', () => ready())
@@ -462,7 +809,13 @@ async function start() {
       if (action === 'min') layer.minimize()
       else if (action === 'close') layer.close()
     })
+    intro('intro-recover', (action) => {
+      if (!['retry', 'clear-cache', 'reset-session', 'open'].includes(action)) return
+      return runRecoveryAction(action, true)
+    })
     intro('intro-expand', async () => {
+      clearWatchdog()
+      health.setStage('expanding')
       launchUpdater.cancel()
       if (!reducedMotion() && !layer.isMinimized()) await new Promise((resolve) => setTimeout(resolve, 620))
       setTimeout(finish, 300)
@@ -535,7 +888,14 @@ async function start() {
     return network.status()
   })
   handle('init', async () => {
-    await routing
+    await Promise.race([
+      routing,
+      new Promise((resolve) => {
+        const t = setTimeout(resolve, 8000)
+        t.unref?.()
+      }),
+    ])
+    health.setStage('init')
     let invite = '',
       token = ''
     try {
@@ -546,6 +906,70 @@ async function start() {
       invite = fs.readFileSync(inviteFile, 'utf8').trim()
     } catch {}
     return { version: app.getVersion(), token, invite }
+  })
+  on('launch-stage', (stage) => health.setStage(stage))
+  handle('startup-incidents', () => {
+    incidentsConsumed = true
+    return health.consumeIncidents()
+  })
+  on('report-incident', (incident) => {
+    if (!incident || typeof incident !== 'object') return
+    pushIncident(incident, { persist: true })
+  })
+  handle('launch-recover', async (action) => {
+    if (action === 'clear-cache') {
+      await clearAppCache()
+      if (!win.isDestroyed()) void win.loadFile(path.join(__dirname, '../dist/index.html')).catch(() => {})
+    } else if (action === 'reset-session') {
+      fs.rmSync(sessionFile, { force: true })
+      await clearAppCache()
+      if (!win.isDestroyed()) void win.loadFile(path.join(__dirname, '../dist/index.html')).catch(() => {})
+    } else if (action === 'retry') {
+      await network.choose(true, undefined, true).catch(() => {})
+    }
+  })
+  handle('gpuInfo', async () => {
+    try {
+      const status = app.getGPUFeatureStatus()
+      const basic = await app.getGPUInfo('basic').catch(() => null)
+      const devices = Array.isArray(basic?.gpuDevice) ? basic.gpuDevice : []
+      const dev =
+        devices.find((d) => d && d.active && d.vendorId !== 0x1414) ??
+        devices.find((d) => d && d.vendorId !== 0x1414) ??
+        devices.find((d) => d && d.active) ??
+        devices[0]
+      const vendorMap = {
+        0x1002: 'AMD',
+        0x10de: 'NVIDIA',
+        0x8086: 'Intel',
+        0x106b: 'Apple',
+        0x1414: 'Microsoft',
+      }
+      const model = typeof dev?.deviceString === 'string' ? dev.deviceString : ''
+      const mapped = dev?.vendorId ? vendorMap[dev.vendorId] : undefined
+      const vendor =
+        mapped ??
+        (/nvidia|geforce|rtx|gtx/i.test(model)
+          ? 'NVIDIA'
+          : /amd|radeon/i.test(model)
+            ? 'AMD'
+            : /intel|arc|uhd|iris/i.test(model)
+              ? 'Intel'
+              : /apple/i.test(model)
+                ? 'Apple'
+                : 'Unknown')
+      return {
+        vendor,
+        model,
+        driver: typeof dev?.driverVersion === 'string' ? dev.driverVersion : '',
+        videoEncode: status.video_encode || 'unknown',
+        videoDecode: status.video_decode || 'unknown',
+        compositor: status.gpu_compositing || 'unknown',
+        deviceCount: devices.length,
+      }
+    } catch {
+      return null
+    }
   })
   handle('session', (token) => {
     if (token) {

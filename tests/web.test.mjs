@@ -9,9 +9,11 @@ import { X509Certificate } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
 import { WebSocket, WebSocketServer } from 'ws'
 import { generatePwaIcon } from '../ops/pwa-icons.mjs'
+import { builtinSounds, builtinSoundUrl } from '../src/soundLibrary.ts'
 
 const gitOpenSSL = 'C:/Program Files/Git/usr/bin/openssl.exe'
 function certificate(dir, name) {
@@ -295,3 +297,199 @@ test('generatePwaIcon produces crisp RGBA PNG icons for iOS, Android and desktop
     }
   }
 })
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+
+test('vite web PWA manifest and service worker stay subpath-safe', () => {
+  const src = readFileSync(join(repoRoot, 'vite.config.mjs'), 'utf8')
+  assert.match(src, /\bid:\s*['"]\.\/['"]/)
+  assert.match(src, /\bstart_url:\s*['"]\.\/['"]/)
+  assert.match(src, /\bscope:\s*['"]\.\/['"]/)
+  assert.match(src, /if\s*\(\s*!url\.pathname\.startsWith\(scopePath\)\s*\)\s*\{?\s*return\b/)
+})
+
+test('builtinSoundUrl resolves relative to document.baseURI across /app/, root and file://', () => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const sample = builtinSounds[0]
+  assert.ok(sample && sample.file)
+  try {
+    globalThis.document = { baseURI: 'https://lucidapp.ir/app/' }
+    const subpathUrl = builtinSoundUrl(sample)
+    assert.ok(subpathUrl.startsWith('https://lucidapp.ir/app/sounds/'), subpathUrl)
+    assert.equal(subpathUrl, 'https://lucidapp.ir/app/sounds/' + sample.file)
+
+    globalThis.document = { baseURI: 'https://lucidapp.ir/' }
+    const rootUrl = builtinSoundUrl(sample)
+    assert.ok(rootUrl.startsWith('https://lucidapp.ir/sounds/'), rootUrl)
+    assert.equal(rootUrl, 'https://lucidapp.ir/sounds/' + sample.file)
+
+    globalThis.document = { baseURI: 'file:///C:/Lucid/dist/index.html' }
+    const fileUrl = builtinSoundUrl(sample)
+    assert.ok(fileUrl.startsWith('file:///C:/Lucid/dist/sounds/'), fileUrl)
+    assert.equal(fileUrl, 'file:///C:/Lucid/dist/sounds/' + sample.file)
+  } finally {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc)
+    else delete globalThis.document
+  }
+})
+
+test('lucidapp.ir site and ops/deploy-lucid-web.sh meet deployment contract', () => {
+  const siteHtmlPath = join(repoRoot, 'ops', 'lucidapp-site', 'index.html')
+  const siteHtml = readFileSync(siteHtmlPath, 'utf8')
+  assert.ok(siteHtml.includes('data-i18n='), 'index.html must keep data-i18n attributes')
+  assert.match(siteHtml, /href=["']\/app\/["']/, 'index.html must include /app/ Web App link')
+
+  const siteJsPath = join(repoRoot, 'ops', 'lucidapp-site', 'assets', 'site.js')
+  const siteJs = readFileSync(siteJsPath, 'utf8')
+  assert.ok(siteJs.includes('Starmanfromskies/Lucid'), 'site.js must keep Starmanfromskies/Lucid reference')
+  assert.match(siteJs, /['"]\/app\/['"]/, 'site.js must reference /app/')
+  execFileSync(process.execPath, ['--check', siteJsPath], { stdio: 'pipe' })
+
+  const deployScriptPath = join(repoRoot, 'ops', 'deploy-lucid-web.sh')
+  assert.ok(existsSync(deployScriptPath), 'ops/deploy-lucid-web.sh must exist')
+  const deployScript = readFileSync(deployScriptPath, 'utf8')
+  assert.equal(deployScript.includes('\r\n'), false, 'ops/deploy-lucid-web.sh must use LF line endings')
+  assert.ok(
+    deployScript.startsWith('#!/usr/bin/env bash\n'),
+    'ops/deploy-lucid-web.sh must start with #!/usr/bin/env bash',
+  )
+  assert.ok(deployScript.includes('# BEGIN LUCID-WEB'), 'missing # BEGIN LUCID-WEB marker')
+  assert.ok(deployScript.includes('X-Lucid-Web'), 'missing X-Lucid-Web header')
+  assert.ok(deployScript.includes('lucid-web.service'), 'missing lucid-web.service unit')
+  assert.ok(deployScript.includes('lucid-web-sync.timer'), 'missing lucid-web-sync.timer unit')
+  assert.match(deployScript, /sha256/i, 'missing SHA-256 verification')
+
+  const bashBin =
+    process.platform === 'win32'
+      ? ['C:/Program Files/Git/bin/bash.exe', 'C:/Program Files/Git/usr/bin/bash.exe'].find((p) =>
+          existsSync(p),
+        )
+      : 'bash'
+  if (bashBin) {
+    try {
+      execFileSync(bashBin, ['-n', deployScriptPath], { stdio: 'pipe' })
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err
+    }
+  }
+})
+
+test(
+  'deploy-lucid-web.sh lucid-site serve.mjs proxies /app/, API, and WebSockets without leaking landing CSP',
+  { timeout: 60000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lucid-site-proxy-test-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+    const good = certificate(dir, 'core')
+    const core = createHttps({ key: good.key, cert: good.cert }, (req, res) => {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => (body += chunk))
+      req.on('end', () => {
+        if (req.url === '/health') return res.end('{"ok":true}')
+        if (req.url === '/routes') return res.end('{"nodes":[]}')
+        res.writeHead(req.url.startsWith('/api/') ? 200 : 404, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ echo: body, auth: req.headers.authorization || null }))
+      })
+    })
+    const sockets = new WebSocketServer({ server: core })
+    sockets.on('connection', (ws, req) => ws.on('message', (data) => ws.send(req.url + ' ' + data)))
+    core.listen(0, '127.0.0.1')
+    await once(core, 'listening')
+    t.after(() => {
+      for (const ws of sockets.clients) ws.terminate()
+      core.close()
+    })
+
+    const webRoot = join(dir, 'dist-web')
+    mkdirSync(webRoot, { recursive: true })
+    writeFileSync(join(webRoot, 'index.html'), '<!doctype html><div id="root"></div>')
+    writeFileSync(join(webRoot, 'version.json'), JSON.stringify({ version: '1.0.39' }))
+    writeFileSync(
+      join(webRoot, 'manifest.webmanifest'),
+      JSON.stringify({ id: './', start_url: './', scope: './', display: 'standalone' }),
+    )
+    const hostDir = join(dir, 'host')
+    mkdirSync(hostDir)
+    writeFileSync(
+      join(hostDir, 'host.json'),
+      JSON.stringify({
+        host: '127.0.0.1',
+        port: core.address().port,
+        pin: new X509Certificate(good.cert).fingerprint256,
+      }),
+    )
+    writeFileSync(join(hostDir, 'server.crt'), good.cert)
+
+    const web = await gateway(webRoot, hostDir)
+    t.after(web.stop)
+
+    const deployScript = readFileSync(join(repoRoot, 'ops', 'deploy-lucid-web.sh'), 'utf8')
+    const genMatch = deployScript.match(/<<'NODE_GEN_SITE_SERVE'\n([\s\S]*?)\nNODE_GEN_SITE_SERVE/)
+    assert.ok(genMatch, 'NODE_GEN_SITE_SERVE generator missing from ops/deploy-lucid-web.sh')
+
+    const siteDir = join(dir, 'lucid-site')
+    mkdirSync(siteDir, { recursive: true })
+    writeFileSync(join(siteDir, 'index.html'), '<!doctype html><title>lucidapp.ir</title>')
+    const servePath = join(siteDir, 'serve.mjs')
+    const genPath = join(dir, 'gen.cjs')
+    writeFileSync(genPath, genMatch[1], 'utf8')
+    execFileSync(process.execPath, [genPath, servePath, '/app', '127.0.0.1', String(web.port)], {
+      stdio: 'pipe',
+    })
+    execFileSync(process.execPath, ['--check', servePath], { stdio: 'pipe' })
+
+    const sitePort = await freePort()
+    const siteChild = spawn(process.execPath, [servePath], {
+      env: { ...process.env, PORT: String(sitePort), HOST: '127.0.0.1', SITE_CACHE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    t.after(() => siteChild.kill())
+    let out = ''
+    siteChild.stdout.setEncoding('utf8')
+    siteChild.stdout.on('data', (c) => (out += c))
+    while (!out.includes('Lucid site on')) {
+      if (siteChild.exitCode !== null) throw Error('lucid-site exited early')
+      await new Promise((r) => setTimeout(r, 50))
+    }
+
+    const landing = await get(sitePort, '/')
+    assert.equal(landing.status, 200)
+    assert.match(landing.body, /lucidapp\.ir/)
+    assert.match(landing.headers['content-security-policy'], /unsafe-inline/)
+    assert.equal((await get(sitePort, '/serve.mjs')).status, 404)
+    assert.equal((await get(sitePort, '/', { method: 'POST' })).status, 405)
+
+    const redir = await get(sitePort, '/app')
+    assert.equal(redir.status, 301)
+    assert.equal(redir.headers.location, '/app/')
+
+    const appPage = await get(sitePort, '/app/')
+    assert.equal(appPage.status, 200)
+    assert.match(appPage.body, /id="root"/)
+    assert.equal(appPage.headers['x-lucid-web'], '1')
+    assert.equal(appPage.headers['content-security-policy'].includes('unsafe-inline'), false)
+
+    const man = await get(sitePort, '/app/manifest.webmanifest')
+    assert.equal(man.status, 200)
+    assert.equal(JSON.parse(man.body).id, './')
+
+    const api = await get(sitePort, '/api/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer abc' },
+      body: '{"ok":1}',
+    })
+    assert.equal(api.status, 200)
+    assert.deepEqual(JSON.parse(api.body), { echo: '{"ok":1}', auth: 'Bearer abc' })
+
+    assert.deepEqual(JSON.parse((await get(sitePort, '/health')).body), { ok: true })
+
+    const ws = new WebSocket('ws://127.0.0.1:' + sitePort + '/ws')
+    await once(ws, 'open')
+    ws.send('ping')
+    const [reply] = await once(ws, 'message')
+    assert.equal(String(reply), '/ws ping')
+    ws.close()
+  },
+)

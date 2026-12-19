@@ -1,4 +1,5 @@
 import { personalQuality, sharpHD, streamValues } from './streamQuality'
+import { currentWebEnv, defaultNoiseModeForPlatform } from './webMedia'
 // Readable name for `pushToTalkKey`, for the call view and the Keybinds settings.
 export { keyName } from './microphone'
 
@@ -30,15 +31,16 @@ export function getPreferences(): Preferences {
     const { enhancePlayback, ...saved } = JSON.parse(localStorage.getItem(settingsKey) || '{}')
     // Keep an explicit opt-out from 1.0.18 when moving EQ to playback only.
     if (enhancePlayback === false) saved.enhancement = 'off'
+    const fallbackNoise = defaultNoiseModeForPlatform(currentWebEnv())
     return {
       ...defaults,
       ...saved,
-      noiseMode: saved.noiseMode ?? (saved.denoise === false ? 'off' : defaults.noiseMode),
+      noiseMode: saved.noiseMode ?? (saved.denoise === false ? 'off' : fallbackNoise),
       ...personalQuality(saved),
       streamVersion: defaults.streamVersion,
     }
   } catch {
-    return defaults
+    return { ...defaults, noiseMode: defaultNoiseModeForPlatform(currentWebEnv()) }
   }
 }
 
