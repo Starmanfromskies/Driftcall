@@ -77,6 +77,7 @@ import {
 } from './notifications'
 import { cachedPictureDataUrl } from './pictures'
 import { featureMessage, getFeatureState, isFeatureEnabled } from '../server/features.mjs'
+import { diagnostics } from './diagnostics'
 
 // Servers older than 1.0.7 answer new actions with this message.
 function friendlyError(e: unknown) {
@@ -725,12 +726,16 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     }
     void refresh()
     start()
+    const stopLaunchRetry = window.drift.onLaunchRetry?.(() => {
+      void refresh()
+    })
     window.addEventListener('online', online)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pageshow', onPageShow)
     return () => {
       stopped = true
       clearTimeout(timer)
+      stopLaunchRetry?.()
       window.removeEventListener('online', online)
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pageshow', onPageShow)
@@ -1194,7 +1199,24 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     if (target.closest('[data-message-id]')) return
     openMenuAtRef.current(target, clientX, clientY, false)
   }, isMobileWeb)
-  useLaunchReady(!!error || (!!me && (!active || watch)))
+  const diagEnabled = isFeatureEnabled(state?.features, 'app.diagnostics')
+  useEffect(() => {
+    if (!state || !me) {
+      window.drift.launchStage?.('state')
+    } else if (active && chatOpen && !watch) {
+      window.drift.launchStage?.('messages')
+    }
+  }, [!!state, !!me, !!active, chatOpen, watch])
+  useEffect(() => {
+    if (!state || !me || !diagEnabled) return
+    const uploadPending = () => {
+      void diagnostics.maybeAutoUpload('auto-error', true).catch(() => {})
+    }
+    uploadPending()
+    window.addEventListener('lucid-diag-incident', uploadPending)
+    return () => window.removeEventListener('lucid-diag-incident', uploadPending)
+  }, [!!state, !!me, diagEnabled])
+  useLaunchReady(!!error || (!!state && !me) || (!!me && (!active || watch || !chatOpen)))
   if (!state || !me)
     return (
       <div className="loading">
@@ -1204,6 +1226,9 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
             <button className="primary" onClick={refresh}>
               Retry
             </button>
+            {window.drift.platform !== 'web' && window.drift.recoverLaunch && (
+              <button onClick={() => void window.drift.recoverLaunch?.('clear-cache')}>Clear cache</button>
+            )}
             <button onClick={logout}>Sign out</button>
           </>
         )}

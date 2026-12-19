@@ -186,7 +186,7 @@ async function choose(force = false, avoid, retry = false) {
             !dir.nodes.some((n) => {
               if (n.host !== candidate.host || typeof n.cert !== 'string') return false
               try {
-                return new crypto.X509Certificate(n.cert).fingerprint256 === candidate.edge.pin
+                return new X509Certificate(n.cert).fingerprint256 === candidate.edge.pin
               } catch {
                 return false
               }

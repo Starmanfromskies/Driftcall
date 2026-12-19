@@ -176,6 +176,21 @@ const off = () => () => {}
 
 export const webBridge: Window['drift'] = {
   platform: 'web',
+  launchStage() {},
+  async startupIncidents() {
+    return []
+  },
+  reportIncident() {},
+  onIncident: off,
+  onLaunchRetry: off,
+  async recoverLaunch(action) {
+    if (action === 'reset-session') {
+      try {
+        localStorage.removeItem(sessionKey)
+      } catch {}
+    }
+    location.reload()
+  },
   async init() {
     return { version, token: readSession(), invite: '' }
   },

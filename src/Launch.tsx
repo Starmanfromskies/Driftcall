@@ -27,6 +27,8 @@ export type LaunchUpdateStatus = {
 }
 type SplashBridge = typeof window.drift & {
   onUpdateStatus?: (cb: (status: LaunchUpdateStatus) => void) => () => void
+  onHealthStatus?: (cb: (status: LaunchHealthStatus) => void) => () => void
+  recover?: (action: LaunchRecoveryAction) => Promise<void>
 }
 
 // Signal only after the actual first screen has committed, including a usable retry screen.
@@ -37,16 +39,26 @@ export function useLaunchReady(ready: boolean) {
   }, [ready, finish])
 }
 
-function Splash({ phase, update }: { phase: Exclude<Phase, 'done'>; update: LaunchUpdateStatus }) {
+function Splash({
+  phase,
+  update,
+  health,
+}: {
+  phase: Exclude<Phase, 'done'>
+  update: LaunchUpdateStatus
+  health: LaunchHealthStatus | null
+}) {
   const [lines] = useState(shufflePhrases)
   const [index, setIndex] = useState(0)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
   const expanding = phase === 'expanding' || phase === 'revealing'
   const updating = update.stage !== 'idle'
+  const showHealth = !expanding && !updating && !!health && health.state !== 'ok'
   useEffect(() => {
-    if (expanding || updating) return
+    if (expanding || updating || showHealth) return
     const timer = window.setInterval(() => setIndex((n) => (n + 1) % lines.length), 1700)
     return () => clearInterval(timer)
-  }, [expanding, updating, lines])
+  }, [expanding, updating, showHealth, lines])
   useLayoutEffect(() => {
     const root = document.getElementById('root')!
     root.inert = true
@@ -62,15 +74,27 @@ function Splash({ phase, update }: { phase: Exclude<Phase, 'done'>; update: Laun
         ? 'Download complete'
         : update.stage === 'installing'
           ? 'Installing Lucid update…'
-          : null
+          : showHealth
+            ? health.message || 'Still connecting to Lucid…'
+            : null
   const barStyle =
     update.stage === 'downloading'
       ? { width: `${percent}%` }
       : update.stage === 'resetting'
         ? { width: '0%' }
         : undefined
+  const runRecover = (action: LaunchRecoveryAction) => {
+    if (busyAction) return
+    setBusyAction(action)
+    void (window.drift as SplashBridge).recover?.(action).finally(() => setBusyAction(null))
+  }
   return createPortal(
-    <div className="launch" data-phase={phase} data-update={updating ? update.stage : undefined}>
+    <div
+      className="launch"
+      data-phase={phase}
+      data-update={updating ? update.stage : undefined}
+      data-health={showHealth ? health.state : undefined}
+    >
       <div className="launch-tools">
         <button aria-label="Minimize" onClick={() => window.drift.chrome('min')}>
           <Minus size={15} />
@@ -97,6 +121,23 @@ function Splash({ phase, update }: { phase: Exclude<Phase, 'done'>; update: Laun
         <div className="launch-progress" aria-hidden="true">
           <i style={barStyle} />
         </div>
+        {showHealth && health.state === 'recovering' && (window.drift as SplashBridge).recover && (
+          <div className="launch-recover">
+            <button type="button" disabled={!!busyAction} onClick={() => runRecover('open')}>
+              Open app
+            </button>
+            {health.suggestClearCache && (
+              <button type="button" disabled={!!busyAction} onClick={() => runRecover('clear-cache')}>
+                Clear cache
+              </button>
+            )}
+            {health.suggestResetSession && (
+              <button type="button" disabled={!!busyAction} onClick={() => runRecover('reset-session')}>
+                Sign out
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>,
     document.body,
@@ -106,11 +147,13 @@ function Splash({ phase, update }: { phase: Exclude<Phase, 'done'>; update: Laun
 export function Launch({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Phase>(window.drift.expand ? 'loading' : 'done')
   const [update, setUpdate] = useState<LaunchUpdateStatus>({ stage: 'idle' })
+  const [health, setHealth] = useState<LaunchHealthStatus | null>(null)
   const phaseRef = useRef<Phase>(phase)
   phaseRef.current = phase
   const updating = update.stage !== 'idle'
   const ready = useCallback(() => {
     window.drift.signalReady?.()
+    setHealth(null)
     setPhase((old) => (old === 'loading' ? 'ready' : old))
   }, [])
   useLayoutEffect(() => {
@@ -119,6 +162,14 @@ export function Launch({ children }: { children: ReactNode }) {
     document.body.classList.add('intro-layer')
     void window.drift.waitForScreen().then(ready)
   }, [ready])
+  useEffect(() => {
+    const bridge = window.drift as SplashBridge
+    return bridge.onHealthStatus?.((next) => {
+      if (!next || typeof next !== 'object') return
+      if (phaseRef.current !== 'loading') return
+      setHealth(next.state === 'ok' ? null : next)
+    })
+  }, [])
   useEffect(() => {
     const bridge = window.drift as SplashBridge
     return bridge.onUpdateStatus?.((next) => {
@@ -159,7 +210,7 @@ export function Launch({ children }: { children: ReactNode }) {
   return (
     <Ready.Provider value={phase === 'loading' || window.drift.signalReady ? ready : undefined}>
       {children}
-      {phase !== 'done' && <Splash phase={phase} update={update} />}
+      {phase !== 'done' && <Splash phase={phase} update={update} health={health} />}
     </Ready.Provider>
   )
 }

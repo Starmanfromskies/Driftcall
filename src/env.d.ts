@@ -52,6 +52,29 @@ type LaunchUpdateStatus = {
   percent?: number
   message?: string
 }
+type LaunchHealthStatus = {
+  state: 'ok' | 'slow' | 'recovering'
+  stage?: string
+  elapsedMs?: number
+  message?: string
+  action?: string
+  suggestResetSession?: boolean
+  suggestClearCache?: boolean
+}
+type LaunchRecoveryAction = 'retry' | 'clear-cache' | 'reset-session' | 'open'
+type StartupIncident = {
+  id?: string
+  kind: string
+  stage?: string
+  elapsedMs?: number
+  reason?: string
+  action?: string
+  message?: string
+  routeReachable?: boolean
+  consecutiveFailures?: number
+  version?: string
+  at?: number
+}
 type StreamOverlaySyncPayload = {
   items: unknown[]
   now?: number
@@ -64,9 +87,17 @@ interface Window {
   drift: {
     platform?: string
     signalReady?(): void
+    launchStage?(stage: string): void
     waitForScreen?(): Promise<void>
     expand?(): Promise<void>
+    recover?(action: LaunchRecoveryAction): Promise<void>
     onUpdateStatus?(cb: (status: LaunchUpdateStatus) => void): () => void
+    onHealthStatus?(cb: (status: LaunchHealthStatus) => void): () => void
+    startupIncidents?(): Promise<StartupIncident[]>
+    reportIncident?(incident: StartupIncident): void
+    onIncident?(cb: (incident: StartupIncident) => void): () => void
+    onLaunchRetry?(cb: () => void): () => void
+    recoverLaunch?(action: Exclude<LaunchRecoveryAction, 'open'>): Promise<void>
     zoom?(factor: number): void
     tenor(
       command: { id: string } & (

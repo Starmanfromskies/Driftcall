@@ -1205,12 +1205,11 @@ function DiagnosticsCard() {
   const blocked = diagState !== 'enabled'
   const { autoEnabled, uploading, live, history } = diagnostics.getState()
   const latest = history[0]
+  const hasLive = live.samples.length > 0 || live.findings.length > 0
   const displayFindings = live.findings.length ? live.findings : (latest?.findings ?? [])
-  const displaySeverity = live.samples.length ? live.severity : (latest?.severity ?? live.severity)
-  const displayAttribution = live.samples.length
-    ? live.attribution
-    : (latest?.attribution ?? live.attribution)
-  const displaySummary = live.samples.length ? live.summary : (latest?.summary ?? live.summary)
+  const displaySeverity = hasLive ? live.severity : (latest?.severity ?? live.severity)
+  const displayAttribution = hasLive ? live.attribution : (latest?.attribution ?? live.attribution)
+  const displaySummary = hasLive ? live.summary : (latest?.summary ?? live.summary)
   const gpuInfo = (live.env?.gpu ?? undefined) as
     { vendor?: string; model?: string; videoEncode?: string } | undefined
   const categoryLabel = (cat?: string) =>
@@ -1252,7 +1251,7 @@ function DiagnosticsCard() {
 
   async function copyJson() {
     if (blocked) return
-    const payload = live.samples.length ? live : (latest?.report ?? live)
+    const payload = hasLive ? live : (latest?.report ?? live)
     try {
       await window.drift.copy(JSON.stringify(payload, null, 2))
       setCopied(true)
@@ -1283,9 +1282,9 @@ function DiagnosticsCard() {
       }
     >
       <p className="st-card-text">
-        Monitors call transport, Smart Voice Upload, GPU encoder/decoder and screen-share telemetry — clearly
-        separating Lucid app bugs from ISP/network limits and hardware constraints, without capturing chats or
-        screen contents.
+        Monitors startup health, freezes, crashes, call transport, Smart Voice Upload, GPU encoder/decoder and
+        screen-share telemetry — clearly separating Lucid app bugs from ISP/network limits and hardware
+        constraints, without capturing chats or screen contents.
       </p>
       {gpuInfo?.vendor && (
         <p className="st-diag-gpu">
@@ -1296,7 +1295,7 @@ function DiagnosticsCard() {
       {blocked && <FeatureNotice state={diagState} label="Lucid Diagnostic" />}
       <Toggle
         title="Automatically send issue reports"
-        detail="Uploads a compact technical report to the Lucid server whenever a call or screen share hits low FPS, freezes or repeated voice adaptation."
+        detail="Uploads a compact technical report to the Lucid server whenever Lucid hits a startup stall, freeze, crash, low stream FPS or repeated voice adaptation."
         checked={!blocked && autoEnabled}
         disabled={blocked}
         onChange={(v) => saveAutoDiagnostics(v)}

@@ -10,6 +10,20 @@ const invoke =
 contextBridge.exposeInMainWorld('drift', {
   platform: process.platform,
   signalReady: process.argv.includes('--lucid-main') ? () => ipc.send('launch-ready') : undefined,
+  launchStage: (stage) => ipc.send('launch-stage', stage),
+  startupIncidents: invoke('startup-incidents'),
+  reportIncident: (incident) => ipc.send('report-incident', incident),
+  recoverLaunch: invoke('launch-recover'),
+  onIncident: (cb) => {
+    const listener = (_, incident) => cb(incident)
+    ipc.on('diag-incident', listener)
+    return () => ipc.off('diag-incident', listener)
+  },
+  onLaunchRetry: (cb) => {
+    const listener = () => cb()
+    ipc.on('launch-retry', listener)
+    return () => ipc.off('launch-retry', listener)
+  },
   ...Object.fromEntries(
     [
       'init',

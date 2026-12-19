@@ -35,7 +35,7 @@ function defaultCategoryForCode(code) {
     code === 'stream.sfu_paused'
   )
     return 'network'
-  if (code === 'stream.gpu_encode_disabled') return 'hardware'
+  if (code === 'stream.gpu_encode_disabled' || code === 'app.gpu_process_crash') return 'hardware'
   return 'app'
 }
 

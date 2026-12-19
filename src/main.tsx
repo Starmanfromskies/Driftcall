@@ -48,6 +48,44 @@ import { Launch, useLaunchReady } from './Launch'
 const bridge = window.drift
 const isWebPlatform = isWeb || bridge?.platform === 'web'
 diagnostics.setUploader((report) => api('diagReport', report))
+
+const seenIncidentIds = new Set<string>()
+function ingestIncident(raw: StartupIncident) {
+  if (!raw || typeof raw !== 'object' || typeof raw.kind !== 'string') return
+  const key = raw.id || `${raw.kind}:${raw.at ?? ''}:${raw.stage ?? ''}:${raw.reason ?? ''}`
+  if (seenIncidentIds.has(key)) return
+  seenIncidentIds.add(key)
+  diagnostics.recordIncident(raw)
+  window.dispatchEvent(new Event('lucid-diag-incident'))
+}
+if (!bridge?.waitForScreen) {
+  window.addEventListener('error', (event) => {
+    const message = event.error instanceof Error ? event.error.message : event.message || 'Uncaught error'
+    if (/ResizeObserver loop/i.test(String(message))) return
+    const incident: StartupIncident = {
+      id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'render_error',
+      reason: 'Uncaught error',
+      message: String(message).slice(0, 240),
+      at: Date.now(),
+    }
+    bridge?.reportIncident?.(incident)
+    ingestIncident(incident)
+  })
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason
+    const message = reason instanceof Error ? reason.message : String(reason || 'Unhandled promise rejection')
+    const incident: StartupIncident = {
+      id: `rej-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'render_error',
+      reason: 'Unhandled promise rejection',
+      message: message.slice(0, 240),
+      at: Date.now(),
+    }
+    bridge?.reportIncident?.(incident)
+    ingestIncident(incident)
+  })
+}
 function Art() {
   return (
     <section className="art">
@@ -402,10 +440,17 @@ export function App() {
             if (gpu) diagnostics.setGpu(gpu)
           })
           .catch(() => {})
+        void bridge
+          .startupIncidents?.()
+          .then((list) => {
+            if (Array.isArray(list)) list.forEach(ingestIncident)
+          })
+          .catch(() => {})
         void checkForUpdates(false)
       },
       () => setInitFailed(true),
     )
+    const stopIncidents = bridge.onIncident?.(ingestIncident)
     if (typeof bridge.appSettings === 'function')
       bridge.appSettings().then(
         (settings) => setCloseToTray(settings.closeToTray !== false),
@@ -417,6 +462,7 @@ export function App() {
     window.addEventListener('drift-app-settings', tray)
     return () => {
       stop()
+      stopIncidents?.()
       window.removeEventListener('session-expired', clear)
       window.removeEventListener('drift-app-settings', tray)
     }
@@ -472,6 +518,19 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
   static getDerivedStateFromError() {
     return { failed: true }
   }
+  componentDidCatch(error: Error) {
+    // Never trap the hidden main window behind a frozen splash on a render crash.
+    bridge?.signalReady?.()
+    const incident: StartupIncident = {
+      id: `boundary-${Date.now()}`,
+      kind: 'render_error',
+      reason: 'React ErrorBoundary',
+      message: (error?.message || String(error || 'Render error')).slice(0, 240),
+      at: Date.now(),
+    }
+    bridge?.reportIncident?.(incident)
+    ingestIncident(incident)
+  }
   render() {
     if (!this.state.failed) return this.props.children
     return (
@@ -480,6 +539,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
         <button className="primary" onClick={() => location.reload()}>
           Reload
         </button>
+        {!isWebPlatform && bridge?.recoverLaunch && (
+          <button onClick={() => void bridge.recoverLaunch?.('clear-cache')}>Clear cache &amp; reload</button>
+        )}
       </div>
     )
   }

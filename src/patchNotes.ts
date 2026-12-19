@@ -14,6 +14,25 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.44',
+    date: '2026-12-19',
+    title: 'Launcher Hang Fix, Self-Healing Watchdog & Crash Diagnostics',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Fixed the small launcher getting stuck indefinitely when Lucid opened with the chat pane closed (chatOpen=false), after a React ErrorBoundary crash, or when relay certificate verification hit a missing X509Certificate import.',
+      },
+      {
+        kind: 'new',
+        text: 'Added a smart 20-second startup watchdog and self-healing recovery mechanism that detects stalled loading or stalled update downloads, automatically retries routes or clears corrupted cache depending on the stuck stage, surfaces manual recovery controls (Open app, Clear cache, Sign out), and guarantees the main window always opens.',
+      },
+      {
+        kind: 'new',
+        text: 'Extended Lucid Diagnostic to persist and automatically report startup stalls, abandoned launches, renderer/GPU process crashes, unresponsive UI freezes, failed loads, and uncaught render errors — even outside voice calls.',
+      },
+    ],
+  },
+  {
     version: '1.0.43',
     date: '2026-12-19',
     title: 'Universal AMD/NVIDIA/Intel GPU Encoding & Lucid Diagnostic',

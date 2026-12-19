@@ -106,6 +106,20 @@ export type DiagEvent = {
   detail?: Record<string, unknown>
 }
 
+export type DiagIncident = {
+  id?: string
+  kind: string
+  stage?: string
+  elapsedMs?: number
+  reason?: string
+  action?: string
+  message?: string
+  routeReachable?: boolean
+  consecutiveFailures?: number
+  version?: string
+  at?: number
+}
+
 export type DiagCallContext = {
   active: boolean
   startedAt?: number
@@ -312,6 +326,13 @@ export function analyzeDiagnostics(input: {
     smartTelemetry?.stepDownCount ?? events.filter((e) => e.type === 'smartAudio.stepDown').length
   const reconnects = events.filter((e) => e.type === 'call.reconnecting').length
   const errors = events.filter((e) => e.type.endsWith('.error'))
+  const launchStalls = events.filter((e) => e.type === 'app.launch_stall')
+  const launchAbandons = events.filter((e) => e.type === 'app.launch_abandoned')
+  const rendererCrashes = events.filter((e) => e.type === 'app.renderer_crash')
+  const gpuCrashes = events.filter((e) => e.type === 'app.gpu_process_crash')
+  const unresponsiveEvents = events.filter((e) => e.type === 'app.unresponsive')
+  const renderErrors = events.filter((e) => e.type === 'app.render_error')
+  const loadFailures = events.filter((e) => e.type === 'app.load_failed')
 
   const avgLoss = avg(losses) ?? 0
   const maxQueue = maxVal(queues) ?? 0
@@ -635,6 +656,103 @@ export function analyzeDiagnostics(input: {
     })
   }
 
+  // 10. Startup stalls, abandoned launches, freezes, and process crashes
+  if (launchStalls.length > 0) {
+    const latest = launchStalls[launchStalls.length - 1]
+    const stage = String(latest.detail?.stage ?? 'unknown')
+    const elapsedSec =
+      typeof latest.detail?.elapsedMs === 'number'
+        ? Math.round((latest.detail.elapsedMs / 1000) * 10) / 10
+        : null
+    const action = typeof latest.detail?.action === 'string' ? latest.detail.action : ''
+    const allNetworkBlocked = launchStalls.every(
+      (e) =>
+        ['routing', 'state', 'messages'].includes(String(e.detail?.stage ?? '')) &&
+        e.detail?.routeReachable === false,
+    )
+    findings.push({
+      code: 'app.launch_stall',
+      severity: allNetworkBlocked ? 'warning' : 'critical',
+      category: allNetworkBlocked ? 'network' : 'app',
+      title: allNetworkBlocked
+        ? 'Launcher stalled waiting for network route'
+        : 'Launcher stalled during startup',
+      detail: `Stalled at stage "${stage}"${elapsedSec !== null ? ` after ${elapsedSec}s` : ''}${action ? ` (recovery: ${action})` : ''}${launchStalls.length > 1 ? ` · ${launchStalls.length} events` : ''}.`,
+    })
+  }
+  if (launchAbandons.length > 0) {
+    const latest = launchAbandons[launchAbandons.length - 1]
+    const stage = String(latest.detail?.stage ?? 'unknown')
+    const reason =
+      typeof latest.detail?.reason === 'string' ? latest.detail.reason : 'Unclean exit during launch'
+    findings.push({
+      code: 'app.launch_abandoned',
+      severity: 'critical',
+      category: 'app',
+      title: 'Previous launch froze or exited before opening',
+      detail: `${reason} (stage "${stage}", ${launchAbandons.length}×).`,
+    })
+  }
+  if (rendererCrashes.length > 0) {
+    const latest = rendererCrashes[rendererCrashes.length - 1]
+    const reason = String(latest.detail?.reason ?? 'crashed')
+    const msg = typeof latest.detail?.message === 'string' ? ` — ${latest.detail.message}` : ''
+    findings.push({
+      code: 'app.renderer_crash',
+      severity: 'critical',
+      category: 'app',
+      title: 'App renderer process crashed',
+      detail: `Observed ${rendererCrashes.length} renderer crash(es), latest reason: ${reason}${msg}.`,
+    })
+  }
+  if (gpuCrashes.length > 0) {
+    const latest = gpuCrashes[gpuCrashes.length - 1]
+    const reason = String(latest.detail?.reason ?? 'crashed')
+    findings.push({
+      code: 'app.gpu_process_crash',
+      severity: 'critical',
+      category: 'hardware',
+      title: 'GPU process crashed',
+      detail: `Chromium GPU process exited (${reason}, ${gpuCrashes.length}×)${gpu?.vendor ? ` on ${gpu.vendor}${gpu.model ? ' ' + gpu.model : ''}` : ''}.`,
+    })
+  }
+  if (unresponsiveEvents.length > 0) {
+    const latest = unresponsiveEvents[unresponsiveEvents.length - 1]
+    const stage = typeof latest.detail?.stage === 'string' ? latest.detail.stage : ''
+    findings.push({
+      code: 'app.unresponsive',
+      severity: 'critical',
+      category: 'app',
+      title: 'App window froze (unresponsive)',
+      detail: `Main window stopped responding (${unresponsiveEvents.length}×${stage ? `, stage "${stage}"` : ''}).`,
+    })
+  }
+  if (renderErrors.length > 0) {
+    const latest = renderErrors[renderErrors.length - 1]
+    const msg =
+      typeof latest.detail?.message === 'string' && latest.detail.message
+        ? latest.detail.message
+        : String(latest.detail?.reason ?? 'Uncaught error')
+    findings.push({
+      code: 'app.render_error',
+      severity: 'critical',
+      category: 'app',
+      title: 'Unhandled UI crash or runtime error',
+      detail: `${renderErrors.length} unhandled error(s) — latest: ${msg}.`,
+    })
+  }
+  if (loadFailures.length > 0) {
+    const latest = loadFailures[loadFailures.length - 1]
+    const reason = String(latest.detail?.reason ?? 'did-fail-load')
+    findings.push({
+      code: 'app.load_failed',
+      severity: 'critical',
+      category: 'app',
+      title: 'App window failed to load',
+      detail: `Main window load failed (${loadFailures.length}×): ${reason}.`,
+    })
+  }
+
   const appFindingCount = findings.filter((f) => f.category === 'app').length
   const networkFindingCount = findings.filter((f) => f.category === 'network').length
   const hardwareFindingCount = findings.filter((f) => f.category === 'hardware').length
@@ -700,6 +818,10 @@ export function analyzeDiagnostics(input: {
     smartTriggers: smartTelemetry?.triggerCounts ?? {},
     reconnects,
     errorCount: errors.length,
+    launchStallCount: launchStalls.length + launchAbandons.length,
+    appCrashCount: rendererCrashes.length + renderErrors.length + loadFailures.length,
+    gpuCrashCount: gpuCrashes.length,
+    unresponsiveCount: unresponsiveEvents.length,
   }
 
   return { severity, attribution, summary, findings, metrics }
@@ -762,6 +884,7 @@ export class DiagnosticsEngine {
   private routeInfo: Record<string, unknown> = {}
   private gpuInfo: DiagGpuInfo | null = null
   private lastAutoUploadAt = 0
+  private hasUnreportedAppIncident = false
   private history: DiagStoredSummary[] = readHistory()
   private uploading = false
   private uploader?: (report: DiagReport) => Promise<{ id: number; severity: DiagSeverity; summary: string }>
@@ -814,6 +937,40 @@ export class DiagnosticsEngine {
   recordEvent(type: string, detail?: Record<string, unknown>) {
     this.events.push({ t: Date.now(), type, ...(detail ? { detail } : {}) })
     if (this.events.length > MAX_EVENTS) this.events.shift()
+    notifyListeners()
+  }
+
+  recordIncident(incident: DiagIncident) {
+    if (!incident || typeof incident.kind !== 'string') return
+    const typeMap: Record<string, string> = {
+      launch_stall: 'app.launch_stall',
+      launch_abandoned: 'app.launch_abandoned',
+      launch_unclean_exit: 'app.launch_abandoned',
+      renderer_crash: 'app.renderer_crash',
+      child_process_crash: 'app.renderer_crash',
+      gpu_process_crash: 'app.gpu_process_crash',
+      renderer_unresponsive: 'app.unresponsive',
+      render_error: 'app.render_error',
+      load_failed: 'app.load_failed',
+    }
+    const type = typeMap[incident.kind] ?? 'app.render_error'
+    const detail: Record<string, unknown> = { kind: incident.kind }
+    if (incident.stage) detail.stage = incident.stage
+    if (typeof incident.elapsedMs === 'number') detail.elapsedMs = incident.elapsedMs
+    if (incident.reason) detail.reason = incident.reason
+    if (incident.action) detail.action = incident.action
+    if (incident.message) detail.message = incident.message
+    if (typeof incident.routeReachable === 'boolean') detail.routeReachable = incident.routeReachable
+    if (typeof incident.consecutiveFailures === 'number')
+      detail.consecutiveFailures = incident.consecutiveFailures
+    if (incident.version) detail.version = incident.version
+    this.events.push({
+      t: typeof incident.at === 'number' && Number.isFinite(incident.at) ? incident.at : Date.now(),
+      type,
+      detail,
+    })
+    if (this.events.length > MAX_EVENTS) this.events.shift()
+    this.hasUnreportedAppIncident = true
     notifyListeners()
   }
 
@@ -912,14 +1069,26 @@ export class DiagnosticsEngine {
   async maybeAutoUpload(trigger: DiagTrigger, featureEnabled: boolean): Promise<DiagStoredSummary | null> {
     if (!featureEnabled || !getAutoDiagnostics() || this.uploading) return null
     const now = Date.now()
-    const minInterval = trigger === 'auto-call-end' ? 60_000 : 5 * 60_000
+    const hasAppIncident = this.events.some((e) => e.type.startsWith('app.'))
+    const minInterval =
+      trigger === 'auto-error' && this.hasUnreportedAppIncident
+        ? 30_000
+        : trigger === 'auto-call-end'
+          ? 60_000
+          : 5 * 60_000
     if (now - this.lastAutoUploadAt < minInterval) return null
-    if (this.samples.length < 2 && this.events.filter((e) => e.type.endsWith('.error')).length === 0)
+    if (
+      this.samples.length < 2 &&
+      !hasAppIncident &&
+      this.events.filter((e) => e.type.endsWith('.error')).length === 0
+    )
       return null
     const preview = this.buildReport(trigger)
     if (preview.severity === 'healthy') return null
     this.lastAutoUploadAt = now
-    return this.submit(trigger, { allowServer: true })
+    const result = await this.submit(trigger, { allowServer: true })
+    if (result.uploaded) this.hasUnreportedAppIncident = false
+    return result
   }
 
   getState() {

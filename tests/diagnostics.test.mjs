@@ -524,3 +524,97 @@ test('server diagnostics preserves category and attribution fields', () => {
   assert.equal(detail.findings[0].category, 'network')
   db.close()
 })
+
+test('analyzeDiagnostics classifies startup stalls, abandoned launches, freezes, renderer crashes, and GPU crashes', () => {
+  const res = analyzeDiagnostics({
+    samples: [],
+    events: [
+      {
+        t: 1000,
+        type: 'app.launch_stall',
+        detail: { stage: 'messages', elapsedMs: 20400, action: 'clear-cache-reload', routeReachable: true },
+      },
+      {
+        t: 2000,
+        type: 'app.launch_abandoned',
+        detail: { stage: 'messages', elapsedMs: 25000, reason: 'Launcher closed while stuck' },
+      },
+      {
+        t: 3000,
+        type: 'app.renderer_crash',
+        detail: { reason: 'crashed', message: 'Renderer process terminated' },
+      },
+      {
+        t: 4000,
+        type: 'app.unresponsive',
+        detail: { stage: 'state' },
+      },
+      {
+        t: 5000,
+        type: 'app.render_error',
+        detail: { reason: 'React ErrorBoundary', message: 'Cannot read properties of undefined' },
+      },
+      {
+        t: 6000,
+        type: 'app.gpu_process_crash',
+        detail: { reason: 'crashed' },
+      },
+    ],
+    call: null,
+    gpu: { vendor: 'AMD', model: 'Radeon RX 6700 XT', videoEncode: 'enabled' },
+  })
+
+  assert.equal(res.severity, 'critical')
+  assert.equal(res.attribution, 'mixed')
+  const byCode = new Map(res.findings.map((f) => [f.code, f]))
+  assert.equal(byCode.get('app.launch_stall')?.category, 'app')
+  assert.equal(byCode.get('app.launch_abandoned')?.category, 'app')
+  assert.equal(byCode.get('app.renderer_crash')?.category, 'app')
+  assert.equal(byCode.get('app.unresponsive')?.category, 'app')
+  assert.equal(byCode.get('app.render_error')?.category, 'app')
+  assert.equal(byCode.get('app.gpu_process_crash')?.category, 'hardware')
+  assert.equal(res.metrics.launchStallCount, 2)
+  assert.equal(res.metrics.appCrashCount, 2)
+  assert.equal(res.metrics.gpuCrashCount, 1)
+  assert.equal(res.metrics.unresponsiveCount, 1)
+
+  // Launch stall caused purely by unreachable network route classifies as network
+  const netStall = analyzeDiagnostics({
+    samples: [],
+    events: [
+      {
+        t: 1000,
+        type: 'app.launch_stall',
+        detail: { stage: 'routing', elapsedMs: 20100, action: 'retry-route', routeReachable: false },
+      },
+    ],
+    call: null,
+  })
+  assert.equal(netStall.attribution, 'network')
+  assert.equal(netStall.findings[0].code, 'app.launch_stall')
+  assert.equal(netStall.findings[0].category, 'network')
+})
+
+test('DiagnosticsEngine records incidents and auto-uploads auto-error even outside a voice call', async () => {
+  const { DiagnosticsEngine } = await import('../src/diagnostics.ts')
+  const engine = new DiagnosticsEngine()
+  const uploaded = []
+  engine.setVersion('1.0.44')
+  engine.setUploader(async (report) => {
+    uploaded.push(report)
+    return { id: 99, severity: report.severity, summary: report.summary }
+  })
+  engine.recordIncident({
+    kind: 'launch_stall',
+    stage: 'messages',
+    elapsedMs: 20500,
+    action: 'clear-cache-reload',
+    routeReachable: true,
+  })
+  const result = await engine.maybeAutoUpload('auto-error', true)
+  assert.ok(result)
+  assert.equal(result.uploaded, true)
+  assert.equal(result.id, 99)
+  assert.equal(uploaded.length, 1)
+  assert.equal(uploaded[0].findings[0].code, 'app.launch_stall')
+})
