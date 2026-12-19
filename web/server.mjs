@@ -54,6 +54,7 @@ const types = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',
   '.png': 'image/png',
@@ -269,7 +270,13 @@ function proxy(req, res, { endpoint, path }) {
 }
 
 function cacheFor(path) {
-  if (path === '/index.html' || path === '/version.json') return 'no-cache'
+  if (
+    path === '/index.html' ||
+    path === '/version.json' ||
+    path === '/manifest.webmanifest' ||
+    path === '/sw.js'
+  )
+    return 'no-cache'
   return path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600'
 }
 async function serveStatic(req, res) {
@@ -291,13 +298,15 @@ async function serveStatic(req, res) {
       throw Object.assign(Error(), { code: 'ENOENT' })
     const info = await stat(file)
     if (!info.isFile()) throw Object.assign(Error(), { code: 'ENOENT' })
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': types[extname(file).toLowerCase()] || 'application/octet-stream',
       'Content-Length': info.size,
       'Cache-Control': cacheFor(path),
       'Last-Modified': info.mtime.toUTCString(),
       ...security,
-    })
+    }
+    if (path === '/sw.js') headers['Service-Worker-Allowed'] = '/'
+    res.writeHead(200, headers)
     res.end(req.method === 'HEAD' ? undefined : await readFile(file))
   } catch (error) {
     const missing = error.code === 'ENOENT' || error.code === 'ENOTDIR' || error instanceof URIError

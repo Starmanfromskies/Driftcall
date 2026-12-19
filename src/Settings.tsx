@@ -37,7 +37,10 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Share,
   ShieldCheck,
+  Smartphone,
+  SquarePlus,
   UserRound,
   X,
   type LucideIcon,
@@ -63,6 +66,7 @@ import { FeatureBadge, FeatureGuard, FeatureNotice, useFeature } from './Feature
 import { checkForUpdates, installEndsCall, installUpdate, megabytes, useInCall, useUpdates } from './updates'
 import { PATCH_NOTES, type PatchChangeKind } from './patchNotes'
 import { diagnostics, saveAutoDiagnostics, subscribeDiagnostics } from './diagnostics'
+import { getBrowserPwaState, subscribeInstallPrompt, triggerNativeInstall } from './pwaInstall'
 import { VoiceSettingsForm } from './VoiceSettings'
 import './settings.css'
 
@@ -1310,6 +1314,118 @@ function DiagnosticsCard() {
   )
 }
 
+function InstallWebAppCard() {
+  const [pwa, setPwa] = useState(() => getBrowserPwaState())
+  const [installing, setInstalling] = useState(false)
+  const [feedback, setFeedback] = useState('')
+  useEffect(() => subscribeInstallPrompt(() => setPwa(getBrowserPwaState())), [])
+
+  const badge = pwa.isStandalone ? (
+    <span className="st-pwa-badge installed">
+      <Check size={12} />
+      Installed
+    </span>
+  ) : pwa.isIos ? (
+    <span className="st-pwa-badge ios">
+      <Smartphone size={12} />
+      iPhone / iPad
+    </span>
+  ) : (
+    <span className="st-pwa-badge">
+      <Smartphone size={12} />
+      Web App
+    </span>
+  )
+
+  return (
+    <Card title="Install Lucid app" className="st-pwa-card" aside={badge}>
+      {pwa.isStandalone ? (
+        <Note tone="ok">Lucid is installed on your Home Screen and running in full-screen app mode.</Note>
+      ) : pwa.hasInstallPrompt ? (
+        <>
+          <Row
+            title="Install on this device"
+            detail="Launch Lucid from your Home Screen or app launcher in full-screen app mode."
+          >
+            <button
+              type="button"
+              className="st-button accent"
+              disabled={installing}
+              onClick={async () => {
+                setInstalling(true)
+                setFeedback('')
+                try {
+                  const outcome = await triggerNativeInstall()
+                  if (outcome === 'dismissed') {
+                    setFeedback('Install prompt closed. You can install Lucid anytime from here.')
+                  }
+                } finally {
+                  setInstalling(false)
+                }
+              }}
+            >
+              <Download size={15} />
+              {installing ? 'Opening prompt…' : 'Install Lucid'}
+            </button>
+          </Row>
+          {feedback && <Note>{feedback}</Note>}
+        </>
+      ) : pwa.isIos ? (
+        <>
+          {pwa.isIosOtherBrowser && (
+            <Note tone="warn">Open this link in Safari on iPhone to install to your Home Screen.</Note>
+          )}
+          <p className="st-card-text">
+            Add Lucid to your Home Screen for a full-screen iPhone &amp; iPad experience:
+          </p>
+          <ol className="pwa-steps">
+            <li>
+              <span className="pwa-step-num" aria-hidden>
+                1
+              </span>
+              <span className="pwa-step-body">
+                Tap the <strong>Share</strong> button{' '}
+                <Share size={14} className="pwa-inline-icon" aria-hidden /> (square with arrow) in Safari’s
+                toolbar.
+              </span>
+            </li>
+            <li>
+              <span className="pwa-step-num" aria-hidden>
+                2
+              </span>
+              <span className="pwa-step-body">
+                Scroll down and tap <strong>Add to Home Screen</strong>{' '}
+                <SquarePlus size={14} className="pwa-inline-icon" aria-hidden />.
+              </span>
+            </li>
+            <li>
+              <span className="pwa-step-num" aria-hidden>
+                3
+              </span>
+              <span className="pwa-step-body">
+                Tap <strong>Add</strong> — Lucid launches full-screen from your Home Screen with its own icon.
+              </span>
+            </li>
+          </ol>
+        </>
+      ) : (
+        <Row
+          title="Add Lucid to your Home Screen"
+          detail={
+            pwa.isAndroid
+              ? 'Open your browser menu and tap “Install app” or “Add to Home screen” to launch Lucid full-screen.'
+              : 'Use your browser’s Install option in the address bar or menu to run Lucid as a standalone app.'
+          }
+        />
+      )}
+      <p className="pwa-https-note">
+        <ShieldCheck size={14} aria-hidden />
+        <span>Microphone and Home Screen installation on iPhone require opening Lucid over HTTPS.</span>
+      </p>
+    </Card>
+  )
+}
+
 function AboutSection() {
   const { version, available, message, checking, progress } = useUpdates()
   const inCall = useInCall()
@@ -1432,6 +1548,7 @@ function AboutSection() {
         )}
         {failed && <Note tone="error">{message}</Note>}
       </Card>
+      {web && <InstallWebAppCard />}
       <DiagnosticsCard />
       <Card
         title="Patch notes"

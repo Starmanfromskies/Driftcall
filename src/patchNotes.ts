@@ -14,6 +14,25 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.38',
+    date: '2026-12-19',
+    title: 'Installable iPhone & Mobile Web App (PWA)',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Made Lucid Web a full installable Progressive Web App (PWA) for iPhone, iPad, Android and desktop browsers with a web manifest, dedicated opaque Apple Touch icon (180×180), maskable icons and a live-safe service worker.',
+      },
+      {
+        kind: 'new',
+        text: 'Added iPhone & mobile responsive layouts with Dynamic Island/notch/home-indicator safe areas, 100dvh viewport sizing, slide-over channel drawers, touch-friendly docks and zero iOS input auto-zoom.',
+      },
+      {
+        kind: 'new',
+        text: 'Added a built-in Install Lucid guide in Settings → About (and a dismissible mobile banner) with step-by-step Safari Share → Add to Home Screen instructions on iPhone and one-click install on supported browsers.',
+      },
+    ],
+  },
+  {
     version: '1.0.37',
     date: '2026-12-19',
     title: 'Screen-Share BWE & Encoder Stability, Refined Audience Tools & Diagnostics Polish',

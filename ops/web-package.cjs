@@ -38,13 +38,18 @@ function freePort() {
     })
   })
 }
+const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
 function get(port, file) {
   return new Promise((resolve, reject) => {
     http
       .get({ host: '127.0.0.1', port, path: file }, (res) => {
-        let raw = ''
-        res.on('data', (chunk) => (raw += chunk))
-        res.on('end', () => resolve({ status: res.statusCode, body: raw }))
+        const chunks = []
+        res.on('data', (chunk) => chunks.push(chunk))
+        res.on('end', () => {
+          const buffer = Buffer.concat(chunks)
+          resolve({ status: res.statusCode, headers: res.headers, body: buffer.toString('utf8'), buffer })
+        })
       })
       .on('error', reject)
   })
@@ -65,9 +70,18 @@ async function smoke() {
     }
     const page = await get(port, '/')
     const served = await get(port, '/version.json')
+    const manifest = await get(port, '/manifest.webmanifest')
+    const sw = await get(port, '/sw.js')
+    const touchIcon = await get(port, '/apple-touch-icon.png')
     if (page.status !== 200 || !page.body.includes('<div id="root">'))
       throw Error('The staged page is missing.')
     if (JSON.parse(served.body).version !== version) throw Error('The staged gateway serves another version.')
+    if (manifest.status !== 200 || JSON.parse(manifest.body).display !== 'standalone')
+      throw Error('The staged PWA manifest is invalid.')
+    if (sw.status !== 200 || !sw.body.includes('lucid-web-'))
+      throw Error('The staged service worker is missing.')
+    if (touchIcon.status !== 200 || !touchIcon.buffer.subarray(0, 8).equals(pngSignature))
+      throw Error('The staged apple-touch-icon is not a valid PNG.')
   } finally {
     child.kill()
   }

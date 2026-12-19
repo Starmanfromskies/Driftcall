@@ -1,0 +1,651 @@
+/* Mobile PWA & iPhone/iPad safe-area styling for Lucid Web.
+ * Every layout override is scoped under html[data-web='true'] so Desktop Electron stays 100% unchanged. */
+
+html[data-web='true'] body {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+html[data-web='true'] #root {
+  height: 100dvh;
+  min-height: 100dvh;
+}
+
+html[data-web='true'] .titlebar {
+  padding-top: env(safe-area-inset-top);
+  padding-left: max(15px, env(safe-area-inset-left));
+  padding-right: max(8px, env(safe-area-inset-right));
+  height: calc(36px + env(safe-area-inset-top));
+}
+
+html[data-web='true'] .workspace[data-layout='dock'] {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+html[data-web='true'] .auth {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+html[data-web='true'] .st-page,
+html[data-web='true'] .backdrop {
+  top: calc(36px + env(safe-area-inset-top));
+}
+
+html[data-web='true'] .update-confirm {
+  top: calc(42px + env(safe-area-inset-top));
+}
+
+html[data-web='true'] .pc-dialog {
+  top: calc(36px + env(safe-area-inset-top));
+  max-height: calc(100dvh - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+html[data-web='true'] .pc-dialog::backdrop {
+  top: calc(36px + env(safe-area-inset-top));
+}
+
+/* Dismissible mobile / web install strip */
+.pwa-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px max(10px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--green) 13%, #14161b), #14161b 55%, #121318);
+  border-bottom: 1px solid color-mix(in srgb, var(--green) 26%, #ffffff10);
+  color: #ebedf2;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.pwa-banner-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--green);
+}
+
+.pwa-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 520;
+}
+
+.pwa-banner-text strong {
+  color: #fff;
+  font-weight: 660;
+}
+
+.pwa-banner-action {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  min-height: 30px;
+  border-radius: 999px;
+  background: var(--green);
+  color: #161d0f;
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.pwa-banner-action:hover:not(:disabled) {
+  background: #c9ff89;
+}
+
+.pwa-banner-close {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  color: #a3a6b2;
+}
+
+.pwa-banner-close:hover {
+  background: #ffffff14;
+  color: #fff;
+}
+
+/* Numbered iPhone / iPad install guide steps (Settings > About) */
+.pwa-steps {
+  list-style: none;
+  margin: 4px 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pwa-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--st-field, #101115);
+  border: 1px solid var(--st-line, #ffffff12);
+  font-size: 13px;
+  line-height: 1.5;
+  color: #dfe1ea;
+}
+
+.pwa-step-num {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--green) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--green) 38%, transparent);
+  color: var(--green);
+  font-size: 11.5px;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+
+.pwa-step-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.pwa-step-body strong {
+  color: #fff;
+  font-weight: 650;
+}
+
+.pwa-inline-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  margin: 0 2px;
+  color: var(--green);
+}
+
+.pwa-https-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 10px 0 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--st-line, #ffffff12);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--quiet);
+}
+
+.pwa-https-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #9397a5;
+}
+
+/* iPhone & narrow mobile web viewports (<= 760px) */
+@media (max-width: 760px) {
+  /* Prevent iOS Safari from auto-zooming focused form inputs */
+  html[data-web='true'] input,
+  html[data-web='true'] textarea,
+  html[data-web='true'] select,
+  html[data-web='true'] :is(.access, .panel) :is(input:not([type='checkbox']), select),
+  html[data-web='true'] .st-form input,
+  html[data-web='true'] .dc-chat textarea,
+  html[data-web='true'] .dc-chat input {
+    font-size: 16px;
+  }
+
+  /* Compact titlebar on phones */
+  html[data-web='true'] .titlebar {
+    gap: 6px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(6px, env(safe-area-inset-right));
+  }
+
+  html[data-web='true'] .titlebar button:is(.version, .update) {
+    margin-right: 4px;
+    padding: 0 8px;
+    max-width: 44vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  html[data-web='true'] .lucid-route {
+    max-width: 34vw;
+    font-size: 10.5px;
+    padding: 2px 7px;
+  }
+
+  html[data-web='true'] .pwa-banner {
+    gap: 8px;
+    padding: 7px max(8px, env(safe-area-inset-right)) 7px max(10px, env(safe-area-inset-left));
+  }
+
+  html[data-web='true'] .pwa-banner-text {
+    white-space: normal;
+    font-size: 12px;
+  }
+
+  /* Auth / Sign-in screen stacked cleanly with compact brand header */
+  html[data-web='true'] .auth {
+    flex-direction: column;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html[data-web='true'] .art {
+    flex: 0 0 auto;
+    padding: 16px 20px;
+    border-right: none;
+    border-bottom: 1px solid #ffffff0f;
+    align-items: center;
+    text-align: center;
+  }
+
+  html[data-web='true'] .art .headline,
+  html[data-web='true'] .art .ribbon,
+  html[data-web='true'] .art .art-bottom {
+    display: none;
+  }
+
+  html[data-web='true'] .art .wordmark {
+    font-size: 24px;
+    gap: 10px;
+  }
+
+  html[data-web='true'] .art .wordmark svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  html[data-web='true'] .access {
+    flex: 1 0 auto;
+    padding: 20px 20px max(24px, env(safe-area-inset-bottom));
+    place-items: start center;
+    overflow: visible;
+  }
+
+  html[data-web='true'] .access form {
+    width: min(360px, 100%);
+    margin: 4px auto auto;
+  }
+
+  html[data-web='true'] .access h1 {
+    font-size: 24px;
+  }
+
+  html[data-web='true'] .access .primary {
+    min-height: 46px;
+  }
+
+  html[data-web='true'] .access .pass button {
+    top: calc(50% + 4px);
+    transform: translateY(-50%);
+    width: 36px;
+    height: 36px;
+  }
+
+  /* Workspace Dock Layout on iPhone / phones */
+  html[data-web='true'] .workspace[data-layout='dock'] {
+    gap: 6px;
+    padding: 6px max(6px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+      max(6px, env(safe-area-inset-left));
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'spaces'
+      'body'
+      'dock';
+    overflow: hidden;
+  }
+
+  html[data-web='true'] .spaces {
+    gap: 5px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html[data-web='true'] .spaces .spaces-rooms {
+    width: 40px;
+    height: 40px;
+  }
+
+  html[data-web='true'] .space {
+    height: 38px;
+    padding: 0 12px 0 6px;
+    font-size: 13px;
+  }
+
+  /* Slide-over channel drawer so toggling rooms never squishes chat/voice */
+  html[data-web='true'] .workspace[data-layout='dock'] > .sidebar {
+    position: absolute;
+    top: 52px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    left: max(6px, env(safe-area-inset-left));
+    width: min(82vw, 290px);
+    max-width: calc(100vw - 12px);
+    z-index: 35;
+    background: color-mix(in srgb, var(--ld-glass) 96%, #141519);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+  }
+
+  /* Right member overlay */
+  html[data-web='true'] .workspace[data-layout='dock'] > .roster {
+    position: absolute;
+    top: 52px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    right: max(6px, env(safe-area-inset-right));
+    margin: 0;
+    width: min(80vw, 270px);
+    max-width: calc(100vw - 12px);
+    z-index: 36;
+    background: color-mix(in srgb, var(--ld-glass) 96%, #141519);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+  }
+
+  /* Stack stage and chat cleanly without horizontal cramping */
+  html[data-web='true'] .ld-panes {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  html[data-web='true'] .ld-pane {
+    border-radius: 14px;
+  }
+
+  html[data-web='true'] .ld-home {
+    padding: 16px;
+    overflow-y: auto;
+  }
+
+  html[data-web='true'] .ld-home-rooms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Compact single-row bottom dock sized for 375px-430px iPhones with >=40px touch targets */
+  html[data-web='true'] .ld-dock {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-height: 56px;
+    padding: 6px 8px;
+    border-radius: 18px !important;
+  }
+
+  html[data-web='true'] .ld-self {
+    flex-shrink: 0;
+  }
+
+  html[data-web='true'] .ld-self .details {
+    display: none;
+  }
+
+  html[data-web='true'] .ld-self .person {
+    width: 40px;
+    height: 40px;
+    padding: 2px;
+    justify-content: center;
+    gap: 0;
+  }
+
+  html[data-web='true'] .ld-center {
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  html[data-web='true'] .ld-idle {
+    display: none;
+  }
+
+  html[data-web='true'] .ld-room {
+    height: 40px;
+    padding: 0 9px;
+    margin-right: 2px;
+    gap: 6px;
+    min-width: 0;
+    max-width: 112px;
+    font-size: 12.5px;
+    border-radius: 12px;
+  }
+
+  html[data-web='true'] .ld-room small {
+    display: none;
+  }
+
+  html[data-web='true'] .ld-key {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 12px;
+  }
+
+  html[data-web='true'] .ld-right {
+    flex-shrink: 0;
+    gap: 2px;
+  }
+
+  html[data-web='true'] .ld-people {
+    height: 40px;
+    padding: 0 6px;
+    margin-right: 0;
+    gap: 0;
+    border-radius: 12px;
+  }
+
+  html[data-web='true'] .ld-people > span:last-child {
+    display: none;
+  }
+
+  html[data-web='true'] .ld-people .ld-faces > *:nth-child(n + 3) {
+    display: none;
+  }
+
+  html[data-web='true'] .ld-right > .tool {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+  }
+
+  /* Chat & Voice refinements for narrow phones */
+  html[data-web='true'] .dc-header {
+    flex-basis: 50px;
+    padding: 0 10px 0 14px;
+  }
+
+  html[data-web='true'] .dc-topic {
+    display: none;
+  }
+
+  html[data-web='true'] .dc-intro {
+    padding: 12px 16px 6px;
+  }
+
+  html[data-web='true'] .dc-expressions {
+    width: calc(100vw - 24px);
+    max-width: 100%;
+    height: min(380px, 52dvh);
+  }
+
+  html[data-web='true'] .vc-head {
+    min-height: 48px;
+    padding: 0 12px;
+  }
+
+  html[data-web='true'] .vc-actions {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  html[data-web='true'] .friends section {
+    margin: 18px auto;
+    padding: 0 14px;
+  }
+
+  /* Classic layout fallback */
+  html[data-web='true'] .workspace:not([data-layout='dock']) {
+    position: relative;
+    overflow: hidden;
+  }
+
+  html[data-web='true'] .workspace:not([data-layout='dock']) > .rail {
+    width: 54px;
+    padding: 10px 0;
+  }
+
+  html[data-web='true'] .workspace:not([data-layout='dock']) > .sidebar {
+    width: min(74vw, 250px);
+  }
+
+  /* Settings page stacked cleanly with top horizontal scrollable pill nav */
+  html[data-web='true'] .st-page {
+    flex-direction: column;
+  }
+
+  html[data-web='true'] .st-nav {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 54px 10px 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+
+  html[data-web='true'] .st-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  html[data-web='true'] .st-nav h1,
+  html[data-web='true'] .st-group h4,
+  html[data-web='true'] .st-nav-foot {
+    display: none;
+  }
+
+  html[data-web='true'] .st-group {
+    display: contents;
+  }
+
+  html[data-web='true'] .st-group + .st-group {
+    margin-top: 0;
+  }
+
+  html[data-web='true'] .st-tab {
+    width: auto;
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 8px 12px;
+    min-height: 38px;
+    margin: 0;
+    border-radius: 999px;
+    background: #ffffff08;
+    font-size: 13px;
+    gap: 6px;
+  }
+
+  html[data-web='true'] .st-tab[aria-current='page'] {
+    background: color-mix(in srgb, var(--green) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 38%, transparent);
+  }
+
+  html[data-web='true'] .st-close {
+    top: 10px;
+    right: 10px;
+    gap: 0;
+  }
+
+  html[data-web='true'] .st-close span {
+    display: none;
+  }
+
+  html[data-web='true'] .st-close svg {
+    width: 38px;
+    height: 38px;
+  }
+
+  html[data-web='true'] .st-main {
+    padding-right: 0;
+    scrollbar-gutter: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html[data-web='true'] .st-content {
+    max-width: 100%;
+    padding: 16px 14px calc(32px + env(safe-area-inset-bottom));
+  }
+
+  html[data-web='true'] .st-row {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+
+  html[data-web='true'] .st-profile,
+  html[data-web='true'] .st-pair,
+  html[data-web='true'] .st-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html[data-web='true'] .st-facts div + div {
+    padding-left: 0;
+    border-left: none;
+    border-top: 1px solid var(--st-line);
+  }
+
+  html[data-web='true'] .st-patch-item summary {
+    flex-wrap: wrap;
+  }
+
+  html[data-web='true'] .st-patch-date {
+    margin-left: auto;
+  }
+
+  /* Modals & dialogs sized cleanly for 390px iPhones */
+  html[data-web='true'] .panel {
+    width: min(410px, calc(100vw - 24px));
+    padding: 18px;
+    border-radius: 18px;
+  }
+
+  html[data-web='true'] .pc-dialog {
+    max-width: calc(100vw - 24px);
+    border-radius: 18px;
+  }
+
+  html[data-web='true'] .pc-dialog:has(.pc-view) {
+    width: calc(100vw - 24px);
+  }
+
+  html[data-web='true'] .update-confirm {
+    width: min(300px, calc(100vw - 24px));
+    right: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  html[data-web='true'] .ld-people .ld-faces > *:nth-child(n + 2) {
+    display: none;
+  }
+
+  html[data-web='true'] .ld-room {
+    max-width: 92px;
+    padding: 0 7px;
+  }
+}

@@ -4,12 +4,32 @@ import { Clearwave } from './Clearwave'
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Route, Minus, Square, X, ArrowRight, Download, RefreshCw, Eye, EyeOff } from 'lucide-react'
+import {
+  Route,
+  Minus,
+  Square,
+  X,
+  ArrowRight,
+  Download,
+  RefreshCw,
+  Eye,
+  EyeOff,
+  Share,
+  Smartphone,
+} from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 // Rubik covers Persian and Arabic text. Latin text stays in Inter.
 import '@fontsource-variable/rubik/index.css'
 import './app.css'
 import './settings.css'
+import './pwaMobile.css'
+import {
+  dismissInstallBanner,
+  getBrowserPwaState,
+  isInstallBannerDismissed,
+  subscribeInstallPrompt,
+  triggerNativeInstall,
+} from './pwaInstall'
 import { applyTextScale } from './scale'
 import { api, setToken } from './api'
 import { diagnostics } from './diagnostics'
@@ -285,6 +305,75 @@ function RouteStatus() {
     </span>
   )
 }
+function PwaInstallBanner() {
+  const [pwa, setPwa] = useState(() => getBrowserPwaState())
+  const [dismissed, setDismissed] = useState(() => isInstallBannerDismissed())
+  const [busy, setBusy] = useState(false)
+  useEffect(() => subscribeInstallPrompt(() => setPwa(getBrowserPwaState())), [])
+  if (dismissed || pwa.isStandalone || (!pwa.isMobile && !pwa.hasInstallPrompt)) return null
+  const promptReady = pwa.hasInstallPrompt
+  return (
+    <div className="pwa-banner" role="region" aria-label="Install Lucid app">
+      <span className="pwa-banner-icon" aria-hidden>
+        {promptReady ? (
+          <Download size={14} />
+        ) : pwa.isIosSafari ? (
+          <Share size={14} />
+        ) : (
+          <Smartphone size={14} />
+        )}
+      </span>
+      <span className="pwa-banner-text">
+        {promptReady ? (
+          <>
+            <strong>Install Lucid</strong> for a full-screen app experience
+          </>
+        ) : pwa.isIosSafari ? (
+          <>
+            <strong>Install Lucid on iPhone:</strong> Tap Share → Add to Home Screen
+          </>
+        ) : pwa.isIosOtherBrowser ? (
+          <>
+            <strong>Install Lucid on iPhone:</strong> Open in Safari → Share → Add to Home Screen
+          </>
+        ) : (
+          <>
+            <strong>Install Lucid:</strong> Open browser menu → Add to Home Screen
+          </>
+        )}
+      </span>
+      {promptReady && (
+        <button
+          type="button"
+          className="pwa-banner-action"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true)
+            try {
+              await triggerNativeInstall()
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          {busy ? 'Opening…' : 'Install'}
+        </button>
+      )}
+      <button
+        type="button"
+        className="pwa-banner-close"
+        aria-label="Dismiss install banner"
+        title="Dismiss"
+        onClick={() => {
+          dismissInstallBanner()
+          setDismissed(true)
+        }}
+      >
+        <X size={15} />
+      </button>
+    </div>
+  )
+}
 export function App() {
   const [token, session] = useState(''),
     [version, setVersion] = useState(''),
@@ -345,6 +434,7 @@ export function App() {
           </button>
         ))}
       </header>
+      {isWeb && <PwaInstallBanner />}
       {initFailed && (
         <div className="loading">
           Could not open Lucid.
@@ -387,6 +477,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
     )
   }
 }
+if (isWeb) document.documentElement.dataset.web = 'true'
 applyTextScale()
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

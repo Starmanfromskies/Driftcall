@@ -207,6 +207,33 @@ export const webBridge: Window['drift'] = {
   },
   async upgrade() {
     if (!latest) throw Error('Check for updates again.')
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg =
+          (await navigator.serviceWorker.getRegistration('./')) ??
+          (await navigator.serviceWorker.getRegistration())
+        if (reg) {
+          await Promise.race([
+            reg.update().catch(() => {}),
+            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+          ])
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' })
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, 1000)
+              navigator.serviceWorker.addEventListener(
+                'controllerchange',
+                () => {
+                  clearTimeout(timer)
+                  resolve()
+                },
+                { once: true },
+              )
+            })
+          }
+        }
+      } catch {}
+    }
     location.reload()
   },
   progress: off,
@@ -253,4 +280,23 @@ export const webBridge: Window['drift'] = {
 
 export const isWeb = import.meta.env.MODE === 'web'
 
-if (isWeb && !(window as Partial<Window>).drift) window.drift = webBridge
+if (isWeb && !(window as Partial<Window>).drift) {
+  window.drift = webBridge
+  document.documentElement.dataset.web = 'true'
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault()
+    ;(window as unknown as { __lucidInstallPrompt?: Event }).__lucidInstallPrompt = event
+    window.dispatchEvent(new Event('lucid-install-ready'))
+  })
+  window.addEventListener('appinstalled', () => {
+    ;(window as unknown as { __lucidInstallPrompt?: Event }).__lucidInstallPrompt = undefined
+    window.dispatchEvent(new Event('lucid-install-ready'))
+  })
+  if ('serviceWorker' in navigator) {
+    const registerSw = () => {
+      void navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {})
+    }
+    if (document.readyState === 'complete') registerSw()
+    else window.addEventListener('load', registerSw, { once: true })
+  }
+}

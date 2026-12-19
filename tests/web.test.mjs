@@ -9,7 +9,9 @@ import { X509Certificate } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
+import { inflateSync } from 'node:zlib'
 import { WebSocket, WebSocketServer } from 'ws'
+import { generatePwaIcon } from '../ops/pwa-icons.mjs'
 
 const gitOpenSSL = 'C:/Program Files/Git/usr/bin/openssl.exe'
 function certificate(dir, name) {
@@ -103,6 +105,11 @@ test(
     const root = join(dir, 'site')
     mkdirSync(join(root, 'assets'), { recursive: true })
     writeFileSync(join(root, 'index.html'), '<!doctype html><title>Lucid</title>')
+    writeFileSync(
+      join(root, 'manifest.webmanifest'),
+      JSON.stringify({ name: 'Lucid', display: 'standalone' }),
+    )
+    writeFileSync(join(root, 'sw.js'), "const CACHE = 'lucid-web-test'\n")
     writeFileSync(join(root, 'assets', 'app-abc.js'), 'export {}')
     writeFileSync(join(root, '.secret'), 'hidden')
     writeFileSync(join(dir, 'outside.txt'), 'outside')
@@ -133,6 +140,17 @@ test(
     assert.equal(page.headers['x-frame-options'], 'DENY')
     assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/)
     assert.match((await get(web.port, '/assets/app-abc.js')).headers['cache-control'], /immutable/)
+    const manifest = await get(web.port, '/manifest.webmanifest')
+    assert.equal(manifest.status, 200)
+    assert.match(manifest.headers['content-type'], /application\/manifest\+json/)
+    assert.equal(manifest.headers['cache-control'], 'no-cache')
+    assert.equal(JSON.parse(manifest.body).display, 'standalone')
+
+    const sw = await get(web.port, '/sw.js')
+    assert.equal(sw.status, 200)
+    assert.match(sw.headers['content-type'], /text\/javascript/)
+    assert.equal(sw.headers['cache-control'], 'no-cache')
+    assert.equal(sw.headers['service-worker-allowed'], '/')
     for (const path of [
       '/.secret',
       '/%2e%2e/outside.txt',
@@ -181,3 +199,99 @@ test(
     assert.match(JSON.parse(blocked.body).error, /web gateway/)
   },
 )
+
+function decodeRgbaPng(buf) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  assert.ok(buf.subarray(0, 8).equals(sig), 'missing PNG signature')
+  let offset = 8
+  let width = 0,
+    height = 0,
+    bitDepth = 0,
+    colorType = 0,
+    sawIend = false
+  const idat = []
+  while (offset < buf.length) {
+    const length = buf.readUInt32BE(offset)
+    const type = buf.subarray(offset + 4, offset + 8).toString('ascii')
+    const data = buf.subarray(offset + 8, offset + 8 + length)
+    offset += 12 + length
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0)
+      height = data.readUInt32BE(4)
+      bitDepth = data[8]
+      colorType = data[9]
+    } else if (type === 'IDAT') {
+      idat.push(data)
+    } else if (type === 'IEND') {
+      sawIend = true
+      break
+    }
+  }
+  assert.ok(sawIend, 'missing IEND chunk')
+  assert.equal(bitDepth, 8)
+  assert.equal(colorType, 6)
+  const raw = inflateSync(Buffer.concat(idat))
+  const stride = width * 4
+  const rgba = Buffer.allocUnsafe(height * stride)
+  for (let y = 0; y < height; y++) {
+    const src = y * (1 + stride)
+    const filter = raw[src]
+    const dst = y * stride
+    if (filter === 0) {
+      raw.copy(rgba, dst, src + 1, src + 1 + stride)
+    } else if (filter === 1) {
+      for (let x = 0; x < 4; x++) rgba[dst + x] = raw[src + 1 + x]
+      for (let x = 4; x < stride; x++) rgba[dst + x] = (raw[src + 1 + x] + rgba[dst + x - 4]) & 0xff
+    } else {
+      throw Error('Unexpected PNG filter ' + filter)
+    }
+  }
+  const pixel = (x, y) => {
+    const i = (y * width + x) * 4
+    return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+  }
+  return { width, height, pixel }
+}
+
+test('generatePwaIcon produces crisp RGBA PNG icons for iOS, Android and desktop', () => {
+  const apple = decodeRgbaPng(generatePwaIcon(180, { opaque: true }))
+  assert.equal(apple.width, 180)
+  assert.equal(apple.height, 180)
+  // iOS turns transparent apple-touch-icon corners black, so corners must be fully opaque lime.
+  const [cr, cg, cb, ca] = apple.pixel(0, 0)
+  assert.equal(ca, 255)
+  assert.ok(cg > cr && cr > cb, `expected lime corner, got rgba(${cr},${cg},${cb},${ca})`)
+  // Center of Clearwave bar 0 (x=27%, y=50%) must be #101114 dark ink.
+  const [br, bg, bb, ba] = apple.pixel(Math.round(180 * 0.27), Math.round(180 * 0.5))
+  assert.deepEqual([br, bg, bb, ba], [16, 17, 20, 255])
+
+  const icon192 = decodeRgbaPng(generatePwaIcon(192))
+  assert.equal(icon192.width, 192)
+  assert.equal(icon192.height, 192)
+  assert.equal(icon192.pixel(0, 0)[3], 255)
+
+  const icon512 = decodeRgbaPng(generatePwaIcon(512))
+  assert.equal(icon512.width, 512)
+  assert.equal(icon512.height, 512)
+  assert.equal(icon512.pixel(0, 0)[3], 255)
+
+  const maskable = decodeRgbaPng(generatePwaIcon(512, { maskable: true }))
+  assert.equal(maskable.width, 512)
+  assert.equal(maskable.height, 512)
+  assert.equal(maskable.pixel(0, 0)[3], 255)
+  // Every pixel outside the 62% safe center circle (radius 31% from center) must remain pure lime background.
+  const center = 256
+  const safeRadiusPx = 512 * 0.31
+  for (let y = 0; y < 512; y += 4) {
+    for (let x = 0; x < 512; x += 4) {
+      if (Math.hypot(x + 0.5 - center, y + 0.5 - center) > safeRadiusPx) {
+        const [r, g, b, a] = maskable.pixel(x, y)
+        assert.equal(a, 255)
+        assert.ok(
+          g > 200 && r > 140 && b < 160,
+          `unexpected dark pixel outside maskable safe zone at (${x},${y})`,
+        )
+      }
+    }
+  }
+})

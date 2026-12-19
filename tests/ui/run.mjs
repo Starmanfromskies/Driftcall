@@ -339,10 +339,11 @@ try {
       const patchCard = $('.st-patch-card')
       await patchCard.waitFor()
       await shot('about-patch-notes')
+      assert.match(await patchCard.innerText(), /v1\.0\.38/)
+      assert.match(await patchCard.innerText(), /Installable iPhone/)
       assert.match(await patchCard.innerText(), /v1\.0\.35/)
-      assert.match(await patchCard.innerText(), /Diagnostics Engine/)
-      assert.match(await patchCard.innerText(), /v1\.0\.34/)
       await patchCard.getByRole('button', { name: /earlier updates/i }).click()
+      assert.match(await patchCard.innerText(), /v1\.0\.34/)
       assert.match(await patchCard.innerText(), /v1\.0\.22/)
       assert.ok(
         await $('.st-main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
