@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-19T09:54:56.841Z",
+  "generated_at": "2026-12-19T09:57:47.812Z",
   "repo": "Starmanfromskies/Lucid",
   "latest_tag": "v1.0.44",
   "windows": {
@@ -46,14 +46,14 @@
       "published_at": "2026-12-19T09:23:47Z",
       "assets": [
         {
-          "name": "Lucid-1.0.44-linux-amd64.deb",
-          "size": 131676296,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-amd64.deb"
-        },
-        {
           "name": "Lucid-1.0.44-linux-SHA256SUMS.txt",
           "size": 196,
           "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-SHA256SUMS.txt"
+        },
+        {
+          "name": "Lucid-1.0.44-linux-x86_64.AppImage",
+          "size": 159259231,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-x86_64.AppImage"
         },
         {
           "name": "Lucid-1.0.44-linux-update.json",
@@ -61,9 +61,9 @@
           "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-update.json"
         },
         {
-          "name": "Lucid-1.0.44-linux-x86_64.AppImage",
-          "size": 159259231,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-x86_64.AppImage"
+          "name": "Lucid-1.0.44-linux-amd64.deb",
+          "size": 131676296,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-amd64.deb"
         }
       ]
     },
@@ -72,24 +72,9 @@
       "published_at": "2026-12-19T04:58:28Z",
       "assets": [
         {
-          "name": "Lucid-1.0.43-linux-amd64.deb",
-          "size": 131668504,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-amd64.deb"
-        },
-        {
-          "name": "Lucid-1.0.43-linux-SHA256SUMS.txt",
-          "size": 196,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-SHA256SUMS.txt"
-        },
-        {
-          "name": "Lucid-1.0.43-linux-update.json",
-          "size": 541,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-update.json"
-        },
-        {
-          "name": "Lucid-1.0.43-linux-x86_64.AppImage",
-          "size": 159234912,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-x86_64.AppImage"
+          "name": "Lucid-Update-1.0.43.exe",
+          "size": 28016128,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-Update-1.0.43.exe"
         },
         {
           "name": "Lucid-Setup-1.0.43.exe",
@@ -97,9 +82,24 @@
           "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-Setup-1.0.43.exe"
         },
         {
-          "name": "Lucid-Update-1.0.43.exe",
-          "size": 28016128,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-Update-1.0.43.exe"
+          "name": "Lucid-1.0.43-linux-x86_64.AppImage",
+          "size": 159234912,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-x86_64.AppImage"
+        },
+        {
+          "name": "Lucid-1.0.43-linux-SHA256SUMS.txt",
+          "size": 196,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-SHA256SUMS.txt"
+        },
+        {
+          "name": "Lucid-1.0.43-linux-amd64.deb",
+          "size": 131668504,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-amd64.deb"
+        },
+        {
+          "name": "Lucid-1.0.43-linux-update.json",
+          "size": 541,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.43/Lucid-1.0.43-linux-update.json"
         }
       ]
     }
