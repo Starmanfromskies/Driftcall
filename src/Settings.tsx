@@ -114,19 +114,23 @@ const groups: { title: string; items: Entry[] }[] = [
         id: 'appearance',
         label: 'Appearance',
         icon: Palette,
-        blurb: 'Text size, interface size, colors and the window icon on this PC.',
+        blurb: web
+          ? 'Text size, interface size and colors on this device.'
+          : 'Text size, interface size, colors and the window icon on this PC.',
       },
       {
         id: 'voice',
         label: 'Voice & video',
         icon: Mic,
-        blurb: 'Microphone, speakers, camera and noise suppression on this PC.',
+        blurb: web
+          ? 'Microphone, speakers, camera and noise suppression on this device.'
+          : 'Microphone, speakers, camera and noise suppression on this PC.',
       },
       {
         id: 'notifications',
         label: 'Notifications',
         icon: Bell,
-        blurb: 'Call sounds and desktop alerts on this PC.',
+        blurb: web ? 'Call sounds and alerts on this device.' : 'Call sounds and desktop alerts on this PC.',
       },
       {
         id: 'keybinds',
@@ -526,7 +530,9 @@ function PasswordForm() {
         </button>
       </header>
       <p className="st-card-text">
-        Other devices are signed out when you change it. This PC stays signed in.
+        {web
+          ? 'Other devices are signed out when you change it. This device stays signed in.'
+          : 'Other devices are signed out when you change it. This PC stays signed in.'}
       </p>
       {field('current', 'Current password', 'current-password')}
       <div className="st-pair">
@@ -568,7 +574,10 @@ function Sessions({ onLogout }: { onLogout: () => void }) {
   }
   return (
     <Card title="Sessions">
-      <Row title="Sign out" detail="Sign out of Lucid on this PC.">
+      <Row
+        title="Sign out"
+        detail={web ? 'Sign out of Lucid on this device.' : 'Sign out of Lucid on this PC.'}
+      >
         <button type="button" className="st-button" onClick={onLogout}>
           <LogOut size={15} />
           Sign out
@@ -594,7 +603,9 @@ function Sessions({ onLogout }: { onLogout: () => void }) {
       {confirming && (
         <div className="st-confirm" role="group" aria-label="Confirm signing out everywhere">
           <p>
-            Sign out of Lucid on every device, including this PC? You will need your password to sign back in.
+            {web
+              ? 'Sign out of Lucid on every device, including this device? You will need your password to sign back in.'
+              : 'Sign out of Lucid on every device, including this PC? You will need your password to sign back in.'}
           </p>
           <div>
             <button

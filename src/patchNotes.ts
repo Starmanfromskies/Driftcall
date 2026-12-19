@@ -14,6 +14,25 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.40',
+    date: '2026-12-19',
+    title: 'Redesigned Mobile Web Experience & Background Stream Continuity',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Fixed Lucid Web dropping voice/video calls and screen-share streams when backgrounding the app or locking the phone (disconnectOnPageLeave: false, direct native audio playback on iOS/mobile web without suspended Web Audio mixing, foreground AudioContext/video resume, automatic WebSocket & LiveKit reconnect, MediaSession lock-screen controls, Screen Wake Lock, and Picture-in-Picture / iOS fullscreen video support).',
+      },
+      {
+        kind: 'new',
+        text: "Redesigned every section of the mobile web & iPhone PWA interface while preserving Lucid Windows's signature dark glass theme and floating dock — including single-pane Call/Chat focus with a Stage/Chat switcher, slide-over channel and member drawers, a compact 2-tier floating dock, touch long-press context menus, bottom-sheet expression/settings/server drawers, and a single-column Profile editor with live Preview toggle.",
+      },
+      {
+        kind: 'improved',
+        text: 'Removed Windows-only titlebar buttons (-, □, ×) from web mode, prevented 100dvh / keyboard viewport overrides, defaulted mobile web noise suppression to System mode, and clamped popovers within mobile viewports.',
+      },
+    ],
+  },
+  {
     version: '1.0.39',
     date: '2026-12-19',
     title: 'Lucid Web App on lucidapp.ir/app & Subpath PWA Support',

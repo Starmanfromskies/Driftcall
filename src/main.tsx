@@ -46,6 +46,7 @@ import {
 import Workspace from './Workspace'
 import { Launch, useLaunchReady } from './Launch'
 const bridge = window.drift
+const isWebPlatform = isWeb || bridge?.platform === 'web'
 diagnostics.setUploader((report) => api('diagReport', report))
 function Art() {
   return (
@@ -222,7 +223,7 @@ function TitleUpdate() {
         <Download size={14} />
         {progress >= 0
           ? progress + '%'
-          : isWeb
+          : isWebPlatform
             ? 'Reload for ' + available.version
             : 'Install ' + available.version + ' & restart · ' + megabytes(available.size)}
       </button>
@@ -243,10 +244,10 @@ function TitleUpdate() {
             }}
           >
             <b id="update-confirm-title">
-              {isWeb ? 'Load' : 'Install'} {available.version} now?
+              {isWebPlatform ? 'Load' : 'Install'} {available.version} now?
             </b>
             <p id="update-confirm-text">
-              {(isWeb ? 'Lucid reloads this page' : 'Lucid restarts') +
+              {(isWebPlatform ? 'Lucid reloads this page' : 'Lucid restarts') +
                 (inCall ? ' to finish the update, which ends your current call.' : ' to finish the update.')}
             </p>
             <div>
@@ -261,7 +262,7 @@ function TitleUpdate() {
                   void installUpdate()
                 }}
               >
-                {isWeb
+                {isWebPlatform
                   ? inCall
                     ? 'End call and reload'
                     : 'Reload now'
@@ -424,7 +425,7 @@ export function App() {
         <RouteStatus />
         <TitleUpdate />
         {/* A browser tab keeps its own window controls. */}
-        {(isWeb ? [] : ['min', 'max', 'close']).map((a, i) => (
+        {(isWebPlatform ? [] : ['min', 'max', 'close']).map((a, i) => (
           <button
             key={a}
             title={['Minimize', 'Maximize', closeToTray ? 'Hide in system tray' : 'Close Lucid'][i]}
@@ -434,7 +435,7 @@ export function App() {
           </button>
         ))}
       </header>
-      {isWeb && <PwaInstallBanner />}
+      {isWebPlatform && <PwaInstallBanner />}
       {initFailed && (
         <div className="loading">
           Could not open Lucid.
