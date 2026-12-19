@@ -14,6 +14,25 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.42',
+    date: '2026-12-19',
+    title: 'iPhone Screen Sharing & Background Call Continuity',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Brought back the Share screen button in Lucid Web on iPhone and iPad, which opens the iOS broadcast sheet.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Calls in the installed iPhone web app now mark themselves as calls with the WebKit Audio Session API, so voice keeps running when you switch apps.',
+      },
+      {
+        kind: 'improved',
+        text: 'When you return to Lucid Web, a microphone or camera that iOS stopped restarts automatically. A call that dropped in the background rejoins and resumes the streams you were watching.',
+      },
+    ],
+  },
+  {
     version: '1.0.41',
     date: '2026-12-19',
     title: 'Hardware GPU Screen-Share Encoding & High-Bitrate Stability',

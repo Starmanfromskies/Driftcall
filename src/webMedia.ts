@@ -91,7 +91,9 @@ export function defaultNoiseModeForPlatform(env: WebPlatformEnv): 'system' | 'rn
 
 export function supportsScreenShare(env: WebPlatformEnv): boolean {
   if (env.platform !== 'web') return true
-  if (isIosEnv(env)) return false
+  // iOS shows its own broadcast sheet for the capture. Keep the button there even when
+  // detection fails; a refused capture reports its error after the tap.
+  if (isIosEnv(env)) return true
   if (typeof env.hasGetDisplayMedia === 'boolean') return env.hasGetDisplayMedia
   return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
 }
@@ -257,6 +259,37 @@ export function clearCallMediaSession(): void {
       session.setActionHandler(action, null)
     } catch {}
   }
+}
+
+type AudioSessionLike = { type?: string }
+
+// WebKit's Audio Session API. "play-and-record" marks the page as a call, so iOS keeps the
+// microphone and remote voices running while the installed web app is in the background.
+export function setCallAudioSession(active: boolean): void {
+  if (typeof navigator === 'undefined') return
+  const session = (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession
+  if (!session || typeof session.type !== 'string') return
+  try {
+    session.type = active ? 'play-and-record' : 'auto'
+  } catch {}
+}
+
+// Watched streams survive a rejoin with a fresh token, which remounts the voice view.
+const WATCH_MEMORY_MS = 15 * 60 * 1000
+let watchMemory: { key: string; ids: string[]; at: number } | null = null
+
+export function rememberWatchedStreams(key: string, ids: string[], now = Date.now()): void {
+  if (ids.length) watchMemory = { key, ids: [...ids], at: now }
+  else if (watchMemory?.key === key) watchMemory = null
+}
+
+export function restoreWatchedStreams(key: string, now = Date.now()): string[] {
+  if (!watchMemory || watchMemory.key !== key || now - watchMemory.at > WATCH_MEMORY_MS) return []
+  return [...watchMemory.ids]
+}
+
+export function forgetWatchedStreams(): void {
+  watchMemory = null
 }
 
 type WakeLockSentinelLike = {

@@ -119,8 +119,12 @@ import {
   clearCallMediaSession,
   currentWebEnv,
   enterVideoFullscreen,
+  forgetWatchedStreams,
   isVideoInPiP,
+  rememberWatchedStreams,
+  restoreWatchedStreams,
   roomOptionsForPlatform,
+  setCallAudioSession,
   shouldAutoReconnectOnForeground,
   supportsScreenShare,
   syncCallMediaSession,
@@ -1219,7 +1223,8 @@ export default memo(function Voice({
   const shareOptionsRef = useRef<StreamQuality | null>(null)
   const lastSmartTierRef = useRef<number>(audioBitrate)
   const lastSmartYieldRef = useRef<string>('none')
-  const [watchedStreams, setWatchedStreams] = useState<string[]>([])
+  const watchKey = url + '|' + channelName
+  const [watchedStreams, setWatchedStreams] = useState<string[]>(() => restoreWatchedStreams(watchKey))
   const [mutedStreams, setMutedStreams] = useState<string[]>([])
   const [pausedStreams, setPausedStreams] = useState<string[]>([])
   const [popoutId, setPopoutId] = useState<string | null>(null)
@@ -1227,6 +1232,9 @@ export default memo(function Voice({
   const [popoutPaletteToken, setPopoutPaletteToken] = useState(0)
   const watchedRef = useRef<string[]>(watchedStreams)
   watchedRef.current = watchedStreams
+  useEffect(() => {
+    rememberWatchedStreams(watchKey, watchedStreams)
+  }, [watchKey, watchedStreams])
   const popoutFocusRef = useRef<(() => void) | null>(null)
   const sanitizePrefs = useCallback(
     (p: Preferences): Preferences => {
@@ -1687,8 +1695,19 @@ export default memo(function Voice({
     // On web, keep disconnectOnPageLeave off so switching apps/tabs never drops the call.
     // On mobile web / iOS, webAudioMix stays false so WebKit background audio stays alive.
     const client = new Room(roomOpts)
+    if (env.platform === 'web') setCallAudioSession(true)
     const resumeAudio = () => {
       if (disposed || document.hidden) return
+      if (env.platform === 'web') {
+        setCallAudioSession(true)
+        // iOS can end the microphone or camera capture while the web app is in the background.
+        // Screen captures need a new tap, so only these two restart on their own.
+        for (const source of [Track.Source.Microphone, Track.Source.Camera]) {
+          const media = client.localParticipant.getTrackPublication(source)?.track as
+            LocalAudioTrack | LocalVideoTrack | undefined
+          if (media?.mediaStreamTrack?.readyState === 'ended') void media.restartTrack().catch(() => {})
+        }
+      }
       if (
         audioContext &&
         (audioContext.state === 'suspended' || (audioContext.state as string) === 'interrupted')
@@ -1706,11 +1725,12 @@ export default memo(function Voice({
     userLeftRef.current = false
     pendingMic.current = null
     micJob.current = Promise.resolve()
-    watchedRef.current = []
+    const resumedWatch = restoreWatchedStreams(url + '|' + channelName)
+    watchedRef.current = resumedWatch
     setRejoining(false)
     setPanel(null)
     setFocus(undefined)
-    setWatchedStreams([])
+    setWatchedStreams(resumedWatch)
     setMutedStreams([])
     setPausedStreams([])
     setPopoutId(null)
@@ -1883,6 +1903,7 @@ export default memo(function Voice({
       document.removeEventListener('visibilitychange', resumeAudio)
       window.removeEventListener('pageshow', resumeAudio)
       window.removeEventListener('focus', resumeAudio)
+      if (env.platform === 'web') setCallAudioSession(false)
       diagnostics.endCall()
       void diagnostics.maybeAutoUpload('auto-call-end', diagAllowedRef.current)
       void videoYieldRef.current?.restoreAll().catch(() => {})
@@ -2626,12 +2647,29 @@ export default memo(function Voice({
   onLeaveRef.current = onLeave
   const handleLeaveClick = useCallback(() => {
     userLeftRef.current = true
+    forgetWatchedStreams()
     onLeaveRef.current()
   }, [])
+  const foregroundAtRef = useRef(0)
   useEffect(() => {
     if (window.drift.platform !== 'web') return
+    // A suspended iOS web app often notices the lost call only seconds after it comes back.
+    if (
+      disconnected &&
+      !document.hidden &&
+      Date.now() - foregroundAtRef.current < 30000 &&
+      shouldAutoReconnectOnForeground({
+        platform: window.drift.platform,
+        disconnected,
+        rejoining: rejoiningRef.current,
+        userLeft: userLeftRef.current,
+      })
+    ) {
+      reconnectRef.current()
+    }
     const checkForeground = () => {
       if (document.hidden) return
+      foregroundAtRef.current = Date.now()
       if (
         shouldAutoReconnectOnForeground({
           platform: window.drift.platform,

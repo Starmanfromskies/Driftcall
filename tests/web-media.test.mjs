@@ -9,6 +9,9 @@ import {
   roomOptionsForPlatform,
   shouldAutoReconnectOnForeground,
   supportsScreenShare,
+  rememberWatchedStreams,
+  restoreWatchedStreams,
+  forgetWatchedStreams,
 } from '../src/webMedia.ts'
 
 const UA_IPHONE_SAFARI =
@@ -94,11 +97,15 @@ test('defaultNoiseModeForPlatform defaults mobile web and iOS to system suppress
   )
 })
 
-test('supportsScreenShare blocks iOS web and respects getDisplayMedia capability on other web browsers', () => {
+test('supportsScreenShare keeps iOS web and respects getDisplayMedia capability on other web browsers', () => {
   assert.equal(supportsScreenShare({ platform: 'win32', userAgent: UA_IPHONE_SAFARI }), true)
   assert.equal(
     supportsScreenShare({ platform: 'web', userAgent: UA_IPHONE_SAFARI, hasGetDisplayMedia: true }),
-    false,
+    true,
+  )
+  assert.equal(
+    supportsScreenShare({ platform: 'web', userAgent: UA_IPHONE_SAFARI, hasGetDisplayMedia: false }),
+    true,
   )
   assert.equal(
     supportsScreenShare({ platform: 'web', userAgent: UA_DESKTOP_WINDOWS, hasGetDisplayMedia: true }),
@@ -177,4 +184,17 @@ test('canUseVideoPiP and isVideoInPiP detect WebKit presentation mode fallback c
   }
   assert.equal(canUseVideoPiP(plainVideo), false)
   assert.equal(isVideoInPiP(plainVideo), false)
+})
+
+test('watched streams are restored only for the same call within the memory window', () => {
+  forgetWatchedStreams()
+  rememberWatchedStreams('a|General', ['7', '9'], 1000)
+  assert.deepEqual(restoreWatchedStreams('a|General', 2000), ['7', '9'])
+  assert.deepEqual(restoreWatchedStreams('a|Other', 2000), [])
+  assert.deepEqual(restoreWatchedStreams('a|General', 1000 + 16 * 60 * 1000), [])
+  rememberWatchedStreams('a|General', [], 3000)
+  assert.deepEqual(restoreWatchedStreams('a|General', 3000), [])
+  rememberWatchedStreams('a|General', ['7'], 4000)
+  forgetWatchedStreams()
+  assert.deepEqual(restoreWatchedStreams('a|General', 4000), [])
 })

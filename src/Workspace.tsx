@@ -52,7 +52,7 @@ import { useAppearance } from './Appearance'
 import { usePresence } from './presence'
 import { StatusLine, type StatusLineState } from './StatusLine'
 import { checkMobileWebNow, useLongPress, useMobileWeb } from './useMobileWeb'
-import { currentWebEnv, supportsScreenShare } from './webMedia'
+import { currentWebEnv, forgetWatchedStreams, supportsScreenShare } from './webMedia'
 import './dock.css'
 import core from '../desktop/host.json'
 import { api, ws } from './api'
@@ -934,6 +934,7 @@ export default function Workspace({ token, logout }: { token: string; logout: ()
     if (status.connected && !status.deafened) playCue('leave')
     setMenu(undefined)
     if (call?.channel.type === 'dm') ignore((ids) => [...ids, call.channel.id])
+    forgetWatchedStreams()
     joinSeq.current++
     changeCall(undefined)
     setSpeakers([])
