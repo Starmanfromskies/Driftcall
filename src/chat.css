@@ -937,7 +937,9 @@
   width: 100%;
   height: 100%;
 }
-.dc-art img {
+.dc-art img,
+.dc-art video {
+  display: block;
   object-fit: contain;
   width: 100%;
   height: 100%;

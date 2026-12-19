@@ -43,6 +43,7 @@ import { useMessageHistory, errorText, type Message } from './useMessageHistory'
 import { useLaunchReady } from './Launch'
 import { Avatar, DisplayName } from './Avatar'
 import { Expressions, Loop, type ExpressionKind } from './Expressions'
+import { isGifVideoName, isLikelyVideoGifBytes } from './gifMedia'
 import { saveLarge, sendLarge } from './transfers'
 import type { User } from './model'
 import { moods } from './expressions/catalog.json'
@@ -224,11 +225,11 @@ function EmojiPicker({
   )
 }
 
-function base64ToBlob(base64: string, mime: string) {
+function base64ToBytes(base64: string) {
   const raw = atob(base64)
   const bytes = new Uint8Array(raw.length)
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-  return new Blob([bytes], { type: mime })
+  return bytes
 }
 
 const Attachment = memo(function Attachment({
@@ -243,6 +244,7 @@ const Attachment = memo(function Attachment({
   const [percent, progress] = useState(0)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState('')
+  const [previewKind, setPreviewKind] = useState<'image' | 'video-gif' | null>(null)
   const [hidden, hide] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const previewUrl = useRef('')
@@ -250,40 +252,47 @@ const Attachment = memo(function Attachment({
   const loadRef = useRef<(show: boolean) => Promise<void>>(async () => {})
   const large = file.size > inlineLimit
   const image = /\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1].toLowerCase().replace(/^jpg$/, 'jpeg')
+  const videoExt = /\.(mp4|webm)$/i.exec(file.name)?.[1].toLowerCase()
+  const knownVideoGif = !large && !!videoExt && isGifVideoName(file.name)
+  const autoInspectMp4 = !large && videoExt === 'mp4' && !knownVideoGif
   const display =
     !large &&
-    image &&
-    (file.name.startsWith('sticker-')
-      ? 'sticker'
-      : file.name.startsWith('emoji-')
-        ? 'emoji'
-        : image === 'gif'
-          ? 'gif'
-          : null)
+    (image
+      ? file.name.startsWith('sticker-')
+        ? 'sticker'
+        : file.name.startsWith('emoji-')
+          ? 'emoji'
+          : image === 'gif'
+            ? 'gif'
+            : null
+      : knownVideoGif || previewKind === 'video-gif'
+        ? 'gif'
+        : null)
   const clearPreview = useCallback(() => {
     if (previewUrl.current) {
       URL.revokeObjectURL(previewUrl.current)
       previewUrl.current = ''
     }
     setPreview('')
+    setPreviewKind(null)
   }, [])
   useEffect(() => clearPreview, [clearPreview])
   // Only request animations near the viewport. The fixed slot prevents scroll jumps.
   useEffect(() => {
-    if (!display || hidden || preview || error || busy || !ref.current) return
+    if ((!display && !autoInspectMp4) || hidden || preview || error || busy || !ref.current) return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           observer.disconnect()
-          void load(true)
+          void load(true, autoInspectMp4)
         }
       },
       { rootMargin: '160px' },
     )
     observer.observe(ref.current)
     return () => observer.disconnect()
-  }, [display, hidden, preview, error, busy])
-  async function load(show: boolean) {
+  }, [display, autoInspectMp4, hidden, preview, error, busy])
+  async function load(show: boolean, silentOnly = false) {
     if (busy) return
     if (show && preview) {
       clearPreview()
@@ -300,14 +309,30 @@ const Attachment = memo(function Attachment({
       }
       const { data } = await api<{ data: string }>('file', { messageId: message.id })
       if (show) {
-        hide(false)
-        if (previewUrl.current) URL.revokeObjectURL(previewUrl.current)
-        const url = URL.createObjectURL(base64ToBlob(data, 'image/' + image))
-        previewUrl.current = url
-        setPreview(url)
+        const bytes = base64ToBytes(data)
+        if (videoExt) {
+          if (silentOnly && !isLikelyVideoGifBytes(file.name, bytes)) {
+            hide(true)
+            return
+          }
+          hide(false)
+          if (previewUrl.current) URL.revokeObjectURL(previewUrl.current)
+          const url = URL.createObjectURL(new Blob([bytes], { type: 'video/' + videoExt }))
+          previewUrl.current = url
+          setPreviewKind('video-gif')
+          setPreview(url)
+        } else {
+          hide(false)
+          if (previewUrl.current) URL.revokeObjectURL(previewUrl.current)
+          const url = URL.createObjectURL(new Blob([bytes], { type: 'image/' + image }))
+          previewUrl.current = url
+          setPreviewKind('image')
+          setPreview(url)
+        }
       } else await window.drift.save(file.name, data)
     } catch (e) {
-      setError(errorText(e))
+      if (!silentOnly) setError(errorText(e))
+      else hide(true)
     } finally {
       setBusy(false)
     }
@@ -327,9 +352,9 @@ const Attachment = memo(function Attachment({
           {file.name}
           <small>{busy && large ? 'Saving ' + percent + '%' : fileSize(file.size)}</small>
         </span>
-        {!large && image && (
+        {!large && (image || knownVideoGif || previewKind === 'video-gif') && (
           <Icon
-            label={preview ? 'Hide image' : 'Preview image'}
+            label={preview ? 'Hide preview' : 'Preview media'}
             active={!!preview}
             disabled={busy}
             onClick={() => load(true)}
@@ -341,19 +366,35 @@ const Attachment = memo(function Attachment({
           <Download />
         </Icon>
       </div>
-      {preview && (
-        <img
-          className="dc-preview"
-          src={preview}
-          alt={file.name}
-          decoding="async"
-          loading="lazy"
-          onError={() => {
-            clearPreview()
-            setError('Could not preview this file.')
-          }}
-        />
-      )}
+      {preview &&
+        (previewKind === 'video-gif' ? (
+          <video
+            className="dc-preview"
+            src={preview}
+            aria-label={file.name}
+            autoPlay
+            loop
+            muted
+            playsInline
+            disablePictureInPicture
+            onError={() => {
+              clearPreview()
+              setError('Could not preview this GIF.')
+            }}
+          />
+        ) : (
+          <img
+            className="dc-preview"
+            src={preview}
+            alt={file.name}
+            decoding="async"
+            loading="lazy"
+            onError={() => {
+              clearPreview()
+              setError('Could not preview this file.')
+            }}
+          />
+        ))}
       {error && (
         <div role="alert" className="dc-error">
           {error}

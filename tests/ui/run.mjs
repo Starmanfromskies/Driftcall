@@ -853,9 +853,26 @@ try {
   await page.locator('[aria-label="Unmute Entrance sounds"]').click()
   await button('Close settings').click()
 
-  // Verify right-click context menus in chat and on messages
+  // Verify right-click context menus in chat and on messages (including LTR left-aligned items)
   await $('.dc-row').first().click({ button: 'right' })
   await page.locator('.chat-menu[aria-label="Message options"]').waitFor()
+  const menuAlign = await page.locator('.chat-menu button.chat-menu-item').first().evaluate((el) => {
+    const cs = getComputedStyle(el)
+    const btnRect = el.getBoundingClientRect()
+    const iconRect = el.querySelector('svg')?.getBoundingClientRect()
+    return {
+      justifyContent: cs.justifyContent,
+      direction: cs.direction,
+      textAlign: cs.textAlign,
+      iconOffset: iconRect ? Math.round(iconRect.left - btnRect.left) : -1,
+    }
+  })
+  assert.notEqual(menuAlign.justifyContent, 'center', 'Chat menu items must not be centered')
+  assert.ok(
+    menuAlign.iconOffset >= 6 && menuAlign.iconOffset <= 18,
+    `Expected left-aligned icon near left edge, got offset ${menuAlign.iconOffset}px`,
+  )
+  assert.equal(menuAlign.direction, 'ltr', 'Chat menu must be LTR')
   await page.locator('.chat-menu').getByRole('menuitem', { name: 'Copy message text' }).click()
   assert.equal(await page.evaluate(() => window.__harness.copied), 'Who is up for a match tonight?')
   await $('.dc-row').first().click({ button: 'right' })

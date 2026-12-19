@@ -251,6 +251,7 @@ async function start() {
           height: 640,
           minWidth: 420,
           minHeight: 260,
+          frame: false,
           autoHideMenuBar: true,
           resizable: true,
           backgroundColor: '#090a0d',
@@ -291,6 +292,16 @@ async function start() {
     screen,
     ipcMain,
     iconPath: path.join(__dirname, 'icon.png'),
+    onHostPacket(packet) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send('stream-overlay:packet', packet)
+      }
+    },
+    onHostControl(action) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send('stream-overlay:control', action)
+      }
+    },
   })
   let lastSharedDisplayId = ''
   win.on('focus', () => notifications.clearAll())
@@ -634,6 +645,10 @@ async function start() {
     const displayId = (opts && typeof opts.displayId === 'string' && opts.displayId) || lastSharedDisplayId
     streamOverlay.start({ displayId, enabled: opts?.enabled !== false })
   })
+  on('stream-overlay:annotate', (opts) => {
+    const displayId = (opts && typeof opts.displayId === 'string' && opts.displayId) || lastSharedDisplayId
+    streamOverlay.setAnnotate({ ...(opts && typeof opts === 'object' ? opts : {}), displayId })
+  })
   on('stream-overlay:sync', (payload) => {
     streamOverlay.sync(payload)
   })
@@ -678,6 +693,14 @@ async function start() {
     if (what === 'min') win.minimize()
     if (what === 'max') win.isMaximized() ? win.unmaximize() : win.maximize()
     if (what === 'close') win.close()
+  })
+  on('popout-chrome', (what) => {
+    for (const child of popouts) {
+      if (child.isDestroyed()) continue
+      if (what === 'min') child.minimize()
+      else if (what === 'max') child.isMaximized() ? child.unmaximize() : child.maximize()
+      else if (what === 'close') child.close()
+    }
   })
   on('notify', (payload, body) => {
     const force = !!(payload && typeof payload === 'object' && payload.forceDesktop)

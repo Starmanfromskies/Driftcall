@@ -8,7 +8,7 @@ const MAX_ID_CHARS = 96
 const DEFAULT_TTL_MS = 3000
 const MIN_TTL_MS = 250
 const MAX_TTL_MS = 120_000
-const DEFAULT_WIDTH = 2.2
+const DEFAULT_WIDTH = 2
 const DEFAULT_COLOR = '#b5f369'
 
 const VALID_KINDS = new Set(['stroke', 'shape', 'text'])
@@ -70,6 +70,15 @@ function normalizeStrokeTool(tool) {
   if (typeof tool !== 'string') return 'pen'
   const lower = tool.trim().toLowerCase()
   return VALID_STROKE_TOOLS.has(lower) ? lower : 'pen'
+}
+
+function normalizeAnyTool(tool) {
+  if (typeof tool !== 'string') return 'pen'
+  const lower = tool.trim().toLowerCase()
+  if (lower === 'text' || lower === 'eraser') return lower
+  if (VALID_STROKE_TOOLS.has(lower)) return lower
+  if (VALID_SHAPE_TOOLS.has(lower)) return lower
+  return 'pen'
 }
 
 function sanitizePoints(rawPoints) {
@@ -214,6 +223,41 @@ function sanitizeOverlayPayload(raw) {
   return { items, now }
 }
 
+function sanitizeAnnotateConfig(raw, prev) {
+  const base = prev || {
+    enabled: false,
+    hostId: '',
+    selfName: 'You',
+    tool: 'pen',
+    color: DEFAULT_COLOR,
+    width: DEFAULT_WIDTH,
+    textStyle: 'pill',
+    textSize: 'md',
+    fadeSeconds: 3,
+    canUndo: false,
+  }
+  if (!raw || typeof raw !== 'object') return { ...base, enabled: false }
+  const enabled = Boolean(raw.enabled)
+  const fadeRaw = finiteNumber(raw.fadeSeconds)
+  const fadeSeconds =
+    fadeRaw === null ? base.fadeSeconds : fadeRaw <= 0 ? 0 : Math.min(60, Math.round(fadeRaw * 10) / 10)
+  const rawW = finiteNumber(raw.width)
+  const rawStyle = typeof raw.textStyle === 'string' ? raw.textStyle.trim().toLowerCase() : base.textStyle
+  const rawSize = typeof raw.textSize === 'string' ? raw.textSize.trim().toLowerCase() : base.textSize
+  return {
+    enabled,
+    hostId: typeof raw.hostId === 'string' ? clipText(raw.hostId, 128) : base.hostId,
+    selfName: typeof raw.selfName === 'string' ? clipText(raw.selfName, MAX_AUTHOR_CHARS) || 'You' : base.selfName,
+    tool: raw.tool !== undefined ? normalizeAnyTool(raw.tool) : base.tool,
+    color: raw.color !== undefined ? sanitizeColor(raw.color) : base.color,
+    width: rawW !== null ? clamp(rawW, 1, 5) : base.width,
+    textStyle: VALID_TEXT_STYLES.has(rawStyle) ? rawStyle : 'pill',
+    textSize: VALID_TEXT_SIZES.has(rawSize) ? rawSize : 'md',
+    fadeSeconds,
+    canUndo: typeof raw.canUndo === 'boolean' ? raw.canUndo : base.canUndo,
+  }
+}
+
 function resolveDisplayBounds(screen, displayId) {
   const targetId = displayId !== undefined && displayId !== null ? String(displayId).trim() : ''
   let matched = null
@@ -241,7 +285,7 @@ function boundsEqual(a, b) {
   return !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
-function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
+function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath, onHostPacket, onHostControl }) {
   let overlay = null
   let ready = false
   let disposed = false
@@ -249,6 +293,9 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
   let displayId = ''
   let lastBounds = null
   let lastPayload = { items: [], now: Date.now() }
+  let annotateState = sanitizeAnnotateConfig({ enabled: false })
+  let lastSentAnnotateEnabled = false
+  let mouseMode = 'ignore'
   let hideTimer = null
 
   const clearHideTimer = () => {
@@ -260,7 +307,7 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
 
   const scheduleAutoHide = (payload) => {
     clearHideTimer()
-    if (!payload.items.length) return
+    if (annotateState.enabled || !payload.items.length) return
     let maxExpireAt = 0
     for (const item of payload.items) {
       if (item.ttlMs === 0 || typeof item.finishedAt !== 'number' || item.finishedAt <= 0) return
@@ -271,7 +318,7 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     if (delay <= 0) return
     hideTimer = setTimeout(() => {
       hideTimer = null
-      if (disposed) return
+      if (disposed || annotateState.enabled) return
       lastPayload = { items: [], now: Date.now() }
       if (overlay && !overlay.isDestroyed()) {
         if (ready && !overlay.webContents.isDestroyed()) {
@@ -290,6 +337,21 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     lastBounds = next
     try {
       overlay.setBounds(next, false)
+    } catch {}
+  }
+
+  const applyMouseIgnore = (ignore) => {
+    const nextMode = ignore ? (annotateState.enabled ? 'forward' : 'ignore') : 'capture'
+    if (!overlay || overlay.isDestroyed()) {
+      mouseMode = nextMode
+      return
+    }
+    if (mouseMode === nextMode) return
+    mouseMode = nextMode
+    try {
+      if (nextMode === 'ignore') overlay.setIgnoreMouseEvents(true)
+      else if (nextMode === 'forward') overlay.setIgnoreMouseEvents(true, { forward: true })
+      else overlay.setIgnoreMouseEvents(false)
     } catch {}
   }
 
@@ -336,6 +398,7 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     try {
       overlay.setIgnoreMouseEvents(true)
     } catch {}
+    mouseMode = 'ignore'
     try {
       overlay.setAlwaysOnTop(true, 'screen-saver')
     } catch {}
@@ -374,10 +437,22 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
 
   const pushToOverlay = () => {
     if (disposed) return
-    if (!active || !lastPayload.items.length) {
+    const wantVisible = annotateState.enabled || (active && lastPayload.items.length > 0)
+    if (!wantVisible) {
       clearHideTimer()
       if (overlay && !overlay.isDestroyed()) {
+        if (mouseMode !== 'ignore') {
+          try {
+            overlay.setIgnoreMouseEvents(true)
+            overlay.setFocusable?.(false)
+          } catch {}
+          mouseMode = 'ignore'
+        }
         if (ready && !overlay.webContents.isDestroyed()) {
+          if (lastSentAnnotateEnabled) {
+            lastSentAnnotateEnabled = false
+            overlay.webContents.send('stream-overlay:annotate', annotateState)
+          }
           overlay.webContents.send('stream-overlay:sync', { items: [], now: lastPayload.now })
         }
         overlay.hide()
@@ -388,9 +463,29 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     if (!overlay || overlay.isDestroyed()) return
     if (ready && !overlay.webContents.isDestroyed()) {
       applyBounds(false)
-      overlay.webContents.send('stream-overlay:sync', lastPayload)
-      if (!overlay.isVisible()) overlay.showInactive()
-      scheduleAutoHide(lastPayload)
+      if (annotateState.enabled) {
+        clearHideTimer()
+        try {
+          overlay.setFocusable?.(true)
+          overlay.setAlwaysOnTop(true, 'screen-saver')
+        } catch {}
+        lastSentAnnotateEnabled = true
+        overlay.webContents.send('stream-overlay:annotate', annotateState)
+        overlay.webContents.send('stream-overlay:sync', lastPayload)
+        if (!overlay.isVisible()) overlay.showInactive()
+      } else {
+        if (lastSentAnnotateEnabled) {
+          lastSentAnnotateEnabled = false
+          try {
+            overlay.setFocusable?.(false)
+          } catch {}
+          applyMouseIgnore(true)
+          overlay.webContents.send('stream-overlay:annotate', annotateState)
+        }
+        overlay.webContents.send('stream-overlay:sync', lastPayload)
+        if (!overlay.isVisible()) overlay.showInactive()
+        scheduleAutoHide(lastPayload)
+      }
     }
   }
 
@@ -405,10 +500,39 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
   const onReady = (event) => {
     if (!isOverlayFrame(event)) return
     ready = true
+    if (annotateState.enabled) applyMouseIgnore(false)
     pushToOverlay()
   }
 
+  const onPacket = (event, packet) => {
+    if (!isOverlayFrame(event) || !annotateState.enabled) return
+    if (!packet || typeof packet !== 'object') return
+    onHostPacket?.(packet)
+  }
+
+  const onControl = (event, action) => {
+    if (!isOverlayFrame(event) || !annotateState.enabled) return
+    if (!action || typeof action !== 'object') return
+    if (action.type === 'close') {
+      annotateState = sanitizeAnnotateConfig({ ...annotateState, enabled: false }, annotateState)
+      pushToOverlay()
+    }
+    onHostControl?.(action)
+  }
+
+  const onMouseIgnore = (event, ignore) => {
+    if (!isOverlayFrame(event)) return
+    if (!annotateState.enabled) {
+      applyMouseIgnore(true)
+      return
+    }
+    applyMouseIgnore(Boolean(ignore))
+  }
+
   ipcMain.on('stream-overlay:ready', onReady)
+  ipcMain.on('stream-overlay:packet', onPacket)
+  ipcMain.on('stream-overlay:control', onControl)
+  ipcMain.on('stream-overlay:mouse-ignore', onMouseIgnore)
   screen.on('display-metrics-changed', onDisplayChange)
   screen.on('display-removed', onDisplayChange)
 
@@ -417,7 +541,12 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     const opts = options && typeof options === 'object' ? options : {}
     const enabled = opts.enabled !== false
     if (!enabled) {
-      stop()
+      active = false
+      if (!annotateState.enabled) {
+        stop()
+      } else {
+        pushToOverlay()
+      }
       return
     }
     const nextDisplayId =
@@ -426,14 +555,31 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     active = true
     if (overlay && !overlay.isDestroyed()) {
       applyBounds(false)
-      if (lastPayload.items.length > 0) pushToOverlay()
+      if (lastPayload.items.length > 0 || annotateState.enabled) pushToOverlay()
     }
+  }
+
+  function setAnnotate(options = {}) {
+    if (disposed) return
+    const opts = options && typeof options === 'object' ? options : {}
+    const wasEnabled = annotateState.enabled
+    if (opts.displayId !== undefined && opts.displayId !== null && String(opts.displayId).trim()) {
+      displayId = String(opts.displayId).trim()
+    }
+    annotateState = sanitizeAnnotateConfig(opts, annotateState)
+    if (annotateState.enabled && !wasEnabled) {
+      ensureWindow()
+      applyMouseIgnore(false)
+    } else if (!annotateState.enabled && wasEnabled) {
+      applyMouseIgnore(true)
+    }
+    pushToOverlay()
   }
 
   function sync(payload) {
     if (disposed) return
     const sanitized = sanitizeOverlayPayload(payload)
-    if (!active || sanitized.items.length === 0) {
+    if ((!active && !annotateState.enabled) || sanitized.items.length === 0) {
       lastPayload = { items: [], now: sanitized.now }
       pushToOverlay()
       return
@@ -445,9 +591,21 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
   function stop() {
     clearHideTimer()
     active = false
+    annotateState = sanitizeAnnotateConfig({ ...annotateState, enabled: false }, annotateState)
     lastPayload = { items: [], now: Date.now() }
     if (overlay && !overlay.isDestroyed()) {
+      if (mouseMode !== 'ignore') {
+        try {
+          overlay.setIgnoreMouseEvents(true)
+          overlay.setFocusable?.(false)
+        } catch {}
+        mouseMode = 'ignore'
+      }
       if (ready && !overlay.webContents.isDestroyed()) {
+        if (lastSentAnnotateEnabled) {
+          lastSentAnnotateEnabled = false
+          overlay.webContents.send('stream-overlay:annotate', annotateState)
+        }
         overlay.webContents.send('stream-overlay:sync', lastPayload)
       }
       overlay.hide()
@@ -459,8 +617,12 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     disposed = true
     clearHideTimer()
     active = false
+    annotateState = sanitizeAnnotateConfig({ enabled: false })
     lastPayload = { items: [], now: Date.now() }
     ipcMain.off('stream-overlay:ready', onReady)
+    ipcMain.off('stream-overlay:packet', onPacket)
+    ipcMain.off('stream-overlay:control', onControl)
+    ipcMain.off('stream-overlay:mouse-ignore', onMouseIgnore)
     screen.off('display-metrics-changed', onDisplayChange)
     screen.off('display-removed', onDisplayChange)
     if (overlay && !overlay.isDestroyed()) {
@@ -471,7 +633,7 @@ function createStreamOverlay({ BrowserWindow, screen, ipcMain, iconPath }) {
     lastBounds = null
   }
 
-  return { start, sync, stop, destroy }
+  return { start, setAnnotate, sync, stop, destroy }
 }
 
 module.exports = {
@@ -482,5 +644,6 @@ module.exports = {
   DEFAULT_TTL_MS,
   resolveDisplayBounds,
   sanitizeOverlayPayload,
+  sanitizeAnnotateConfig,
   createStreamOverlay,
 }

@@ -412,37 +412,79 @@
     0 0 0 3.5px var(--aud-swatch, #b5f369);
 }
 
-/* Stroke thickness buttons */
-.aud-palette button.aud-width-btn {
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border-radius: 8px;
+/* Stroke thickness slider (0..100, no number shown) */
+.aud-width-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px;
 }
 
-.aud-palette button.aud-width-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.aud-width-dot {
+.aud-width-end {
   border-radius: 50%;
-  background: #a4a6b0;
-  transition:
-    background 0.14s ease,
-    transform 0.14s ease;
+  background: #8f93a2;
+  flex-shrink: 0;
 }
 
-.aud-palette button.aud-width-btn:hover .aud-width-dot {
-  background: #f2f3f6;
+.aud-width-end-sm {
+  width: 4px;
+  height: 4px;
 }
 
-.aud-palette button.aud-width-btn.is-active {
-  background: rgba(181, 243, 105, 0.16);
-  border-color: rgba(181, 243, 105, 0.38);
+.aud-width-end-lg {
+  width: 10px;
+  height: 10px;
 }
 
-.aud-palette button.aud-width-btn.is-active .aud-width-dot {
-  background: var(--vc-lime, #b5f369);
+.aud-width-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 82px;
+  height: 4px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--vc-lime, #b5f369) 0%,
+    var(--vc-lime, #b5f369) var(--aud-slider-pct, 25%),
+    rgba(255, 255, 255, 0.16) var(--aud-slider-pct, 25%),
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  cursor: pointer;
+  outline: none;
+}
+
+.aud-width-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #f5f7fb;
+  border: 2px solid var(--vc-lime, #b5f369);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.aud-width-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.14);
+}
+
+.aud-width-slider:focus-visible {
+  outline: 2px solid var(--vc-lime, #b5f369);
+  outline-offset: 4px;
+}
+
+.aud-width-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #f5f7fb;
+  border: 2px solid var(--vc-lime, #b5f369);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
 }
 
 /* Action buttons (Undo, Clear, Close) */

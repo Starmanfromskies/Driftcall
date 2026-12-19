@@ -25,9 +25,10 @@ import {
   ANIMATED_TEXTURES,
   AUDIENCE_COLORS,
   AUDIENCE_FADE_PRESETS,
-  AUDIENCE_WIDTHS,
+  audienceWidthToSlider,
   isBrushTool,
   isShapeTool,
+  sliderToAudienceWidth,
   type AudiencePermissions,
   type AudienceTool,
   type BrushTool,
@@ -99,8 +100,6 @@ const SHAPE_ITEMS: readonly ShapeMeta[] = [
   { id: 'line', label: 'Line', icon: Minus },
 ]
 
-const WIDTH_LABELS = ['Thin', 'Med', 'Bold', 'Thick'] as const
-
 const COLOR_NAMES: Record<string, string> = {
   '#b5f369': 'Lucid Lime',
   '#ff4d6d': 'Crimson',
@@ -135,8 +134,9 @@ export function AudiencePalette({
   onClose,
   className,
 }: AudiencePaletteProps) {
-  const lastBrushRef = useRef<BrushTool>(isBrushTool(tool) ? tool : 'neon')
+  const lastBrushRef = useRef<BrushTool>(isBrushTool(tool) ? tool : 'pen')
   const lastShapeRef = useRef<ShapeTool>(isShapeTool(tool) ? tool : 'arrow')
+  const thicknessSlider = audienceWidthToSlider(width)
 
   if (isBrushTool(tool)) lastBrushRef.current = tool
   if (isShapeTool(tool)) lastShapeRef.current = tool
@@ -383,26 +383,22 @@ export function AudiencePalette({
 
         <span className="aud-sep" aria-hidden="true" />
 
-        {/* Stroke thickness dots */}
-        <div className="aud-widths" role="group" aria-label="Stroke thickness">
-          {AUDIENCE_WIDTHS.map((w, idx) => {
-            const selected = Math.abs(width - w) < 0.35
-            const label = WIDTH_LABELS[idx] ?? `Size ${idx + 1}`
-            const dotPx = 4 + idx * 2.2
-            return (
-              <button
-                key={w}
-                type="button"
-                className={`aud-width-btn${selected ? ' is-active' : ''}`}
-                aria-label={`${label} stroke`}
-                aria-pressed={selected}
-                title={`${label} stroke`}
-                onClick={() => onWidthChange(w)}
-              >
-                <span className="aud-width-dot" style={{ width: `${dotPx}px`, height: `${dotPx}px` }} />
-              </button>
-            )
-          })}
+        {/* Stroke thickness slider (0..100, no numeric label) */}
+        <div className="aud-width-slider-wrap" role="group" aria-label="Stroke thickness">
+          <span className="aud-width-end aud-width-end-sm" aria-hidden="true" />
+          <input
+            type="range"
+            className="aud-width-slider"
+            min={0}
+            max={100}
+            step={1}
+            value={thicknessSlider}
+            aria-label="Stroke thickness"
+            title="Stroke thickness"
+            style={{ '--aud-slider-pct': `${thicknessSlider}%` } as React.CSSProperties}
+            onChange={(e) => onWidthChange(sliderToAudienceWidth(Number(e.currentTarget.value)))}
+          />
+          <span className="aud-width-end aud-width-end-lg" aria-hidden="true" />
         </div>
 
         <span className="aud-sep" aria-hidden="true" />
@@ -610,7 +606,15 @@ export function HostAudiencePopover({
           onClick={onOpenPalette}
         >
           <Brush aria-hidden="true" />
-          <span>{paletteOpen ? 'Drawing active' : 'Annotate stream'}</span>
+          <span>
+            {paletteOpen
+              ? showOverlayOption
+                ? 'Stop annotating'
+                : 'Drawing active'
+              : showOverlayOption
+                ? 'Annotate on screen'
+                : 'Annotate stream'}
+          </span>
         </button>
 
         <button

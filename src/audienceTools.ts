@@ -48,6 +48,19 @@ export const AUDIENCE_COLORS: readonly string[] = [
 ] as const
 
 export const AUDIENCE_WIDTHS: readonly number[] = [1.2, 2.2, 3.4, 4.8] as const
+export const AUDIENCE_WIDTH_MIN = 1
+export const AUDIENCE_WIDTH_MAX = 5
+export const AUDIENCE_DEFAULT_WIDTH = 2
+
+export function sliderToAudienceWidth(slider: number): number {
+  const clamped = Number.isFinite(slider) ? Math.max(0, Math.min(100, slider)) : 25
+  return Math.round((AUDIENCE_WIDTH_MIN + (clamped / 100) * (AUDIENCE_WIDTH_MAX - AUDIENCE_WIDTH_MIN)) * 100) / 100
+}
+
+export function audienceWidthToSlider(width: number): number {
+  const clamped = Number.isFinite(width) ? Math.max(AUDIENCE_WIDTH_MIN, Math.min(AUDIENCE_WIDTH_MAX, width)) : AUDIENCE_DEFAULT_WIDTH
+  return Math.round(((clamped - AUDIENCE_WIDTH_MIN) / (AUDIENCE_WIDTH_MAX - AUDIENCE_WIDTH_MIN)) * 100)
+}
 
 export const AUDIENCE_FADE_PRESETS: readonly number[] = [3, 6, 10, 0] as const
 
@@ -1266,7 +1279,7 @@ function renderStrokeItem(
   const rawPts = item.points
   if (!rawPts || rawPts.length === 0) return [0, 0]
   const pts: Array<[number, number]> = rawPts.map(([nx, ny]) => [nx * width, ny * height])
-  const pxW = Math.max(1.8, item.width * 2.7 * scale)
+  const pxW = Math.max(1.2, (1.1 + (item.width - 1) * 3.0) * scale)
   const tip = pts[pts.length - 1]
 
   ctx.save()
@@ -1275,14 +1288,10 @@ function renderStrokeItem(
 
   switch (item.tool) {
     case 'pen': {
-      // Dark subtle backing edge so bright lime/white ink remains sharp over bright games.
+      // Clean solid pen line with no glow or neon effect.
       traceSmoothPoints(ctx, pts)
-      ctx.globalAlpha = alpha * 0.34
-      ctx.strokeStyle = '#090a0d'
-      ctx.lineWidth = pxW + 2.4 * scale
-      ctx.stroke()
-
-      traceSmoothPoints(ctx, pts)
+      ctx.shadowColor = 'transparent'
+      ctx.shadowBlur = 0
       ctx.globalAlpha = alpha
       ctx.strokeStyle = item.color
       ctx.lineWidth = pxW
@@ -1556,25 +1565,20 @@ function renderShapeItem(
   const y1 = item.y1 * height
   const x2 = item.x2 * width
   const y2 = item.y2 * height
-  const pxW = Math.max(2, item.width * 2.7 * scale)
+  const pxW = Math.max(1.4, (1.1 + (item.width - 1) * 3.0) * scale)
 
   ctx.save()
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
+  ctx.shadowColor = 'transparent'
+  ctx.shadowBlur = 0
 
   switch (item.tool) {
     case 'line': {
       ctx.beginPath()
       ctx.moveTo(x1, y1)
       ctx.lineTo(x2, y2)
-      ctx.strokeStyle = '#090a0d'
-      ctx.lineWidth = pxW + 2.4 * scale
-      ctx.globalAlpha = alpha * 0.34
-      ctx.stroke()
-
       ctx.strokeStyle = item.color
-      ctx.shadowColor = item.color
-      ctx.shadowBlur = 6 * scale
       ctx.lineWidth = pxW
       ctx.globalAlpha = alpha
       ctx.stroke()
@@ -1591,19 +1595,10 @@ function renderShapeItem(
       const shaftEndX = len > headLen * 0.7 ? x2 - Math.cos(angle) * headLen * 0.65 : x1
       const shaftEndY = len > headLen * 0.7 ? y2 - Math.sin(angle) * headLen * 0.65 : y1
 
-      // Dark backing halo for shaft
       ctx.beginPath()
       ctx.moveTo(x1, y1)
       ctx.lineTo(shaftEndX, shaftEndY)
-      ctx.strokeStyle = '#090a0d'
-      ctx.lineWidth = pxW + 2.4 * scale
-      ctx.globalAlpha = alpha * 0.35
-      ctx.stroke()
-
-      // Main vivid shaft
       ctx.strokeStyle = item.color
-      ctx.shadowColor = item.color
-      ctx.shadowBlur = 8 * scale
       ctx.lineWidth = pxW
       ctx.globalAlpha = alpha
       ctx.stroke()
@@ -1638,17 +1633,10 @@ function renderShapeItem(
 
       drawRoundedRectPath(ctx, rx, ry, rw, rh, corner)
       ctx.fillStyle = item.color
-      ctx.globalAlpha = alpha * 0.12
+      ctx.globalAlpha = alpha * 0.1
       ctx.fill()
 
-      ctx.strokeStyle = '#090a0d'
-      ctx.lineWidth = pxW + 2.2 * scale
-      ctx.globalAlpha = alpha * 0.32
-      ctx.stroke()
-
       ctx.strokeStyle = item.color
-      ctx.shadowColor = item.color
-      ctx.shadowBlur = 7 * scale
       ctx.lineWidth = pxW
       ctx.globalAlpha = alpha
       ctx.stroke()
@@ -1668,17 +1656,10 @@ function renderShapeItem(
         ctx.arc(cx, cy, (rx + ry) / 2, 0, Math.PI * 2)
       }
       ctx.fillStyle = item.color
-      ctx.globalAlpha = alpha * 0.1
+      ctx.globalAlpha = alpha * 0.08
       ctx.fill()
 
-      ctx.strokeStyle = '#090a0d'
-      ctx.lineWidth = pxW + 2.2 * scale
-      ctx.globalAlpha = alpha * 0.32
-      ctx.stroke()
-
       ctx.strokeStyle = item.color
-      ctx.shadowColor = item.color
-      ctx.shadowBlur = 7 * scale
       ctx.lineWidth = pxW
       ctx.globalAlpha = alpha
       ctx.stroke()

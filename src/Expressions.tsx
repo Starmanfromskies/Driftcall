@@ -5,6 +5,7 @@ import sheet from './expressions/stickers.webp'
 import { Tenor } from './Tenor'
 import { FeatureNotice, useFeature } from './FeatureGate'
 import { featureMessage } from '../server/features.mjs'
+import { INLINE_GIF_LIMIT, inferMediaMime, isVideoGifMedia } from './gifMedia'
 
 export type ExpressionKind = 'GIFs' | 'Stickers' | 'Animated emoji'
 type Item = {
@@ -46,10 +47,14 @@ const builtin: Item[] = [
 export function Loop({ id, name, file }: { id: string; name: string; file?: File }) {
   const [url, setUrl] = useState('')
   const [failed, fail] = useState(false)
+  const isVideo = Boolean(file && isVideoGifMedia(file.name, file.type))
   useEffect(() => {
     let active = true
+    fail(false)
     if (file) {
-      const u = URL.createObjectURL(file)
+      const mime = inferMediaMime(file.name, file.type)
+      const blob = mime && file.type !== mime ? new Blob([file], { type: mime }) : file
+      const u = URL.createObjectURL(blob)
       setUrl(u)
       return () => URL.revokeObjectURL(u)
     }
@@ -68,14 +73,58 @@ export function Loop({ id, name, file }: { id: string; name: string; file?: File
   return failed ? (
     <span>{name}</span>
   ) : url ? (
-    <img src={url} alt={name} loading="lazy" onError={() => fail(true)} />
+    isVideo ? (
+      <video
+        src={url}
+        aria-label={name}
+        autoPlay
+        loop
+        muted
+        playsInline
+        disablePictureInPicture
+        onError={() => fail(true)}
+      />
+    ) : (
+      <img src={url} alt={name} loading="lazy" onError={() => fail(true)} />
+    )
   ) : null
+}
+
+function validateVideoGif(blob: Blob): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob)
+    const video = document.createElement('video')
+    video.muted = true
+    video.playsInline = true
+    video.preload = 'metadata'
+    const done = (err?: Error) => {
+      video.removeAttribute('src')
+      video.load()
+      URL.revokeObjectURL(url)
+      if (err) reject(err)
+      else resolve()
+    }
+    const timer = window.setTimeout(() => done(Error('Could not read this GIF file.')), 8000)
+    video.onloadedmetadata = () => {
+      window.clearTimeout(timer)
+      if (video.videoWidth > 0 && video.videoHeight > 0) done()
+      else done(Error('Choose a valid GIF file.'))
+    }
+    video.onerror = () => {
+      window.clearTimeout(timer)
+      done(Error('Choose a valid GIF, WebP, MP4 or WebM animation.'))
+    }
+    video.src = url
+  })
 }
 
 async function makeFile(item: Item) {
   let blob: Blob
-  if (item.file) blob = item.file
-  else if (item.sprite) {
+  let mime = ''
+  if (item.file) {
+    mime = inferMediaMime(item.file.name, item.file.type) || item.file.type || 'image/gif'
+    blob = item.file.type === mime ? item.file : new Blob([item.file], { type: mime })
+  } else if (item.sprite) {
     const image = new Image()
     image.src = sheet
     await image.decode()
@@ -86,19 +135,28 @@ async function makeFile(item: Item) {
     blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Could not render sticker.')))),
     )
+    mime = blob.type || 'image/png'
   } else {
     const url = await loops['./expressions/' + item.id + '.gif']()
     const raw = atob(url.slice(url.indexOf(',') + 1))
     blob = new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: 'image/gif' })
+    mime = 'image/gif'
   }
-  const ext = blob.type.split('/')[1].replace('jpeg', 'jpg')
+  const ext = (mime.split('/')[1] || 'gif').replace('jpeg', 'jpg')
   const title =
     item.name
       .replace(/[^\p{L}\p{N}]+/gu, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 100) || 'reaction'
-  const prefix = item.kind === 'Stickers' ? 'sticker-' : item.kind === 'Animated emoji' ? 'emoji-' : ''
-  return new File([blob], prefix + title + '.' + ext, { type: blob.type })
+  const prefix =
+    item.kind === 'Stickers'
+      ? 'sticker-'
+      : item.kind === 'Animated emoji'
+        ? 'emoji-'
+        : mime.startsWith('video/')
+          ? 'gif-'
+          : ''
+  return new File([blob], prefix + title + '.' + ext, { type: mime })
 }
 
 // The personal pack is kept on the PC. Only a selected expression enters chat.
@@ -228,13 +286,26 @@ export function Expressions({
     wait(true)
     setError('')
     try {
-      if (!/^image\/(png|gif|webp|jpeg)$/.test(file.type) || (kind === 'GIFs' && file.type !== 'image/gif'))
-        throw Error(kind === 'GIFs' ? 'Choose a GIF.' : 'Choose a GIF, PNG, WebP or JPEG.')
-      const bitmap = await createImageBitmap(file)
-      bitmap.close()
+      const mime = inferMediaMime(file.name, file.type)
+      const allowedGif = mime === 'image/gif' || mime === 'image/webp' || mime === 'video/mp4' || mime === 'video/webm'
+      const allowedOther = /^image\/(png|gif|webp|jpeg)$/.test(mime)
+      if (kind === 'GIFs' ? !allowedGif : !allowedOther)
+        throw Error(
+          kind === 'GIFs'
+            ? 'Choose a GIF, WebP, MP4 or WebM animation.'
+            : 'Choose a GIF, PNG, WebP or JPEG.',
+        )
+      if (file.size > INLINE_GIF_LIMIT) throw Error('Choose a file up to 8 MB for your library.')
+      const normalized = file.type === mime ? file : new File([file], file.name, { type: mime })
+      if (mime.startsWith('video/')) {
+        await validateVideoGif(normalized)
+      } else {
+        const bitmap = await createImageBitmap(normalized)
+        bitmap.close()
+      }
       const item: Item = {
         id: crypto.randomUUID(),
-        file,
+        file: normalized,
         name: file.name.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' '),
         tags: '',
         kind,
@@ -244,7 +315,7 @@ export function Expressions({
       select('Mine')
       search('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not add that image.')
+      setError(e instanceof Error ? e.message : 'Could not add that GIF.')
     } finally {
       wait(false)
     }
@@ -359,7 +430,11 @@ export function Expressions({
               hidden
               ref={input}
               type="file"
-              accept={kind === 'GIFs' ? 'image/gif' : 'image/gif,image/png,image/jpeg,image/webp'}
+              accept={
+                kind === 'GIFs'
+                  ? 'image/gif,image/webp,video/mp4,video/webm,.gif,.webp,.mp4,.webm'
+                  : 'image/gif,image/png,image/jpeg,image/webp'
+              }
               onChange={(e) => {
                 void upload(e.target.files?.[0])
                 e.target.value = ''

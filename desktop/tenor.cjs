@@ -1,171 +1,322 @@
-const { ipcMain, session, WebContentsView } = require('electron')
-const path = require('node:path')
-const { searchURL, tenorPage, gifURL, selectedGif } = require('./tenor-media.cjs')
+const { BrowserWindow, ipcMain, session } = require('electron')
+const {
+  searchURL,
+  tenorPage,
+  gifURL,
+  previewMediaURL,
+  selectedGif,
+  fetchPreviewMedia,
+  sanitizeTenorItems,
+  sanitizeTenorTags,
+  parseTenorHtml,
+} = require('./tenor-media.cjs')
 
-// A separate top-level browser surface keeps Tenor in its own session. The
-// search field lives in the app. Tenor still renders and scrolls the results.
-const theme = `
-html{color-scheme:dark;scrollbar-width:thin;overflow-x:hidden}
-body,.BaseApp,.container,.TopBar,.page,.NavBar{background-color:#1d1e24!important;color:#e3e5e9!important}
-.container{box-sizing:border-box!important;width:100%!important;max-width:100%!important;padding-left:6px!important;padding-right:6px!important}
-.TopBarComponent.TopSearchBar{display:none!important}
-.SearchPage{padding-top:56px!important;margin-top:0!important}
-.gallery-container{display:flex!important;flex-direction:column}
-.gallery-container>.search{order:-1;min-width:0;width:100%}
-.search .RelatedTag{padding:5px 9px!important;margin:3px!important;font-size:13px!important;height:auto!important;line-height:20px!important;border-radius:8px!important;background:#383942!important;color:#edeef2!important}
-.UniversalSearchFormatToggle{margin:8px 0!important}
-.UniversalGifList{margin-top:0!important;padding-top:0!important}
-.UniversalGifListItem{border-radius:11px!important;overflow:hidden}
-.UniversalGifListItem:hover{outline:2px solid #b5f369;outline-offset:-2px;cursor:pointer}
-a{color:#82d8ff} h1,h2{color:#e0e0e8!important}
-.NavBar .navicon{filter:invert(1)}
-`
+// Native Tenor backend: keeps all Tenor traffic inside its own isolated Electron
+// session (`tenor-picker`) without ever showing a Tenor browser window or webview.
+// Fast-path HTTP extraction runs first; if Tenor requires client-side hydration
+// (or pagination), a hidden offscreen BrowserWindow extracts clean structured GIF
+// metadata and all preview media is streamed back over IPC as verified bytes.
+
+const MAX_CACHE_ITEMS = 96
+const MAX_CACHE_BYTES = 36 * 1024 * 1024
+const WORKER_IDLE_MS = 60_000
+
+const EXTRACT_SCRIPT = `(() => {
+  const items = [];
+  const anchors = document.querySelectorAll('a[href*="/view/"]');
+  for (const a of anchors) {
+    const img = a.querySelector('img');
+    if (!img) continue;
+    const src = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+    if (!src) continue;
+    const w = img.naturalWidth || Number(img.getAttribute('width')) || Math.round(img.getBoundingClientRect().width) || 0;
+    const h = img.naturalHeight || Number(img.getAttribute('height')) || Math.round(img.getBoundingClientRect().height) || 0;
+    items.push({
+      link: a.href,
+      gifUrl: src,
+      previewUrl: src,
+      title: img.alt || a.getAttribute('aria-label') || '',
+      width: w,
+      height: h,
+    });
+  }
+  const tags = [];
+  for (const el of document.querySelectorAll('.RelatedTag')) {
+    const text = (el.textContent || '').trim();
+    if (text) tags.push(text);
+  }
+  return { items, tags };
+})()`
+
 module.exports = function tenor(win) {
   const ses = session.fromPartition('tenor-picker')
   ses.setPermissionCheckHandler(() => false)
   ses.setPermissionRequestHandler((_contents, _permission, done) => done(false))
   ses.on('will-download', (e) => e.preventDefault())
-  let picker
-  const current = (p) => p && p === picker && !win.isDestroyed()
-  const send = (p, status, extra = {}) => {
-    if (current(p)) win.webContents.send('tenor:event', { id: p.id, status, ...extra })
+
+  const mediaCache = new Map()
+  const inflightMedia = new Map()
+  let cacheBytes = 0
+
+  let worker = null
+  let workerQuery = ''
+  let workerIdleTimer = null
+  let searchSeq = 0
+
+  const trusted = (event) => !win.isDestroyed() && event.senderFrame === win.webContents.mainFrame
+
+  function cacheGet(url) {
+    const entry = mediaCache.get(url)
+    if (!entry) return null
+    mediaCache.delete(url)
+    mediaCache.set(url, entry)
+    return entry
   }
-  const hide = () => {
-    if (!picker) return
-    const { view, abort, timer } = picker
-    picker = undefined
-    clearTimeout(timer)
-    abort?.abort()
-    if (!win.isDestroyed()) win.contentView.removeChildView(view)
-    if (!view.webContents.isDestroyed()) view.webContents.close()
+
+  function cacheSet(url, entry) {
+    const size = entry.bytes.byteLength
+    if (size > 8 * 1024 * 1024) return
+    const prev = mediaCache.get(url)
+    if (prev) {
+      cacheBytes -= prev.bytes.byteLength
+      mediaCache.delete(url)
+    }
+    mediaCache.set(url, entry)
+    cacheBytes += size
+    while (mediaCache.size > MAX_CACHE_ITEMS || cacheBytes > MAX_CACHE_BYTES) {
+      const oldestKey = mediaCache.keys().next().value
+      if (!oldestKey) break
+      const oldest = mediaCache.get(oldestKey)
+      cacheBytes -= oldest.bytes.byteLength
+      mediaCache.delete(oldestKey)
+    }
   }
-  const position = (p, bounds) => {
-    const scale = win.webContents.getZoomFactor()
-    const { width: w, height: h } = win.getContentBounds()
-    const x = Math.max(0, Math.round(bounds.x * scale)),
-      y = Math.max(0, Math.round(bounds.y * scale))
-    const width = Math.min(w - x, Math.round(bounds.width * scale))
-    const height = Math.min(h - y, Math.round(bounds.height * scale))
-    if (width > 0 && height > 0) p.view.setBounds({ x, y, width, height })
+
+  function destroyWorker() {
+    clearTimeout(workerIdleTimer)
+    workerIdleTimer = null
+    workerQuery = ''
+    if (worker && !worker.isDestroyed()) {
+      try {
+        worker.destroy()
+      } catch {}
+    }
+    worker = null
   }
-  function start(id, query, bounds) {
-    hide()
-    const view = new WebContentsView({
+
+  function bumpWorkerIdle() {
+    clearTimeout(workerIdleTimer)
+    workerIdleTimer = setTimeout(destroyWorker, WORKER_IDLE_MS)
+    workerIdleTimer.unref?.()
+  }
+
+  function ensureWorker() {
+    if (worker && !worker.isDestroyed()) {
+      bumpWorkerIdle()
+      return worker
+    }
+    worker = new BrowserWindow({
+      width: 1080,
+      height: 1500,
+      show: false,
+      frame: false,
+      skipTaskbar: true,
+      focusable: false,
+      paintWhenInitiallyHidden: true,
       webPreferences: {
         session: ses,
-        preload: path.join(__dirname, 'tenor-pick.cjs'),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         disableDialogs: true,
         spellcheck: false,
-        backgroundThrottling: true,
+        backgroundThrottling: false,
       },
     })
-    const p = (picker = { id, view, query })
-    const wc = view.webContents
-    view.setBackgroundColor('#1d1e24')
-    view.setBorderRadius(10)
-    view.setVisible(false)
-    win.contentView.addChildView(view)
-    position(p, bounds)
+    const wc = worker.webContents
     wc.setAudioMuted(true)
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
-    const navigate = (e, url) => {
+    const guardNav = (e, url) => {
       if (!tenorPage(e.url || url)) e.preventDefault()
     }
-    wc.on('will-navigate', navigate)
-    wc.on('will-redirect', navigate)
-    wc.on('before-input-event', (e, input) => {
-      if (input.type === 'keyDown' && input.key === 'Escape') {
-        e.preventDefault()
-        send(p, 'close')
-      }
+    wc.on('will-navigate', guardNav)
+    wc.on('will-redirect', guardNav)
+    wc.on('render-process-gone', () => {
+      worker = null
+      workerQuery = ''
     })
-    const fail = () => {
-      if (!current(p)) return
-      clearTimeout(p.timer)
-      view.setVisible(false)
-      send(p, 'error', { message: 'Tenor could not load. Check your connection, retry or use My GIFs.' })
-    }
-    wc.on('render-process-gone', fail)
-    wc.on('did-fail-load', (_, code, _desc, _url, main) => {
-      if (main && code !== -3) fail()
+    worker.on('closed', () => {
+      worker = null
+      workerQuery = ''
     })
-    wc.on('dom-ready', async () => {
-      if (!current(p) || !tenorPage(wc.getURL())) return
-      clearTimeout(p.timer)
-      wc.setZoomFactor(0.78)
-      await wc.insertCSS(theme).catch(() => {})
-      if (!current(p) || p.chosen) return
-      view.setVisible(true)
-      send(p, 'ready')
-    })
-    p.timer = setTimeout(() => {
-      if (current(p)) {
-        wc.stop()
-        fail()
-      }
-    }, 22000)
-    wc.loadURL(searchURL(query)).catch((e) => {
-      if (e.code !== 'ERR_ABORTED') fail()
-    })
+    bumpWorkerIdle()
+    return worker
   }
-  async function choose(p, src, link) {
-    if (!current(p) || p.abort || !gifURL(src) || !tenorPage(link)) return
-    p.chosen = { src, link }
-    p.view.setVisible(false)
-    win.webContents.focus()
-    send(p, 'loading')
-    const abort = (p.abort = new AbortController())
-    const timeout = setTimeout(() => abort.abort(), 20000)
+
+  async function extractFromWorker(w) {
+    if (!w || w.isDestroyed() || w.webContents.isDestroyed()) return { items: [], tags: [] }
+    const raw = await w.webContents.executeJavaScript(EXTRACT_SCRIPT, true).catch(() => null)
+    if (!raw || typeof raw !== 'object') return { items: [], tags: [] }
+    return {
+      items: sanitizeTenorItems(raw.items),
+      tags: sanitizeTenorTags(raw.tags),
+    }
+  }
+
+  async function waitForResults(w, seq, minCount, timeoutMs) {
+    const deadline = Date.now() + timeoutMs
+    let best = { items: [], tags: [] }
+    while (Date.now() < deadline) {
+      if (seq !== searchSeq || !w || w.isDestroyed()) return best
+      const current = await extractFromWorker(w)
+      if (current.items.length > best.items.length) best = current
+      if (best.items.length >= minCount) return best
+      await new Promise((r) => setTimeout(r, 240))
+    }
+    return best
+  }
+
+  async function fastFetchSearch(url) {
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), 7000)
     try {
-      const bytes = await selectedGif(ses.fetch.bind(ses), src, abort.signal)
-      if (p.abort === abort) send(p, 'preview', { bytes, link, name: new URL(src).pathname.split('/').pop() })
-    } catch (e) {
-      if (p.abort === abort)
-        send(p, 'failed', {
-          message: e.message.startsWith('This result')
-            ? e.message
-            : 'Could not load this GIF. Try again or select another.',
-        })
+      const res = await ses.fetch(url, {
+        signal: abort.signal,
+        credentials: 'omit',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      })
+      if (!res.ok) return { items: [], tags: [] }
+      const html = await res.text()
+      return parseTenorHtml(html)
+    } catch {
+      return { items: [], tags: [] }
     } finally {
-      clearTimeout(timeout)
-      if (p.abort === abort) p.abort = undefined
+      clearTimeout(timer)
     }
   }
-  ipcMain.on('tenor:choose', (event, src, link) => {
-    const p = picker
-    if (
-      p &&
-      !p.chosen &&
-      event.sender === p.view.webContents &&
-      event.senderFrame === event.sender.mainFrame &&
-      tenorPage(event.sender.getURL())
-    )
-      void choose(p, src, link)
+
+  async function runSearch(query, page) {
+    const seq = ++searchSeq
+    const cleanQuery = String(query ?? '').trim()
+    const targetUrl = searchURL(cleanQuery)
+    const isMore = Number(page) > 0
+
+    // Fast path for initial page: if Tenor returns SSR HTML with >= 6 GIFs, skip headless hydration.
+    if (!isMore) {
+      const fast = await fastFetchSearch(targetUrl)
+      if (seq !== searchSeq) return { items: [], tags: [], stale: true }
+      if (fast.items.length >= 6) {
+        return { items: fast.items, tags: fast.tags, hasMore: true }
+      }
+    }
+
+    const w = ensureWorker()
+    if (!isMore || workerQuery !== targetUrl) {
+      workerQuery = targetUrl
+      const loadAbort = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Tenor search timed out.')), 18_000),
+      )
+      await Promise.race([
+        w.webContents.loadURL(targetUrl).catch((e) => {
+          if (e && e.code !== 'ERR_ABORTED') throw e
+        }),
+        loadAbort,
+      ])
+      if (seq !== searchSeq) return { items: [], tags: [], stale: true }
+      const result = await waitForResults(w, seq, 12, 8000)
+      bumpWorkerIdle()
+      if (!result.items.length) {
+        throw new Error('Tenor could not load. Check your connection, retry or use My GIFs.')
+      }
+      return { items: result.items, tags: result.tags, hasMore: result.items.length < 60 }
+    }
+
+    // Load more: scroll the hidden worker down and collect newly hydrated items.
+    const before = await extractFromWorker(w)
+    await w.webContents
+      .executeJavaScript('window.scrollBy(0, Math.max(1200, document.body.scrollHeight * 0.45))', true)
+      .catch(() => {})
+    const after = await waitForResults(w, seq, before.items.length + 8, 4500)
+    bumpWorkerIdle()
+    return {
+      items: after.items.length >= before.items.length ? after.items : before.items,
+      tags: after.tags.length ? after.tags : before.tags,
+      hasMore: after.items.length > before.items.length && after.items.length < 60,
+    }
+  }
+
+  async function loadMedia(url) {
+    const valid = previewMediaURL(url)
+    if (!valid) throw new Error('Invalid Tenor media URL.')
+    const cached = cacheGet(valid)
+    if (cached) return cached
+    const existing = inflightMedia.get(valid)
+    if (existing) return existing
+    const job = (async () => {
+      const abort = new AbortController()
+      const timer = setTimeout(() => abort.abort(), 16_000)
+      try {
+        const result = await fetchPreviewMedia(ses.fetch.bind(ses), valid, abort.signal)
+        cacheSet(valid, result)
+        return result
+      } finally {
+        clearTimeout(timer)
+        inflightMedia.delete(valid)
+      }
+    })()
+    inflightMedia.set(valid, job)
+    return job
+  }
+
+  ipcMain.handle('tenor:search', async (event, payload) => {
+    if (!trusted(event)) throw new Error('Unknown window')
+    const query = payload && typeof payload === 'object' ? payload.query : ''
+    const page = payload && typeof payload === 'object' ? payload.page : 0
+    return runSearch(query, page)
   })
-  ipcMain.on('tenor:control', (event, command) => {
-    // Check the sender before reading the message so other frames cannot throw in the main process.
-    if (win.isDestroyed() || event.senderFrame !== win.webContents.mainFrame) return
-    if (!command || typeof command !== 'object') return
-    const { id, action, query, bounds } = command
-    if (action === 'open') return start(id, query, bounds)
-    const p = picker
-    if (!p || id !== p.id) return
-    if (action === 'hide') hide()
-    if (action === 'resize') position(p, bounds)
-    if (action === 'retry' && p.chosen) void choose(p, p.chosen.src, p.chosen.link)
-    if (action === 'back') {
-      const job = p.abort
-      p.abort = undefined
-      job?.abort()
-      p.chosen = undefined
-      p.view.setVisible(true)
-      send(p, 'ready')
+
+  ipcMain.handle('tenor:media', async (event, url) => {
+    if (!trusted(event)) throw new Error('Unknown window')
+    const { bytes, mime } = await loadMedia(url)
+    return { bytes, mime }
+  })
+
+  ipcMain.handle('tenor:select', async (event, src, link) => {
+    if (!trusted(event)) throw new Error('Unknown window')
+    const validGif = gifURL(src)
+    if (!validGif || !tenorPage(link)) throw new Error('Choose a GIF from Tenor.')
+    const cached = cacheGet(validGif)
+    if (cached && cached.mime === 'image/gif') {
+      return {
+        bytes: cached.bytes,
+        link,
+        name: new URL(validGif).pathname.split('/').pop() || 'tenor.gif',
+      }
+    }
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), 20_000)
+    try {
+      const bytes = await selectedGif(ses.fetch.bind(ses), validGif, abort.signal)
+      cacheSet(validGif, { bytes, mime: 'image/gif' })
+      return {
+        bytes,
+        link,
+        name: new URL(validGif).pathname.split('/').pop() || 'tenor.gif',
+      }
+    } finally {
+      clearTimeout(timer)
     }
   })
-  win.webContents.on('did-start-loading', hide)
-  win.webContents.on('render-process-gone', hide)
-  win.on('closed', hide)
+
+  ipcMain.on('tenor:close', (event) => {
+    if (!trusted(event)) return
+    searchSeq++
+    destroyWorker()
+  })
+
+  win.webContents.on('did-start-loading', destroyWorker)
+  win.webContents.on('render-process-gone', destroyWorker)
+  win.on('closed', destroyWorker)
 }

@@ -11,12 +11,14 @@ import {
   BRUSH_TOOLS,
   DEFAULT_AUDIENCE_PERMISSIONS,
   SHAPE_TOOLS,
+  audienceWidthToSlider,
   computeItemAlpha,
   computeVideoRect,
   decodeAudiencePacket,
   encodeAudiencePacket,
   publishAudiencePacket,
   renderAudienceFrame,
+  sliderToAudienceWidth,
 } from '../src/audienceTools.ts'
 
 test('packet encode/decode roundtrips all packet types and rejects malformed payloads', () => {
@@ -1011,4 +1013,103 @@ test('publishAudiencePacket uses LiveKit DataChannel reliable mode and lucid.aud
   assert.deepEqual(decodeAudiencePacket(sent[0].data), { t: 'q', h: 'host-1' })
 
   assert.equal(await publishAudiencePacket(null, { t: 'q', h: 'host-1' }), false)
+})
+
+test('normal pen and shapes render without neon shadow glow and thickness slider maps 0..100 cleanly', () => {
+  assert.equal(sliderToAudienceWidth(0), 1)
+  assert.equal(sliderToAudienceWidth(25), 2)
+  assert.equal(sliderToAudienceWidth(50), 3)
+  assert.equal(sliderToAudienceWidth(100), 5)
+  assert.equal(audienceWidthToSlider(1), 0)
+  assert.equal(audienceWidthToSlider(2), 25)
+  assert.equal(audienceWidthToSlider(5), 100)
+
+  const strokes = []
+  const ctx = {
+    strokeStyle: '',
+    fillStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    globalAlpha: 1,
+    shadowColor: '',
+    shadowBlur: 0,
+    font: '',
+    textBaseline: 'alphabetic',
+    textAlign: 'start',
+    direction: 'ltr',
+    save() {},
+    restore() {},
+    clearRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    arc() {},
+    ellipse() {},
+    rect() {},
+    roundRect() {},
+    fill() {},
+    stroke() {
+      strokes.push({ blur: this.shadowBlur, color: this.shadowColor, strokeStyle: this.strokeStyle })
+    },
+    fillRect() {},
+    fillText() {},
+    strokeText() {},
+    measureText: (t) => ({ width: t.length * 7 }),
+  }
+
+  const now = 5000
+  renderAudienceFrame(
+    ctx,
+    1280,
+    720,
+    [
+      {
+        id: 'pen-1',
+        hostId: 'h',
+        authorId: 'u',
+        authorName: 'Alex',
+        kind: 'stroke',
+        tool: 'pen',
+        color: '#b5f369',
+        width: 2,
+        points: [
+          [0.1, 0.1],
+          [0.4, 0.4],
+        ],
+        startedAt: now,
+        finishedAt: now,
+        ttlMs: 3000,
+        seed: 1,
+      },
+      {
+        id: 'line-1',
+        hostId: 'h',
+        authorId: 'u',
+        authorName: 'Alex',
+        kind: 'shape',
+        tool: 'line',
+        color: '#38d9ff',
+        width: 2,
+        x1: 0.2,
+        y1: 0.2,
+        x2: 0.6,
+        y2: 0.6,
+        startedAt: now,
+        finishedAt: now,
+        ttlMs: 3000,
+        seed: 2,
+      },
+    ],
+    now,
+    { showAuthorLabels: false },
+  )
+
+  assert.equal(strokes.length, 2)
+  assert.equal(strokes[0].blur, 0)
+  assert.equal(strokes[0].strokeStyle, '#b5f369')
+  assert.equal(strokes[1].blur, 0)
+  assert.equal(strokes[1].strokeStyle, '#38d9ff')
 })

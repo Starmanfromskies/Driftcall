@@ -241,9 +241,18 @@ export const webBridge: Window['drift'] = {
     setFavicon(png || './favicon.png')
   },
   chrome() {},
+  popoutChrome() {},
   zoom,
-  tenor() {},
-  onTenor: off,
+  async tenorSearch() {
+    return { items: [], tags: [], hasMore: false }
+  },
+  async tenorMedia() {
+    throw Error('Tenor media is unavailable in browser mode.')
+  },
+  async tenorSelect() {
+    throw Error('Tenor is unavailable in browser mode.')
+  },
+  tenorClose() {},
   async chooseGame() {
     return null
   },
@@ -273,8 +282,11 @@ export const webBridge: Window['drift'] = {
   },
   streamOverlay: {
     start() {},
+    setAnnotate() {},
     sync() {},
     stop() {},
+    onPacket: off,
+    onControl: off,
   },
 }
 

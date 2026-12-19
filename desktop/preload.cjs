@@ -30,14 +30,13 @@ contextBridge.exposeInMainWorld('drift', {
     ].map((name) => [name, invoke(name)]),
   ),
   chrome: (action) => ipc.send('chrome', action),
+  popoutChrome: (action) => ipc.send('popout-chrome', action),
   // Interface scale from Settings > Appearance, between 0.8 and 1.4.
   zoom: (factor) => webFrame.setZoomFactor(Math.min(Math.max(Number(factor) || 1, 0.5), 2)),
-  tenor: (command) => ipc.send('tenor:control', command),
-  onTenor: (cb) => {
-    const listener = (_, event) => cb(event)
-    ipc.on('tenor:event', listener)
-    return () => ipc.off('tenor:event', listener)
-  },
+  tenorSearch: (query, page = 0) => ipc.invoke('tenor:search', { query, page }),
+  tenorMedia: (url) => ipc.invoke('tenor:media', url),
+  tenorSelect: (src, link) => ipc.invoke('tenor:select', src, link),
+  tenorClose: () => ipc.send('tenor:close'),
   download: invoke('download'),
   icon: invoke('icon'),
   transferProgress: (cb) => {
@@ -77,7 +76,18 @@ contextBridge.exposeInMainWorld('drift', {
   },
   streamOverlay: {
     start: (opts) => ipc.send('stream-overlay:start', opts),
+    setAnnotate: (opts) => ipc.send('stream-overlay:annotate', opts),
     sync: (payload) => ipc.send('stream-overlay:sync', payload),
     stop: () => ipc.send('stream-overlay:stop'),
+    onPacket: (cb) => {
+      const listener = (_, packet) => cb(packet)
+      ipc.on('stream-overlay:packet', listener)
+      return () => ipc.off('stream-overlay:packet', listener)
+    },
+    onControl: (cb) => {
+      const listener = (_, action) => cb(action)
+      ipc.on('stream-overlay:control', listener)
+      return () => ipc.off('stream-overlay:control', listener)
+    },
   },
 })

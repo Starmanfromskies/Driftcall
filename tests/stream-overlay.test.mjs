@@ -712,3 +712,60 @@ test('stream-overlay.html renders all brushes, shapes, RTL/LTR text, fades smoot
   syncCb({ items: [], now: baseNow + 60_000 })
   assert.equal(rafQueue.size, 0)
 })
+
+test('createStreamOverlay supports interactive borderless host annotation dock and restores click-through on close', () => {
+  const { screen, ipcMain, BrowserWindow, windows } = createMockHarness([
+    {
+      id: 1,
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    },
+  ])
+
+  const receivedPackets = []
+  const receivedControls = []
+  const controller = createStreamOverlay({
+    BrowserWindow,
+    screen,
+    ipcMain,
+    iconPath: 'desktop/icon.png',
+    onHostPacket: (p) => receivedPackets.push(p),
+    onHostControl: (a) => receivedControls.push(a),
+  })
+
+  controller.setAnnotate({
+    enabled: true,
+    displayId: '1',
+    hostId: 'host-1',
+    selfName: 'Alex',
+    tool: 'pen',
+    color: '#b5f369',
+    width: 2,
+    fadeSeconds: 3,
+  })
+  assert.equal(windows.length, 1)
+  const win = windows[0]
+
+  ipcMain.emit('stream-overlay:ready', { senderFrame: win.webContents.mainFrame })
+  assert.equal(win.isVisible(), true)
+  assert.deepEqual(win.calls.setIgnoreMouseEvents.at(-1), [false])
+
+  // Overlay forwards host drawing packets and control events to main window
+  const pkt = { t: 's', h: 'host-1', id: 's1', n: 'Alex', c: '#b5f369', tool: 'pen', w: 2, p: [0.2, 0.3], ttl: 3000, seed: 1 }
+  ipcMain.emit('stream-overlay:packet', { senderFrame: win.webContents.mainFrame }, pkt)
+  assert.equal(receivedPackets.length, 1)
+  assert.equal(receivedPackets[0].id, 's1')
+
+  // Switching to pass-through mode uses forward: true so hovering the top dock still works
+  ipcMain.emit('stream-overlay:mouse-ignore', { senderFrame: win.webContents.mainFrame }, true)
+  assert.deepEqual(win.calls.setIgnoreMouseEvents.at(-1), [true, { forward: true }])
+
+  // Closing the top dock restores click-through and hides overlay when empty
+  ipcMain.emit('stream-overlay:control', { senderFrame: win.webContents.mainFrame }, { type: 'close' })
+  assert.equal(receivedControls.length, 1)
+  assert.equal(receivedControls[0].type, 'close')
+  assert.equal(win.isVisible(), false)
+  assert.deepEqual(win.calls.setIgnoreMouseEvents.at(-1), [true])
+
+  controller.destroy()
+})

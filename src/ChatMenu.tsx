@@ -200,6 +200,7 @@ export function ChatMenu({
   return (
     <div
       ref={ref}
+      dir="ltr"
       popover="manual"
       role="menu"
       aria-label={label}

@@ -1,9 +1,27 @@
-type TenorBounds = { x: number; y: number; width: number; height: number }
-type TenorEvent = { id: string } & (
-  | { status: 'ready' | 'loading' | 'close' }
-  | { status: 'preview'; bytes: Uint8Array<ArrayBuffer>; name: string; link: string }
-  | { status: 'failed' | 'error'; message: string }
-)
+type TenorSearchItem = {
+  id: string
+  title: string
+  previewUrl: string
+  gifUrl: string
+  link: string
+  width: number
+  height: number
+}
+type TenorSearchResult = {
+  items: TenorSearchItem[]
+  tags: string[]
+  hasMore?: boolean
+  stale?: boolean
+}
+type TenorMediaResult = {
+  bytes: Uint8Array<ArrayBuffer>
+  mime: string
+}
+type TenorSelectResult = {
+  bytes: Uint8Array<ArrayBuffer>
+  name: string
+  link: string
+}
 type LucidRoute = { via?: string; ms?: number; reachable: boolean }
 type VoiceRelay = { host: string; port: number; username: string; credential: string }
 type AppSettings = { closeToTray: boolean; openAtLogin: boolean; startHidden: boolean }
@@ -47,6 +65,24 @@ type StreamOverlaySyncPayload = {
   items: unknown[]
   now?: number
 }
+type StreamOverlayAnnotateOptions = {
+  enabled: boolean
+  displayId?: string
+  hostId?: string
+  selfName?: string
+  tool?: string
+  color?: string
+  width?: number
+  textStyle?: string
+  textSize?: string
+  fadeSeconds?: number
+  canUndo?: boolean
+}
+type StreamOverlayControlAction =
+  | { type: 'close' }
+  | { type: 'undo' }
+  | { type: 'clear' }
+  | { type: 'state'; tool?: string; color?: string; width?: number; textStyle?: string; textSize?: string }
 interface ImportMetaEnv {
   // package.json version, defined in vite.config.mjs.
   readonly LUCID_VERSION: string
@@ -59,14 +95,10 @@ interface Window {
     expand?(): Promise<void>
     onUpdateStatus?(cb: (status: LaunchUpdateStatus) => void): () => void
     zoom?(factor: number): void
-    tenor(
-      command: { id: string } & (
-        | { action: 'open'; query: string; bounds: TenorBounds }
-        | { action: 'resize'; bounds: TenorBounds }
-        | { action: 'hide' | 'retry' | 'back' }
-      ),
-    ): void
-    onTenor(cb: (event: TenorEvent) => void): () => void
+    tenorSearch?(query: string, page?: number): Promise<TenorSearchResult>
+    tenorMedia?(url: string): Promise<TenorMediaResult>
+    tenorSelect?(src: string, link: string): Promise<TenorSelectResult>
+    tenorClose?(): void
     sources(): Promise<{ id: string; name: string; thumbnail: string; displayId?: string }[]>
     select(id: string, audio: boolean): Promise<void>
     save(name: string, base64: string): Promise<boolean>
@@ -89,6 +121,7 @@ interface Window {
     upgrade(): Promise<void>
     progress(cb: (percent: number) => void): () => void
     chrome(action: string): void
+    popoutChrome?(action: string): void
     chooseGame(): Promise<string | null>
     trackGames(custom: Record<string, string> | null): void
     onGame(cb: (name: string | null) => void): () => void
@@ -115,8 +148,11 @@ interface Window {
     setAppSettings(changes: Partial<AppSettings>): Promise<AppSettings>
     streamOverlay?: {
       start(opts: { displayId?: string; enabled: boolean }): void
+      setAnnotate?(opts: StreamOverlayAnnotateOptions): void
       sync(payload: StreamOverlaySyncPayload): void
       stop(): void
+      onPacket?(cb: (packet: unknown) => void): () => void
+      onControl?(cb: (action: StreamOverlayControlAction) => void): () => void
     }
   }
 }

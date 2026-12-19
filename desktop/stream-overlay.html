@@ -31,11 +31,291 @@
         height: 100vh;
         pointer-events: none;
         background: transparent;
+        touch-action: none;
+      }
+      #canvas.is-drawing {
+        pointer-events: auto;
+        cursor: crosshair;
+      }
+      #canvas.is-drawing[data-cursor='text'] {
+        cursor: text;
+      }
+      #canvas.is-drawing[data-cursor='eraser'] {
+        cursor: cell;
+      }
+      #host-dock {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        max-width: calc(100vw - 24px);
+        pointer-events: none;
+        font-family: 'Inter Variable', 'Inter', 'Rubik', 'Segoe UI', system-ui, sans-serif;
+        color: #f2f3f6;
+      }
+      #host-dock.is-open {
+        display: flex;
+      }
+      .hd-bar,
+      .hd-sub {
+        pointer-events: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 8px;
+        border-radius: 14px;
+        background: rgba(16, 18, 24, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        backdrop-filter: blur(20px) saturate(1.25);
+        box-shadow:
+          0 14px 36px rgba(0, 0, 0, 0.56),
+          0 2px 8px rgba(0, 0, 0, 0.34),
+          inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        max-width: 100%;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .hd-sub {
+        padding: 4px 6px;
+        border-radius: 12px;
+        gap: 3px;
+      }
+      .hd-sub[hidden] {
+        display: none;
+      }
+      .hd-sep {
+        width: 1px;
+        height: 20px;
+        background: rgba(255, 255, 255, 0.11);
+        flex-shrink: 0;
+        margin: 0 2px;
+      }
+      .hd-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+      }
+      #host-dock button {
+        border: 1px solid transparent;
+        background: transparent;
+        color: #d6d8e0;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 560;
+        height: 30px;
+        padding: 0 9px;
+        border-radius: 9px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          background 0.12s ease,
+          color 0.12s ease,
+          border-color 0.12s ease,
+          transform 0.1s ease;
+      }
+      #host-dock button:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.09);
+        color: #fff;
+      }
+      #host-dock button:active:not(:disabled) {
+        transform: scale(0.95);
+      }
+      #host-dock button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      #host-dock button.is-active {
+        background: #b5f369;
+        color: #14180f;
+        font-weight: 660;
+        box-shadow: 0 2px 10px rgba(181, 243, 105, 0.28);
+      }
+      #host-dock button.hd-mode-btn {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(255, 255, 255, 0.1);
+      }
+      #host-dock button.hd-mode-btn.is-active {
+        background: #b5f369;
+        border-color: #b5f369;
+        color: #14180f;
+      }
+      #host-dock button.hd-subpill {
+        height: 26px;
+        padding: 0 8px;
+        border-radius: 8px;
+        font-size: 11.5px;
+      }
+      #host-dock button.hd-icon-btn {
+        width: 30px;
+        padding: 0;
+      }
+      #host-dock button.hd-clear-btn {
+        color: #ff8599;
+        background: rgba(255, 77, 109, 0.09);
+        border-color: rgba(255, 77, 109, 0.2);
+      }
+      #host-dock button.hd-clear-btn:hover {
+        background: rgba(255, 77, 109, 0.2);
+        color: #ffa6b6;
+      }
+      #host-dock button.hd-close-btn:hover {
+        background: rgba(223, 72, 89, 0.28);
+        color: #fff;
+      }
+      #host-dock button svg {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+      }
+      #host-dock button.hd-swatch {
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border-radius: 50%;
+      }
+      .hd-swatch-dot {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        display: block;
+        transition: transform 0.12s ease;
+      }
+      #host-dock button.hd-swatch:hover .hd-swatch-dot {
+        transform: scale(1.15);
+      }
+      #host-dock button.hd-swatch.is-active .hd-swatch-dot {
+        transform: scale(1.08);
+        box-shadow:
+          0 0 0 2px #121418,
+          0 0 0 3.5px var(--sw, #b5f369);
+      }
+      .hd-slider-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 4px;
+      }
+      .hd-dot-sm {
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: #8f93a2;
+      }
+      .hd-dot-lg {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #8f93a2;
+      }
+      #hd-width {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 78px;
+        height: 4px;
+        margin: 0;
+        border-radius: 999px;
+        background: linear-gradient(
+          to right,
+          #b5f369 0%,
+          #b5f369 var(--pct, 25%),
+          rgba(255, 255, 255, 0.16) var(--pct, 25%),
+          rgba(255, 255, 255, 0.16) 100%
+        );
+        cursor: pointer;
+        outline: none;
+      }
+      #hd-width::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: #f5f7fb;
+        border: 2px solid #b5f369;
+        box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+        cursor: pointer;
+      }
+      #text-box {
+        position: fixed;
+        z-index: 25;
+        display: none;
+        pointer-events: auto;
+      }
+      #text-box.is-open {
+        display: block;
+      }
+      #text-input {
+        min-width: 180px;
+        max-width: 380px;
+        padding: 7px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-left: 3.5px solid #b5f369;
+        background: rgba(16, 17, 22, 0.94);
+        color: #f5f6f9;
+        font-family: 'Inter Variable', 'Inter', 'Rubik', 'Segoe UI', system-ui, sans-serif;
+        font-size: 16px;
+        font-weight: 600;
+        outline: none;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
       }
     </style>
   </head>
   <body>
     <canvas id="canvas" aria-hidden="true"></canvas>
+    <div id="host-dock" role="toolbar" aria-label="Screen annotation tools">
+      <div class="hd-bar">
+        <div class="hd-group">
+          <button type="button" id="hd-mode-draw" class="hd-mode-btn is-active" title="Draw directly on your screen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span>Draw</span>
+          </button>
+          <button type="button" id="hd-mode-pass" class="hd-mode-btn" title="Interact with apps underneath">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/></svg>
+            <span>Interact</span>
+          </button>
+        </div>
+        <span class="hd-sep"></span>
+        <div class="hd-group" id="hd-cats">
+          <button type="button" data-cat="brush" class="is-active" title="Brush">Brush</button>
+          <button type="button" data-cat="shape" title="Shapes">Shapes</button>
+          <button type="button" data-cat="text" title="Text callout">Text</button>
+          <button type="button" data-cat="eraser" title="Eraser">Eraser</button>
+        </div>
+        <span class="hd-sep"></span>
+        <div class="hd-group" id="hd-colors" role="group" aria-label="Color"></div>
+        <span class="hd-sep"></span>
+        <div class="hd-slider-wrap" title="Stroke thickness">
+          <span class="hd-dot-sm" aria-hidden="true"></span>
+          <input id="hd-width" type="range" min="0" max="100" step="1" value="25" aria-label="Stroke thickness" />
+          <span class="hd-dot-lg" aria-hidden="true"></span>
+        </div>
+        <span class="hd-sep"></span>
+        <div class="hd-group">
+          <button type="button" id="hd-undo" class="hd-icon-btn" title="Undo" aria-label="Undo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+          </button>
+          <button type="button" id="hd-clear" class="hd-clear-btn" title="Clear all drawings">Clear all</button>
+          <button type="button" id="hd-close" class="hd-icon-btn hd-close-btn" title="Close annotation dock (Esc)" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="hd-sub" id="hd-sub" hidden></div>
+    </div>
+    <div id="text-box">
+      <input id="text-input" type="text" dir="auto" maxlength="140" placeholder="Type callout… (Enter to post)" />
+    </div>
     <script>
       ;(() => {
         const canvas = document.getElementById('canvas')
@@ -116,9 +396,9 @@
         }
 
         function resolveStrokeWidth(rawWidth, scale) {
-          const w = typeof rawWidth === 'number' && Number.isFinite(rawWidth) ? rawWidth : 2.2
-          const px = w <= 6 ? w * 2.7 : w
-          return Math.max(1.8, px * scale)
+          const w = typeof rawWidth === 'number' && Number.isFinite(rawWidth) ? rawWidth : 2
+          const px = w <= 6 ? 1.1 + Math.max(0, w - 1) * 3.0 : w
+          return Math.max(1.2, px * scale)
         }
 
         function resolveFontPx(fontSize, scale) {
@@ -530,17 +810,12 @@
               }
             }
           } else {
-            // Standard smooth pen
+            // Standard smooth pen — clean solid vector line with no glow or neon effect
             traceSmoothStroke(pts)
-            ctx.globalAlpha = alpha * 0.46
-            ctx.strokeStyle = 'rgba(10, 12, 18, 0.6)'
-            ctx.lineWidth = strokeW + 2.4 * scale
-            ctx.stroke()
-
-            ctx.globalAlpha = alpha * 0.98
+            ctx.globalAlpha = alpha
             ctx.strokeStyle = color
-            ctx.shadowColor = color
-            ctx.shadowBlur = 4 * scale
+            ctx.shadowColor = 'transparent'
+            ctx.shadowBlur = 0
             ctx.lineWidth = strokeW
             ctx.stroke()
           }
@@ -563,20 +838,13 @@
           ctx.save()
           ctx.lineCap = 'round'
           ctx.lineJoin = 'round'
+          ctx.shadowColor = 'transparent'
+          ctx.shadowBlur = 0
 
-          const strokeWithHalo = (drawPath) => {
+          const strokeClean = (drawPath) => {
             drawPath()
-            ctx.globalAlpha = alpha * 0.52
-            ctx.strokeStyle = 'rgba(10, 12, 18, 0.72)'
-            ctx.shadowBlur = 0
-            ctx.lineWidth = strokeW + 2.8 * scale
-            ctx.stroke()
-
-            drawPath()
-            ctx.globalAlpha = alpha * 0.98
+            ctx.globalAlpha = alpha
             ctx.strokeStyle = color
-            ctx.shadowColor = color
-            ctx.shadowBlur = 8 * scale
             ctx.lineWidth = strokeW
             ctx.stroke()
           }
@@ -585,7 +853,7 @@
           let pillY = y2 - 12 * scale
 
           if (tool === 'line') {
-            strokeWithHalo(() => {
+            strokeClean(() => {
               ctx.beginPath()
               ctx.moveTo(x1, y1)
               ctx.lineTo(x2, y2)
@@ -600,7 +868,7 @@
             const shaftEndX = len > headLen * 0.6 ? x2 - Math.cos(angle) * (headLen * 0.55) : x2
             const shaftEndY = len > headLen * 0.6 ? y2 - Math.sin(angle) * (headLen * 0.55) : y2
 
-            strokeWithHalo(() => {
+            strokeClean(() => {
               ctx.beginPath()
               ctx.moveTo(x1, y1)
               ctx.lineTo(shaftEndX, shaftEndY)
@@ -621,16 +889,8 @@
               ctx.lineTo(rightX, rightY)
               ctx.closePath()
 
-              ctx.globalAlpha = alpha * 0.52
-              ctx.strokeStyle = 'rgba(10, 12, 18, 0.75)'
-              ctx.shadowBlur = 0
-              ctx.lineWidth = Math.max(2, strokeW * 0.6)
-              ctx.stroke()
-
-              ctx.globalAlpha = alpha * 0.98
+              ctx.globalAlpha = alpha
               ctx.fillStyle = color
-              ctx.shadowColor = color
-              ctx.shadowBlur = 8 * scale
               ctx.fill()
             }
           } else if (tool === 'rect') {
@@ -645,7 +905,7 @@
             ctx.fillStyle = color
             ctx.fill()
 
-            strokeWithHalo(() => {
+            strokeClean(() => {
               roundedRectPath(rx, ry, rw, rh, radius)
             })
 
@@ -659,11 +919,11 @@
 
             ctx.beginPath()
             ctx.ellipse(cx, cy, radX, radY, 0, 0, Math.PI * 2)
-            ctx.globalAlpha = alpha * 0.1
+            ctx.globalAlpha = alpha * 0.08
             ctx.fillStyle = color
             ctx.fill()
 
-            strokeWithHalo(() => {
+            strokeClean(() => {
               ctx.beginPath()
               ctx.ellipse(cx, cy, radX, radY, 0, 0, Math.PI * 2)
             })
@@ -832,13 +1092,16 @@
           }
         }
 
+        let localDraftItem = null
+
         function render(perfNow) {
           rafId = 0
           resizeCanvas()
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
           ctx.clearRect(0, 0, viewW, viewH)
 
-          if (!items.length) return
+          const hasAny = items.length > 0 || Boolean(localDraftItem)
+          if (!hasAny) return
 
           const currentNow = syncBaseNow + (perfNow - syncPerfAt)
           const tSec = perfNow / 1000
@@ -847,6 +1110,7 @@
           const alive = []
           for (let i = 0; i < items.length; i++) {
             const item = items[i]
+            if (localDraftItem && item.id === localDraftItem.id) continue
             const alpha = computeAlpha(item, currentNow)
             if (alpha <= 0) continue
             alive.push(item)
@@ -854,22 +1118,582 @@
             else if (item.kind === 'shape') drawShapeItem(item, alpha, scale)
             else if (item.kind === 'text') drawTextItem(item, alpha, currentNow, scale)
           }
+          if (localDraftItem) {
+            if (localDraftItem.kind === 'stroke') drawStrokeItem(localDraftItem, 1, tSec, scale)
+            else if (localDraftItem.kind === 'shape') drawShapeItem(localDraftItem, 1, scale)
+          }
 
           items = alive
-          if (items.length > 0) {
+          if (items.length > 0 || localDraftItem) {
             rafId = requestAnimationFrame(render)
           }
         }
 
         function ensureLoop() {
-          if (!rafId && items.length > 0) {
+          if (!rafId && (items.length > 0 || localDraftItem)) {
             rafId = requestAnimationFrame(render)
           }
         }
 
+        // Interactive Host Top-of-Screen Borderless Annotation Dock
+        const dockEl = document.getElementById('host-dock')
+        const subEl = document.getElementById('hd-sub')
+        const colorsEl = document.getElementById('hd-colors')
+        const widthSlider = document.getElementById('hd-width')
+        const modeDrawBtn = document.getElementById('hd-mode-draw')
+        const modePassBtn = document.getElementById('hd-mode-pass')
+        const undoBtn = document.getElementById('hd-undo')
+        const clearBtn = document.getElementById('hd-clear')
+        const closeBtn = document.getElementById('hd-close')
+        const catsEl = document.getElementById('hd-cats')
+        const textBoxEl = document.getElementById('text-box')
+        const textInputEl = document.getElementById('text-input')
+
+        const PALETTE_COLORS = ['#b5f369', '#ff4d6d', '#38d9ff', '#ffbe3b', '#c084fc', '#ff7b3b', '#34f5a8', '#ffffff']
+        const BRUSH_LIST = [
+          ['pen', 'Pen'],
+          ['neon', 'Neon'],
+          ['sparkle', 'Sparkle'],
+          ['plasma', 'Plasma'],
+          ['rainbow', 'Rainbow'],
+          ['highlighter', 'Highlighter'],
+          ['chalk', 'Chalk'],
+        ]
+        const SHAPE_LIST = [
+          ['arrow', 'Arrow'],
+          ['rect', 'Rect'],
+          ['ellipse', 'Ellipse'],
+          ['line', 'Line'],
+        ]
+        const BRUSH_SET = new Set(BRUSH_LIST.map((x) => x[0]))
+        const SHAPE_SET = new Set(SHAPE_LIST.map((x) => x[0]))
+
+        let hostState = {
+          enabled: false,
+          hostId: '',
+          selfName: 'You',
+          tool: 'pen',
+          color: '#b5f369',
+          width: 2,
+          textStyle: 'pill',
+          textSize: 'md',
+          fadeSeconds: 3,
+          canUndo: false,
+        }
+        let drawActive = true
+        let lastBrush = 'pen'
+        let lastShape = 'arrow'
+        let activeSession = null
+        let textDraft = null
+        let seqCounter = 0
+
+        function round4(v) {
+          return Math.round(clamp(v, 0, 1) * 10000) / 10000
+        }
+        function makeId(prefix) {
+          seqCounter = (seqCounter + 1) % 100000
+          return prefix + '_o_' + Date.now().toString(36) + '_' + seqCounter.toString(36)
+        }
+        function widthToSlider(w) {
+          return Math.round(((clamp(Number(w) || 2, 1, 5) - 1) / 4) * 100)
+        }
+        function sliderToWidth(s) {
+          return Math.round((1 + (clamp(Number(s) || 0, 0, 100) / 100) * 4) * 100) / 100
+        }
+        function emitState() {
+          window.streamOverlay?.sendControl?.({
+            type: 'state',
+            tool: hostState.tool,
+            color: hostState.color,
+            width: hostState.width,
+            textStyle: hostState.textStyle,
+            textSize: hostState.textSize,
+          })
+        }
+        function syncCanvasCursor() {
+          if (!canvas || !canvas.classList) return
+          const interactive = hostState.enabled && drawActive
+          canvas.classList.toggle('is-drawing', interactive)
+          canvas.dataset.cursor =
+            hostState.tool === 'text' ? 'text' : hostState.tool === 'eraser' ? 'eraser' : 'draw'
+        }
+        function renderSubstrip() {
+          if (!subEl) return
+          subEl.innerHTML = ''
+          if (!hostState.enabled) {
+            subEl.hidden = true
+            return
+          }
+          if (BRUSH_SET.has(hostState.tool)) {
+            subEl.hidden = false
+            for (const [id, label] of BRUSH_LIST) {
+              const btn = document.createElement('button')
+              btn.type = 'button'
+              btn.className = 'hd-subpill' + (hostState.tool === id ? ' is-active' : '')
+              btn.textContent = label
+              btn.addEventListener('click', () => {
+                hostState.tool = id
+                lastBrush = id
+                drawActive = true
+                window.streamOverlay?.setMouseIgnore?.(false)
+                emitState()
+                renderDock()
+              })
+              subEl.appendChild(btn)
+            }
+          } else if (SHAPE_SET.has(hostState.tool)) {
+            subEl.hidden = false
+            for (const [id, label] of SHAPE_LIST) {
+              const btn = document.createElement('button')
+              btn.type = 'button'
+              btn.className = 'hd-subpill' + (hostState.tool === id ? ' is-active' : '')
+              btn.textContent = label
+              btn.addEventListener('click', () => {
+                hostState.tool = id
+                lastShape = id
+                drawActive = true
+                window.streamOverlay?.setMouseIgnore?.(false)
+                emitState()
+                renderDock()
+              })
+              subEl.appendChild(btn)
+            }
+          } else if (hostState.tool === 'text') {
+            subEl.hidden = false
+            for (const [st, label] of [
+              ['pill', 'Pill'],
+              ['neon', 'Neon'],
+            ]) {
+              const btn = document.createElement('button')
+              btn.type = 'button'
+              btn.className = 'hd-subpill' + (hostState.textStyle === st ? ' is-active' : '')
+              btn.textContent = label
+              btn.addEventListener('click', () => {
+                hostState.textStyle = st
+                emitState()
+                renderDock()
+              })
+              subEl.appendChild(btn)
+            }
+            const sep = document.createElement('span')
+            sep.className = 'hd-sep'
+            subEl.appendChild(sep)
+            for (const [sz, label] of [
+              ['sm', 'S'],
+              ['md', 'M'],
+              ['lg', 'L'],
+            ]) {
+              const btn = document.createElement('button')
+              btn.type = 'button'
+              btn.className = 'hd-subpill' + (hostState.textSize === sz ? ' is-active' : '')
+              btn.textContent = label
+              btn.addEventListener('click', () => {
+                hostState.textSize = sz
+                emitState()
+                renderDock()
+              })
+              subEl.appendChild(btn)
+            }
+          } else {
+            subEl.hidden = true
+          }
+        }
+        function renderDock() {
+          if (!dockEl) return
+          dockEl.classList.toggle('is-open', Boolean(hostState.enabled))
+          if (modeDrawBtn) modeDrawBtn.classList.toggle('is-active', drawActive)
+          if (modePassBtn) modePassBtn.classList.toggle('is-active', !drawActive)
+          if (catsEl) {
+            const activeCat = BRUSH_SET.has(hostState.tool)
+              ? 'brush'
+              : SHAPE_SET.has(hostState.tool)
+                ? 'shape'
+                : hostState.tool
+            for (const btn of catsEl.querySelectorAll('button[data-cat]')) {
+              btn.classList.toggle('is-active', btn.dataset.cat === activeCat)
+            }
+          }
+          if (colorsEl) {
+            for (const btn of colorsEl.querySelectorAll('button[data-color]')) {
+              btn.classList.toggle('is-active', btn.dataset.color === hostState.color.toLowerCase())
+            }
+          }
+          if (widthSlider) {
+            const pct = widthToSlider(hostState.width)
+            widthSlider.value = String(pct)
+            widthSlider.style.setProperty('--pct', pct + '%')
+          }
+          if (undoBtn) undoBtn.disabled = !hostState.canUndo
+          syncCanvasCursor()
+          renderSubstrip()
+        }
+
+        function closeTextBox(commit) {
+          if (!textDraft || !textBoxEl || !textInputEl) return
+          const draft = textDraft
+          textDraft = null
+          textBoxEl.classList.remove('is-open')
+          const val = (textInputEl.value || '').trim()
+          textInputEl.value = ''
+          if (commit && val) {
+            window.streamOverlay?.sendPacket?.({
+              t: 'x',
+              h: hostState.hostId,
+              id: draft.id,
+              n: hostState.selfName,
+              c: hostState.color,
+              x: draft.x,
+              y: draft.y,
+              text: val.slice(0, 140),
+              sz: hostState.textSize,
+              st: hostState.textStyle,
+              ttl: Math.round(hostState.fadeSeconds * 1000),
+              done: true,
+            })
+          }
+        }
+
+        function pointToSegDist(px, py, ax, ay, bx, by) {
+          const dx = bx - ax
+          const dy = by - ay
+          const lenSq = dx * dx + dy * dy
+          if (lenSq <= 1e-10) return Math.hypot(px - ax, py - ay)
+          const t = clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1)
+          return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+        }
+
+        function eraseAt(nx, ny, erased) {
+          for (let idx = items.length - 1; idx >= 0; idx--) {
+            const it = items[idx]
+            if (erased.has(it.id)) continue
+            const r = 0.028 + (it.width || 2) * 0.004
+            let hit = false
+            if (it.kind === 'stroke' && Array.isArray(it.points)) {
+              if (it.points.length === 1) {
+                hit = Math.hypot(nx - it.points[0][0], ny - it.points[0][1]) <= r
+              } else {
+                for (let i = 1; i < it.points.length; i++) {
+                  if (pointToSegDist(nx, ny, it.points[i - 1][0], it.points[i - 1][1], it.points[i][0], it.points[i][1]) <= r) {
+                    hit = true
+                    break
+                  }
+                }
+              }
+            } else if (it.kind === 'shape') {
+              hit = pointToSegDist(nx, ny, it.x1, it.y1, it.x2, it.y2) <= r + 0.015
+            } else if (it.kind === 'text') {
+              hit = Math.abs(nx - it.x) <= 0.14 && Math.abs(ny - it.y) <= 0.06
+            }
+            if (hit) {
+              erased.add(it.id)
+              window.streamOverlay?.sendPacket?.({ t: 'd', h: hostState.hostId, id: it.id })
+              return
+            }
+          }
+        }
+
+        if (dockEl && colorsEl && widthSlider && canvas.addEventListener) {
+          for (const hex of PALETTE_COLORS) {
+            const btn = document.createElement('button')
+            btn.type = 'button'
+            btn.className = 'hd-swatch'
+            btn.dataset.color = hex
+            btn.style.setProperty('--sw', hex)
+            btn.setAttribute('aria-label', 'Color ' + hex)
+            const dot = document.createElement('span')
+            dot.className = 'hd-swatch-dot'
+            dot.style.background = hex
+            btn.appendChild(dot)
+            btn.addEventListener('click', () => {
+              hostState.color = hex
+              emitState()
+              renderDock()
+            })
+            colorsEl.appendChild(btn)
+          }
+
+          dockEl.addEventListener('pointerenter', () => {
+            if (hostState.enabled && !drawActive) window.streamOverlay?.setMouseIgnore?.(false)
+          })
+          dockEl.addEventListener('pointerleave', () => {
+            if (hostState.enabled && !drawActive) window.streamOverlay?.setMouseIgnore?.(true)
+          })
+
+          modeDrawBtn?.addEventListener('click', () => {
+            drawActive = true
+            window.streamOverlay?.setMouseIgnore?.(false)
+            renderDock()
+          })
+          modePassBtn?.addEventListener('click', () => {
+            closeTextBox(true)
+            drawActive = false
+            activeSession = null
+            localDraftItem = null
+            renderDock()
+          })
+          catsEl?.addEventListener('click', (e) => {
+            const btn = e.target.closest?.('button[data-cat]')
+            if (!btn) return
+            const cat = btn.dataset.cat
+            if (cat === 'brush') hostState.tool = lastBrush
+            else if (cat === 'shape') hostState.tool = lastShape
+            else if (cat === 'text' || cat === 'eraser') hostState.tool = cat
+            drawActive = true
+            window.streamOverlay?.setMouseIgnore?.(false)
+            emitState()
+            renderDock()
+          })
+          widthSlider.addEventListener('input', () => {
+            const pct = Number(widthSlider.value)
+            widthSlider.style.setProperty('--pct', pct + '%')
+            hostState.width = sliderToWidth(pct)
+            emitState()
+          })
+          undoBtn?.addEventListener('click', () => {
+            window.streamOverlay?.sendControl?.({ type: 'undo' })
+          })
+          clearBtn?.addEventListener('click', () => {
+            closeTextBox(false)
+            window.streamOverlay?.sendControl?.({ type: 'clear' })
+          })
+          closeBtn?.addEventListener('click', () => {
+            closeTextBox(false)
+            localDraftItem = null
+            activeSession = null
+            hostState.enabled = false
+            renderDock()
+            window.streamOverlay?.sendControl?.({ type: 'close' })
+          })
+
+          textInputEl?.addEventListener('keydown', (e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              closeTextBox(true)
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              closeTextBox(false)
+            }
+          })
+          textInputEl?.addEventListener('blur', () => {
+            if (textDraft) closeTextBox(true)
+          })
+
+          window.addEventListener('keydown', (e) => {
+            if (!hostState.enabled) return
+            if (e.key === 'Escape') {
+              if (textDraft) {
+                closeTextBox(false)
+                return
+              }
+              localDraftItem = null
+              activeSession = null
+              hostState.enabled = false
+              renderDock()
+              window.streamOverlay?.sendControl?.({ type: 'close' })
+            }
+          })
+
+          canvas.addEventListener('pointerdown', (e) => {
+            if (!hostState.enabled || !drawActive || !hostState.hostId) return
+            if (e.button !== 0 && e.pointerType === 'mouse') return
+            if (textDraft) closeTextBox(true)
+
+            const nx = round4(e.clientX / Math.max(1, viewW))
+            const ny = round4(e.clientY / Math.max(1, viewH))
+            const ttlMs = Math.round(hostState.fadeSeconds * 1000)
+
+            if (hostState.tool === 'text' && textBoxEl && textInputEl) {
+              e.preventDefault()
+              textDraft = { id: makeId('t'), x: nx, y: ny }
+              textBoxEl.style.left = clamp(e.clientX, 12, Math.max(12, viewW - 220)) + 'px'
+              textBoxEl.style.top = clamp(e.clientY, 64, Math.max(64, viewH - 54)) + 'px'
+              textInputEl.style.borderLeftColor = hostState.color
+              textBoxEl.classList.add('is-open')
+              textInputEl.value = ''
+              requestAnimationFrame(() => textInputEl.focus())
+              return
+            }
+
+            e.preventDefault()
+            canvas.setPointerCapture?.(e.pointerId)
+
+            if (hostState.tool === 'eraser') {
+              const erased = new Set()
+              activeSession = { kind: 'eraser', pointerId: e.pointerId, erased }
+              eraseAt(nx, ny, erased)
+              return
+            }
+
+            const seed = Math.max(1, Math.floor(Math.random() * 2147483646))
+            if (BRUSH_SET.has(hostState.tool)) {
+              const id = makeId('s')
+              const now = Date.now()
+              localDraftItem = {
+                id,
+                kind: 'stroke',
+                tool: hostState.tool,
+                color: hostState.color,
+                width: hostState.width,
+                authorName: hostState.selfName,
+                points: [[nx, ny]],
+                startedAt: now,
+                finishedAt: null,
+                ttlMs,
+                seed,
+              }
+              ensureLoop()
+              window.streamOverlay?.sendPacket?.({
+                t: 's',
+                h: hostState.hostId,
+                id,
+                n: hostState.selfName,
+                c: hostState.color,
+                tool: hostState.tool,
+                w: hostState.width,
+                p: [nx, ny],
+                ttl: ttlMs,
+                seed,
+              })
+              activeSession = {
+                kind: 'stroke',
+                id,
+                pointerId: e.pointerId,
+                lastX: nx,
+                lastY: ny,
+                pending: [],
+                lastFlush: performance.now(),
+              }
+              return
+            }
+
+            if (SHAPE_SET.has(hostState.tool)) {
+              const id = makeId('g')
+              const now = Date.now()
+              localDraftItem = {
+                id,
+                kind: 'shape',
+                tool: hostState.tool,
+                color: hostState.color,
+                width: hostState.width,
+                authorName: hostState.selfName,
+                x1: nx,
+                y1: ny,
+                x2: nx,
+                y2: ny,
+                startedAt: now,
+                finishedAt: null,
+                ttlMs,
+                seed,
+              }
+              ensureLoop()
+              window.streamOverlay?.sendPacket?.({
+                t: 's',
+                h: hostState.hostId,
+                id,
+                n: hostState.selfName,
+                c: hostState.color,
+                tool: hostState.tool,
+                w: hostState.width,
+                p: [nx, ny],
+                ttl: ttlMs,
+                seed,
+              })
+              activeSession = {
+                kind: 'shape',
+                id,
+                pointerId: e.pointerId,
+                lastX: nx,
+                lastY: ny,
+                lastSend: performance.now(),
+              }
+            }
+          })
+
+          canvas.addEventListener('pointermove', (e) => {
+            if (!activeSession || activeSession.pointerId !== e.pointerId) return
+            const nx = round4(e.clientX / Math.max(1, viewW))
+            const ny = round4(e.clientY / Math.max(1, viewH))
+
+            if (activeSession.kind === 'eraser') {
+              eraseAt(nx, ny, activeSession.erased)
+              return
+            }
+
+            if (activeSession.kind === 'stroke') {
+              if (Math.hypot(nx - activeSession.lastX, ny - activeSession.lastY) < 0.0022) return
+              activeSession.lastX = nx
+              activeSession.lastY = ny
+              if (localDraftItem && localDraftItem.kind === 'stroke') {
+                localDraftItem.points.push([nx, ny])
+                ensureLoop()
+              }
+              activeSession.pending.push(nx, ny)
+              if (performance.now() - activeSession.lastFlush >= 28 || activeSession.pending.length >= 24) {
+                const pts = activeSession.pending
+                activeSession.pending = []
+                activeSession.lastFlush = performance.now()
+                window.streamOverlay?.sendPacket?.({ t: 'p', h: hostState.hostId, id: activeSession.id, pts })
+              }
+              return
+            }
+
+            if (activeSession.kind === 'shape') {
+              if (Math.hypot(nx - activeSession.lastX, ny - activeSession.lastY) < 0.001) return
+              activeSession.lastX = nx
+              activeSession.lastY = ny
+              if (localDraftItem && localDraftItem.kind === 'shape') {
+                localDraftItem.x2 = nx
+                localDraftItem.y2 = ny
+                ensureLoop()
+              }
+              if (performance.now() - activeSession.lastSend >= 35) {
+                activeSession.lastSend = performance.now()
+                window.streamOverlay?.sendPacket?.({
+                  t: 'u',
+                  h: hostState.hostId,
+                  id: activeSession.id,
+                  x2: nx,
+                  y2: ny,
+                })
+              }
+            }
+          })
+
+          const finishPointer = (e) => {
+            if (!activeSession || activeSession.pointerId !== e.pointerId) return
+            const s = activeSession
+            activeSession = null
+            try {
+              if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
+            } catch {}
+            if (s.kind === 'stroke') {
+              const rem = s.pending.length ? s.pending : undefined
+              s.pending = []
+              window.streamOverlay?.sendPacket?.({
+                t: 'e',
+                h: hostState.hostId,
+                id: s.id,
+                ...(rem ? { pts: rem } : {}),
+              })
+            } else if (s.kind === 'shape') {
+              window.streamOverlay?.sendPacket?.({
+                t: 'e',
+                h: hostState.hostId,
+                id: s.id,
+                x2: s.lastX,
+                y2: s.lastY,
+              })
+            }
+            localDraftItem = null
+          }
+          canvas.addEventListener('pointerup', finishPointer)
+          canvas.addEventListener('pointercancel', finishPointer)
+        }
+
         window.addEventListener('resize', () => {
           resizeCanvas()
-          if (items.length > 0) ensureLoop()
+          if (items.length > 0 || localDraftItem) ensureLoop()
         })
 
         resizeCanvas()
@@ -883,13 +1707,29 @@
                 : Date.now()
             syncPerfAt = performance.now()
             items = list
-            if (!items.length) {
+            if (!items.length && !localDraftItem) {
               stopLoop()
               ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
               ctx.clearRect(0, 0, viewW, viewH)
               return
             }
             ensureLoop()
+          })
+          window.streamOverlay.onAnnotate?.((cfg) => {
+            if (!cfg || typeof cfg !== 'object') return
+            const wasEnabled = hostState.enabled
+            hostState = { ...hostState, ...cfg }
+            if (BRUSH_SET.has(hostState.tool)) lastBrush = hostState.tool
+            if (SHAPE_SET.has(hostState.tool)) lastShape = hostState.tool
+            if (hostState.enabled && !wasEnabled) {
+              drawActive = true
+              window.streamOverlay?.setMouseIgnore?.(false)
+            } else if (!hostState.enabled) {
+              closeTextBox(false)
+              activeSession = null
+              localDraftItem = null
+            }
+            renderDock()
           })
           window.streamOverlay.ready()
         }

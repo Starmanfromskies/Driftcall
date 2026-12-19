@@ -1,0 +1,66 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  inferMediaMime,
+  isGifVideoName,
+  isLikelyVideoGifBytes,
+  isSilentMp4Bytes,
+  isVideoGifMedia,
+} from '../src/gifMedia.ts'
+
+function box(type, payload) {
+  const body = Buffer.isBuffer(payload) ? payload : Buffer.concat(payload)
+  const out = Buffer.alloc(8 + body.length)
+  out.writeUInt32BE(out.length, 0)
+  out.write(type, 4, 4, 'ascii')
+  body.copy(out, 8)
+  return out
+}
+
+function hdlrBox(handlerType) {
+  const payload = Buffer.alloc(24)
+  // 4 bytes version/flags, 4 bytes pre_defined, 4 bytes handler_type
+  payload.write(handlerType, 8, 4, 'ascii')
+  return box('hdlr', payload)
+}
+
+function makeMp4(handlers) {
+  const ftyp = box('ftyp', Buffer.from('isom\x00\x00\x02\x00isomavc1'))
+  const traks = handlers.map((h) => box('trak', [box('mdia', [hdlrBox(h)])]))
+  const moov = box('moov', traks)
+  const mdat = box('mdat', Buffer.from('soun-fake-payload-inside-mdat'))
+  return Buffer.concat([ftyp, moov, mdat])
+}
+
+test('inferMediaMime handles standard and application/octet-stream GIF/MP4/WebM files', () => {
+  assert.equal(inferMediaMime('doc_2026-12-19_13-52-05.mp4', 'application/octet-stream'), 'video/mp4')
+  assert.equal(inferMediaMime('doc_2026-12-19_13-52-05.mp4', ''), 'video/mp4')
+  assert.equal(inferMediaMime('clip.webm', 'application/octet-stream'), 'video/webm')
+  assert.equal(inferMediaMime('funny.gif', ''), 'image/gif')
+  assert.equal(inferMediaMime('loop.webp', 'image/webp'), 'image/webp')
+  assert.equal(isVideoGifMedia('doc_2026-12-19_13-52-05.mp4', 'application/octet-stream'), true)
+  assert.equal(isVideoGifMedia('funny.gif', 'image/gif'), false)
+})
+
+test('isGifVideoName recognizes gif- prefix and Telegram saved GIF filenames', () => {
+  assert.equal(isGifVideoName('doc_2026-12-19_13-52-05.mp4'), true)
+  assert.equal(isGifVideoName('gif-cat-dance.mp4'), true)
+  assert.equal(isGifVideoName('gif-wave.webm'), true)
+  assert.equal(isGifVideoName('holiday-video.mp4'), false)
+  assert.equal(isGifVideoName('photo.png'), false)
+})
+
+test('isSilentMp4Bytes detects video-only MP4 GIFs and ignores audio-bearing MP4 videos and mdat noise', () => {
+  const silentMp4 = makeMp4(['vide'])
+  const videoWithAudio = makeMp4(['vide', 'soun'])
+  const audioOnly = makeMp4(['soun'])
+
+  assert.equal(isSilentMp4Bytes(silentMp4), true)
+  assert.equal(isSilentMp4Bytes(videoWithAudio), false)
+  assert.equal(isSilentMp4Bytes(audioOnly), false)
+  assert.equal(isSilentMp4Bytes(new Uint8Array([1, 2, 3, 4])), false)
+
+  assert.equal(isLikelyVideoGifBytes('renamed-gif.mp4', silentMp4), true)
+  assert.equal(isLikelyVideoGifBytes('movie.mp4', videoWithAudio), false)
+  assert.equal(isLikelyVideoGifBytes('doc_2026-12-19_13-52-05.mp4', videoWithAudio), true)
+})

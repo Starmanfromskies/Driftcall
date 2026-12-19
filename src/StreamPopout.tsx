@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { LocalVideoTrack, RemoteVideoTrack } from 'livekit-client'
-import { ArrowLeftToLine } from 'lucide-react'
+import { ArrowLeftToLine, Minus, Square, X } from 'lucide-react'
+import { Clearwave } from './Clearwave'
 import {
   type AudiencePacket,
   type AudiencePermissions,
@@ -32,10 +33,131 @@ const popoutCss = `
     font-size: 13px;
     user-select: none;
   }
-  .sp-wrap {
-    position: relative;
+  .sp-shell {
     width: 100%;
     height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: #090a0d;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .sp-shell[data-full="true"] {
+    border: 0;
+  }
+  .sp-titlebar {
+    height: 36px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 12px;
+    background: #101114;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    color: #eee;
+    font-size: 12.5px;
+    font-weight: 640;
+    -webkit-app-region: drag;
+    z-index: 20;
+  }
+  .sp-shell[data-full="true"] .sp-titlebar {
+    display: none;
+  }
+  .sp-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+    color: #f2f3f6;
+    font-weight: 680;
+    letter-spacing: -0.015em;
+  }
+  .sp-brand svg {
+    color: #b5f369;
+  }
+  .sp-divider {
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
+  }
+  .sp-title-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .sp-stream-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #e6e8f0;
+    font-weight: 560;
+  }
+  .sp-stretch {
+    flex: 1;
+    min-width: 8px;
+  }
+  .sp-title-actions {
+    display: inline-flex;
+    align-items: center;
+    height: 100%;
+    flex-shrink: 0;
+    -webkit-app-region: no-drag;
+  }
+  .sp-return-btn {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    margin-right: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    color: #e4e6ee;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 580;
+    cursor: pointer;
+    transition: background 0.14s, border-color 0.14s, color 0.14s;
+  }
+  .sp-return-btn:hover {
+    background: rgba(181, 243, 105, 0.14);
+    border-color: rgba(181, 243, 105, 0.36);
+    color: #fff;
+  }
+  .sp-win-btn {
+    border: 0;
+    background: transparent;
+    color: #b1b2bc;
+    width: 39px;
+    height: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.14s, color 0.14s;
+  }
+  .sp-win-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+  }
+  .sp-win-btn.sp-win-close:hover {
+    background: #df4859;
+    color: #fff;
+  }
+  .sp-win-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .sp-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
     display: grid;
     place-items: center;
     background: #090a0d;
@@ -55,47 +177,6 @@ const popoutCss = `
     text-align: center;
     padding: 16px;
   }
-  .sp-bar {
-    position: absolute;
-    left: 12px;
-    right: 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    transition: opacity 0.2s ease, transform 0.2s ease;
-    pointer-events: none;
-    z-index: 14;
-  }
-  .sp-bar > * {
-    pointer-events: auto;
-  }
-  .sp-top {
-    top: 12px;
-    justify-content: flex-start;
-  }
-  .sp-wrap[data-idle="true"] .sp-bar,
-  .sp-wrap[data-full="true"] .sp-bar {
-    opacity: 0;
-    pointer-events: none;
-  }
-  .sp-wrap[data-idle="true"] .sp-bar > *,
-  .sp-wrap[data-full="true"] .sp-bar > * {
-    pointer-events: none;
-  }
-  .sp-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 6px 10px;
-    border-radius: 10px;
-    background: rgba(16, 17, 21, 0.88);
-    border: 1px solid rgba(181, 243, 105, 0.14);
-    backdrop-filter: blur(14px);
-    color: #f2f3f6;
-    font-size: 12px;
-    font-weight: 550;
-    max-width: 100%;
-  }
   .sp-live {
     font-size: 10px;
     font-weight: 750;
@@ -104,11 +185,15 @@ const popoutCss = `
     background: linear-gradient(135deg, #ff3b5c, #df304c);
     color: #fff;
     letter-spacing: 0.05em;
+    flex-shrink: 0;
   }
   .sp-stats {
     font-variant-numeric: tabular-nums;
     font-size: 11px;
-    color: #cfd2dc;
+    color: #9da1ae;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .sp-paused {
     position: absolute;
@@ -120,27 +205,6 @@ const popoutCss = `
     color: #ffd799;
     font-size: 12px;
     font-weight: 550;
-  }
-  .sp-return-btn {
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 10px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    background: rgba(20, 22, 27, 0.88);
-    color: #e8e9ef;
-    font: inherit;
-    font-size: 12px;
-    font-weight: 580;
-    cursor: pointer;
-    backdrop-filter: blur(14px);
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
-  }
-  .sp-return-btn:hover {
-    background: rgba(181, 243, 105, 0.14);
-    border-color: rgba(181, 243, 105, 0.35);
-    color: #fff;
   }
   .sp-wrap .sd-shell.sd-inline {
     opacity: 1;
@@ -420,134 +484,182 @@ export function StreamPopout({
   }
 
   if (!mount) return null
+  const isDesktop = window.drift.platform !== 'web'
+  const handleWindowChrome = (action: 'min' | 'max' | 'close') => {
+    if (window.drift.popoutChrome) {
+      window.drift.popoutChrome(action)
+    } else if (action === 'close') {
+      winRef.current?.close()
+    }
+  }
   return createPortal(
-    <div
-      className="sp-wrap"
-      data-idle={idle && !paletteOpen && !hostMenuOpen ? 'true' : 'false'}
-      data-full={isFull ? 'true' : 'false'}
-      onMouseMove={bumpActivity}
-      onMouseEnter={bumpActivity}
-      onFocus={bumpActivity}
-      onDoubleClick={() => {
-        if (!canAnnotate) toggleFullscreen()
-      }}
-    >
-      {track ? (
-        <PopoutVideo
-          track={track}
-          local={local}
-          streamPaused={streamPaused}
-          videoRef={videoRef}
-          onStats={setStats}
-        />
-      ) : (
-        <div className="sp-empty">Waiting for stream…</div>
-      )}
-
-      {track && (
-        <AudienceCanvas
-          hostId={hostId}
-          isHost={local}
-          selfId={selfId}
-          selfName={selfName}
-          store={audienceStore}
-          permissions={audiencePermissions}
-          active={canAnnotate}
-          tool={audienceTool}
-          color={audienceColor}
-          width={audienceWidth}
-          textStyle={audienceTextStyle}
-          textSize={audienceTextSize}
-          videoRef={videoRef}
-          onSendPacket={onSendAudiencePacket}
-        />
-      )}
-
-      <div className="sp-bar sp-top">
-        <span className="sp-pill">
+    <div className="sp-shell" data-full={isFull ? 'true' : 'false'}>
+      <header className="sp-titlebar">
+        <span className="sp-brand">
+          <Clearwave size={17} />
+          Lucid
+        </span>
+        <span className="sp-divider" aria-hidden="true" />
+        <span className="sp-title-meta">
           <span className="sp-live">LIVE</span>
-          <span>
+          <span className="sp-stream-name">
             {name}
             {local ? ' (you)' : ''} · Screen
           </span>
           {stats && <span className="sp-stats">{stats}</span>}
         </span>
-        <button type="button" className="sp-return-btn" title="Return stream to stage" onClick={onReturn}>
-          <ArrowLeftToLine size={14} />
-          Return to stage
-        </button>
-      </div>
+        <span className="sp-stretch" />
+        <div className="sp-title-actions">
+          <button type="button" className="sp-return-btn" title="Return stream to stage" onClick={onReturn}>
+            <ArrowLeftToLine size={13} />
+            Return to stage
+          </button>
+          {isDesktop && (
+            <>
+              <button
+                type="button"
+                className="sp-win-btn"
+                title="Minimize"
+                aria-label="Minimize window"
+                onClick={() => handleWindowChrome('min')}
+              >
+                <Minus />
+              </button>
+              <button
+                type="button"
+                className="sp-win-btn"
+                title="Maximize"
+                aria-label="Maximize window"
+                onClick={() => handleWindowChrome('max')}
+              >
+                <Square />
+              </button>
+              <button
+                type="button"
+                className="sp-win-btn sp-win-close"
+                title="Close stream window"
+                aria-label="Close stream window"
+                onClick={() => handleWindowChrome('close')}
+              >
+                <X />
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+      <div
+        className="sp-wrap"
+        data-idle={idle && !paletteOpen && !hostMenuOpen ? 'true' : 'false'}
+        data-full={isFull ? 'true' : 'false'}
+        onMouseMove={bumpActivity}
+        onMouseEnter={bumpActivity}
+        onFocus={bumpActivity}
+        onDoubleClick={() => {
+          if (!canAnnotate) toggleFullscreen()
+        }}
+      >
+        {track ? (
+          <PopoutVideo
+            track={track}
+            local={local}
+            streamPaused={streamPaused}
+            videoRef={videoRef}
+            onStats={setStats}
+          />
+        ) : (
+          <div className="sp-empty">Waiting for stream…</div>
+        )}
 
-      <StreamDock
-        name={name}
-        local={local}
-        isFullscreen={isFull}
-        isExpanded={true}
-        stats={stats}
-        streamVolume={streamVolume}
-        streamMuted={streamMuted}
-        onStreamVolume={onStreamVolume}
-        onToggleStreamMute={onToggleStreamMute}
-        popoutState="hidden"
-        onToggleFullscreen={toggleFullscreen}
-        onLeaveStream={!local ? onLeave : undefined}
-        onStopSharing={local ? onStopSharing : undefined}
-        audienceState={audienceState}
-        audienceEnabledByHost={audiencePermissions.enabled}
-        audienceOpen={local ? hostMenuOpen || paletteOpen : paletteOpen}
-        activeAnnotationCount={audienceCount}
-        onToggleAudience={handleToggleAudience}
-        keepOpen={hostMenuOpen}
-        targetDocument={winRef.current?.document}
-        popover={
-          local && hostMenuOpen && onUpdateHostPermissions ? (
-            <HostAudiencePopover
-              permissions={audiencePermissions}
-              onChange={onUpdateHostPermissions}
-              onOpenPalette={() => {
-                setHostMenuOpen(false)
-                setPaletteOpen((v) => !v)
-              }}
-              onClearAll={() => {
-                audienceStore.applyPacket({ t: 'c', h: hostId }, selfId)
-                onSendAudiencePacket({ t: 'c', h: hostId })
-              }}
-              paletteOpen={paletteOpen}
-              activeCount={audienceCount}
-              showOverlayOption={showDesktopOverlayToggle}
-              onClose={() => setHostMenuOpen(false)}
-            />
-          ) : null
-        }
-      />
+        {track && (
+          <AudienceCanvas
+            hostId={hostId}
+            isHost={local}
+            selfId={selfId}
+            selfName={selfName}
+            store={audienceStore}
+            permissions={audiencePermissions}
+            active={canAnnotate}
+            tool={audienceTool}
+            color={audienceColor}
+            width={audienceWidth}
+            textStyle={audienceTextStyle}
+            textSize={audienceTextSize}
+            videoRef={videoRef}
+            onSendPacket={onSendAudiencePacket}
+          />
+        )}
 
-      {canAnnotate && (
-        <AudiencePalette
-          isHost={local}
-          permissions={audiencePermissions}
-          tool={audienceTool}
-          color={audienceColor}
-          width={audienceWidth}
-          textStyle={audienceTextStyle}
-          textSize={audienceTextSize}
-          canUndo={audienceStore.getActiveItems(hostId).some((item) => item.authorId === selfId)}
-          onToolChange={onAudienceTool}
-          onColorChange={onAudienceColor}
-          onWidthChange={onAudienceWidth}
-          onTextStyleChange={onAudienceTextStyle}
-          onTextSizeChange={onAudienceTextSize}
-          onUndo={() => {
-            const removedId = audienceStore.undoLast(hostId, selfId)
-            if (removedId) onSendAudiencePacket({ t: 'd', h: hostId, id: removedId })
-          }}
-          onClear={() => {
-            const packet: AudiencePacket = local ? { t: 'c', h: hostId } : { t: 'c', h: hostId, own: true }
-            audienceStore.applyPacket(packet, selfId)
-            onSendAudiencePacket(packet)
-          }}
-          onClose={() => setPaletteOpen(false)}
+        <StreamDock
+          name={name}
+          local={local}
+          isFullscreen={isFull}
+          isExpanded={true}
+          stats={stats}
+          streamVolume={streamVolume}
+          streamMuted={streamMuted}
+          onStreamVolume={onStreamVolume}
+          onToggleStreamMute={onToggleStreamMute}
+          popoutState="hidden"
+          onToggleFullscreen={toggleFullscreen}
+          onLeaveStream={!local ? onLeave : undefined}
+          onStopSharing={local ? onStopSharing : undefined}
+          audienceState={audienceState}
+          audienceEnabledByHost={audiencePermissions.enabled}
+          audienceOpen={local ? hostMenuOpen || paletteOpen : paletteOpen}
+          activeAnnotationCount={audienceCount}
+          onToggleAudience={handleToggleAudience}
+          keepOpen={hostMenuOpen}
+          targetDocument={winRef.current?.document}
+          popover={
+            local && hostMenuOpen && onUpdateHostPermissions ? (
+              <HostAudiencePopover
+                permissions={audiencePermissions}
+                onChange={onUpdateHostPermissions}
+                onOpenPalette={() => {
+                  setHostMenuOpen(false)
+                  setPaletteOpen((v) => !v)
+                }}
+                onClearAll={() => {
+                  audienceStore.applyPacket({ t: 'c', h: hostId }, selfId)
+                  onSendAudiencePacket({ t: 'c', h: hostId })
+                }}
+                paletteOpen={paletteOpen}
+                activeCount={audienceCount}
+                showOverlayOption={showDesktopOverlayToggle}
+                onClose={() => setHostMenuOpen(false)}
+              />
+            ) : null
+          }
         />
-      )}
+
+        {canAnnotate && (
+          <AudiencePalette
+            isHost={local}
+            permissions={audiencePermissions}
+            tool={audienceTool}
+            color={audienceColor}
+            width={audienceWidth}
+            textStyle={audienceTextStyle}
+            textSize={audienceTextSize}
+            canUndo={audienceStore.getActiveItems(hostId).some((item) => item.authorId === selfId)}
+            onToolChange={onAudienceTool}
+            onColorChange={onAudienceColor}
+            onWidthChange={onAudienceWidth}
+            onTextStyleChange={onAudienceTextStyle}
+            onTextSizeChange={onAudienceTextSize}
+            onUndo={() => {
+              const removedId = audienceStore.undoLast(hostId, selfId)
+              if (removedId) onSendAudiencePacket({ t: 'd', h: hostId, id: removedId })
+            }}
+            onClear={() => {
+              const packet: AudiencePacket = local ? { t: 'c', h: hostId } : { t: 'c', h: hostId, own: true }
+              audienceStore.applyPacket(packet, selfId)
+              onSendAudiencePacket(packet)
+            }}
+            onClose={() => setPaletteOpen(false)}
+          />
+        )}
+      </div>
     </div>,
     mount,
   )

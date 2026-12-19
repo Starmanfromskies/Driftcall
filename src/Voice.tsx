@@ -390,7 +390,7 @@ const Tile = memo(function Tile({
   audiencePermissions,
   audienceState = 'enabled',
   audienceCount = 0,
-  audienceTool = 'neon',
+  audienceTool = 'pen',
   audienceColor = AUDIENCE_COLORS[0],
   audienceWidth = 2,
   audienceTextStyle = 'pill',
@@ -404,6 +404,7 @@ const Tile = memo(function Tile({
   onUpdateHostPermissions,
   showDesktopOverlayToggle = false,
   hostAnnotateToken = 0,
+  isLive = false,
 }: {
   id: string
   person: Participant
@@ -452,6 +453,7 @@ const Tile = memo(function Tile({
   onUpdateHostPermissions?: (next: AudiencePermissions) => void
   showDesktopOverlayToggle?: boolean
   hostAnnotateToken?: number
+  isLive?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -693,7 +695,7 @@ const Tile = memo(function Tile({
       )}
       {(!screen || watchingStream) && (
         <div className="vc-tag">
-          {screen ? (
+          {screen || isLive ? (
             <span className="vc-live">LIVE</span>
           ) : !micOn ? (
             <MicOff size={13} />
@@ -1101,18 +1103,18 @@ export default memo(function Voice({
   const audienceStoreRef = useRef<AudienceStore | null>(null)
   if (!audienceStoreRef.current) audienceStoreRef.current = new AudienceStore()
   const sharedDisplayIdRef = useRef<string>('')
-  const [audienceTool, setAudienceTool] = useState<AudienceTool>('neon')
+  const [audienceTool, setAudienceTool] = useState<AudienceTool>('pen')
   const [audienceColor, setAudienceColor] = useState<string>(AUDIENCE_COLORS[0])
   const [audienceWidth, setAudienceWidth] = useState<number>(2)
   const [audienceTextStyle, setAudienceTextStyle] = useState<TextStyle>('pill')
   const [audienceTextSize, setAudienceTextSize] = useState<TextSize>('md')
+  const [hostAnnotating, setHostAnnotating] = useState(false)
   const [hostBarAudOpen, setHostBarAudOpen] = useState(false)
   const hostBarBtnRef = useRef<HTMLButtonElement>(null)
   const hostPopRef = useRef<HTMLDivElement>(null)
   const [hostPopPos, setHostPopPos] = useState<{ left: number; bottom: number; maxHeight: number } | null>(
     null,
   )
-  const [hostAnnotateToken, setHostAnnotateToken] = useState(0)
   const [audienceRev, setAudienceRev] = useState(0)
   const shareOptionsRef = useRef<StreamQuality | null>(null)
   const lastSmartTierRef = useRef<number>(audioBitrate)
@@ -2057,6 +2059,7 @@ export default memo(function Voice({
       const hostPerms = store.getPermissions(local.identity)
       void publishAudiencePacket(room, { t: 'm', h: local.identity, perms: hostPerms })
       const stopOverlayOnEnd = () => {
+        setHostAnnotating(false)
         window.drift.streamOverlay?.stop()
         store.clearHost(local.identity)
       }
@@ -2121,6 +2124,7 @@ export default memo(function Voice({
       shareOptionsRef.current = null
       sharedDisplayIdRef.current = ''
       setHostBarAudOpen(false)
+      setHostAnnotating(false)
       window.drift.streamOverlay?.stop()
       audienceStoreRef.current?.clearHost(local.identity)
       diagnostics.recordEvent('stream.stop')
@@ -2307,26 +2311,39 @@ export default memo(function Voice({
     }
   }, [])
 
-  // Host click-through desktop screen overlay: runs independently of UI visibility so the host
-  // sees live audience drawings & author names directly over games or other apps even if minimized.
+  // Host desktop screen overlay: shows live audience drawings click-through when hostScreenOverlay is on,
+  // and becomes an interactive borderless top-of-screen annotation dock when the host enables Annotate.
   const hostPerms = local?.identity
     ? audienceStoreRef.current!.getPermissions(local.identity)
     : DEFAULT_AUDIENCE_PERMISSIONS
-  const overlayEnabled =
+  const passiveOverlayEnabled =
     connected &&
     sharing &&
     audienceState === 'enabled' &&
     hostPerms.enabled &&
     hostPerms.hostScreenOverlay &&
     window.drift.platform !== 'web'
+  const hostOverlayAnnotateEnabled =
+    connected && sharing && audienceState === 'enabled' && hostAnnotating && window.drift.platform !== 'web'
+  const overlayNeedsSync = passiveOverlayEnabled || hostOverlayAnnotateEnabled
+
+  useEffect(() => {
+    if (!connected || !sharing || audienceState !== 'enabled') {
+      setHostAnnotating(false)
+    }
+  }, [connected, sharing, audienceState])
+
   useEffect(() => {
     const hostId = local?.identity
-    if (!overlayEnabled || !hostId) {
+    if (!overlayNeedsSync || !hostId) {
       window.drift.streamOverlay?.stop()
       return
     }
     const store = audienceStoreRef.current!
-    window.drift.streamOverlay?.start({ displayId: sharedDisplayIdRef.current, enabled: true })
+    window.drift.streamOverlay?.start({
+      displayId: sharedDisplayIdRef.current,
+      enabled: passiveOverlayEnabled,
+    })
     let timer = 0
     const push = () => {
       const items = store.getActiveItems(hostId, Date.now())
@@ -2343,9 +2360,83 @@ export default memo(function Voice({
     return () => {
       unsub()
       window.clearTimeout(timer)
-      window.drift.streamOverlay?.stop()
+      if (!passiveOverlayEnabled && !hostOverlayAnnotateEnabled) {
+        window.drift.streamOverlay?.stop()
+      }
     }
-  }, [overlayEnabled, local?.identity])
+  }, [overlayNeedsSync, passiveOverlayEnabled, hostOverlayAnnotateEnabled, local?.identity])
+
+  useEffect(() => {
+    const hostId = local?.identity
+    if (!hostId || window.drift.platform === 'web') return
+    if (!hostOverlayAnnotateEnabled) {
+      window.drift.streamOverlay?.setAnnotate?.({ enabled: false })
+      return
+    }
+    const store = audienceStoreRef.current!
+    const hostSelfName = (userById.get(hostId)?.displayName || local?.name) || hostId || 'You'
+    const canUndo = store.getActiveItems(hostId).some((item) => item.authorId === hostId)
+    window.drift.streamOverlay?.setAnnotate?.({
+      enabled: true,
+      displayId: sharedDisplayIdRef.current,
+      hostId,
+      selfName: hostSelfName,
+      tool: audienceTool,
+      color: audienceColor,
+      width: audienceWidth,
+      textStyle: audienceTextStyle,
+      textSize: audienceTextSize,
+      fadeSeconds: hostPerms.fadeSeconds,
+      canUndo,
+    })
+  }, [
+    hostOverlayAnnotateEnabled,
+    local?.identity,
+    local?.name,
+    userById,
+    audienceTool,
+    audienceColor,
+    audienceWidth,
+    audienceTextStyle,
+    audienceTextSize,
+    hostPerms.fadeSeconds,
+    audienceRev,
+  ])
+
+  useEffect(() => {
+    if (!hostOverlayAnnotateEnabled || !local?.identity) return
+    const hostId = local.identity
+    const store = audienceStoreRef.current!
+    const offPacket = window.drift.streamOverlay?.onPacket?.((raw) => {
+      const packet = decodeAudiencePacket(JSON.stringify(raw))
+      if (!packet || packet.h !== hostId) return
+      store.applyPacket(packet, hostId, Date.now())
+      sendAudiencePacket(packet)
+    })
+    const offControl = window.drift.streamOverlay?.onControl?.((action) => {
+      if (!action || typeof action !== 'object') return
+      if (action.type === 'close') {
+        setHostAnnotating(false)
+      } else if (action.type === 'undo') {
+        const removedId = store.undoLast(hostId, hostId)
+        if (removedId) sendAudiencePacket({ t: 'd', h: hostId, id: removedId })
+      } else if (action.type === 'clear') {
+        store.applyPacket({ t: 'c', h: hostId }, hostId)
+        sendAudiencePacket({ t: 'c', h: hostId })
+      } else if (action.type === 'state') {
+        if (typeof action.tool === 'string') setAudienceTool(action.tool as AudienceTool)
+        if (typeof action.color === 'string') setAudienceColor(action.color)
+        if (typeof action.width === 'number' && Number.isFinite(action.width)) setAudienceWidth(action.width)
+        if (action.textStyle === 'pill' || action.textStyle === 'neon') setAudienceTextStyle(action.textStyle)
+        if (action.textSize === 'sm' || action.textSize === 'md' || action.textSize === 'lg')
+          setAudienceTextSize(action.textSize)
+      }
+    })
+    return () => {
+      offPacket?.()
+      offControl?.()
+    }
+  }, [hostOverlayAnnotateEnabled, local?.identity, sendAudiencePacket])
 
   useEffect(() => {
     if (!sharing || hidden || audienceState !== 'enabled') setHostBarAudOpen(false)
@@ -2419,7 +2510,7 @@ export default memo(function Voice({
   void audienceRev
   const tiles = [
     ...people
-      .filter((p) => p.isScreenShareEnabled)
+      .filter((p) => p !== local && p.isScreenShareEnabled)
       .map((person) => ({ person, screen: true, id: person.sid + '-screen' })),
     ...people.map((person) => ({ person, screen: false, id: person.sid })),
   ]
@@ -2440,9 +2531,10 @@ export default memo(function Voice({
     popoutId && popoutState === 'enabled'
       ? people.find(
           (p) =>
+            p !== local &&
             p.identity === popoutId &&
             p.isScreenShareEnabled &&
-            (p === local || watchedStreams.includes(p.identity)),
+            watchedStreams.includes(p.identity),
         )
       : undefined
   const popoutMedia = popoutPerson?.getTrackPublication(Track.Source.ScreenShare)
@@ -2611,7 +2703,7 @@ export default memo(function Voice({
                 onSendAudiencePacket={sendAudiencePacket}
                 onUpdateHostPermissions={isLocal ? updateHostPermissions : undefined}
                 showDesktopOverlayToggle={showDesktopOverlayToggle}
-                hostAnnotateToken={t.screen && isLocal ? hostAnnotateToken : 0}
+                isLive={!t.screen && isLocal && sharing}
               />
             )
           })}
@@ -2702,7 +2794,9 @@ export default memo(function Voice({
               ref={hostBarBtnRef}
               type="button"
               className={
-                'vc-host-aud-btn' + (hostBarAudOpen ? ' active' : '') + (!hostPerms.enabled ? ' paused' : '')
+                'vc-host-aud-btn' +
+                (hostBarAudOpen || hostAnnotating ? ' active' : '') +
+                (!hostPerms.enabled ? ' paused' : '')
               }
               disabled={audienceState !== 'enabled'}
               title={
@@ -2782,18 +2876,15 @@ export default memo(function Voice({
               onChange={updateHostPermissions}
               onOpenPalette={() => {
                 setHostBarAudOpen(false)
-                if (popoutPerson === local) {
-                  setPopoutPaletteToken((n) => n + 1)
-                  focusPopout()
-                } else {
-                  setFocus(local.sid + '-screen')
-                  setHostAnnotateToken((n) => n + 1)
+                if (window.drift.platform !== 'web') {
+                  setHostAnnotating((v) => !v)
                 }
               }}
               onClearAll={() => {
                 audienceStoreRef.current!.applyPacket({ t: 'c', h: local.identity }, selfId)
                 sendAudiencePacket({ t: 'c', h: local.identity })
               }}
+              paletteOpen={hostAnnotating}
               activeCount={audienceStoreRef.current!.getActiveItems(local.identity).length}
               showOverlayOption={showDesktopOverlayToggle}
               onClose={() => setHostBarAudOpen(false)}

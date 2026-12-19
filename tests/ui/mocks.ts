@@ -331,6 +331,9 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
   check: async () => (window as any).__harness.update ?? null,
   upgrade: async () => {},
   chrome: () => {},
+  popoutChrome: (action: string) => {
+    ;(window as any).__harness.popoutChrome = action
+  },
   // Electron zooms the page with webFrame. The browser preview approximates it with CSS zoom.
   zoom: (factor: number) => {
     ;(window as any).__harness.zoom = factor
@@ -338,8 +341,31 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
     // CSS zoom also scales vh, unlike Electron page zoom, so keep the window filled exactly.
     document.getElementById('root')!.style.height = 100 / factor + 'vh'
   },
-  tenor: () => {},
-  onTenor: () => () => {},
+  tenorSearch: async () => ({
+    items: [
+      {
+        id: '/m/mock/happy.gif',
+        title: 'Happy dance',
+        previewUrl: 'https://media1.tenor.com/m/mock/happy.gif',
+        gifUrl: 'https://media1.tenor.com/m/mock/happy.gif',
+        link: 'https://tenor.com/view/happy-dance-123',
+        width: 240,
+        height: 180,
+      },
+    ],
+    tags: ['Reactions', 'Happy', 'Gaming'],
+    hasMore: false,
+  }),
+  tenorMedia: async () => ({
+    bytes: Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='), (c) => c.charCodeAt(0)),
+    mime: 'image/gif',
+  }),
+  tenorSelect: async (_src: string, link: string) => ({
+    bytes: Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='), (c) => c.charCodeAt(0)),
+    name: 'happy.gif',
+    link,
+  }),
+  tenorClose: () => {},
   download: async () => {},
   icon: async (_png: string, art: unknown) => {
     ;(window as any).__harness.trayArt = art
@@ -384,11 +410,16 @@ let settings = { closeToTray: true, openAtLogin: false, startHidden: false }
     start: (opts: unknown) => {
       ;(window as any).__harness.overlayStart = opts
     },
+    setAnnotate: (opts: unknown) => {
+      ;(window as any).__harness.overlayAnnotate = opts
+    },
     sync: (payload: unknown) => {
       ;(window as any).__harness.overlaySync = payload
     },
     stop: () => {
       ;(window as any).__harness.overlayStopped = true
     },
+    onPacket: () => () => {},
+    onControl: () => () => {},
   },
 }
