@@ -1082,6 +1082,13 @@ if (manualConf) {
   }
   const real = fs.realpathSync(manualConf);
   const text = fs.readFileSync(real, 'utf8');
+  const looksLucidSite =
+    /(^|\/)serve\.mjs$/i.test(real) ||
+    (/\.m?c?js$/i.test(real) && /Lucid site/i.test(text));
+  if (looksLucidSite) {
+    process.stdout.write('lucid-site\t' + real + '\n');
+    process.exit(0);
+  }
   const looksCaddy =
     real.includes('/caddy/') ||
     /(^|\/)(Caddyfile|.*\.caddy)$/i.test(real) ||
@@ -1120,8 +1127,27 @@ for (const file of caddyCandidates) {
   }
 }
 
-console.error('Error: could not find an Nginx or Caddy configuration serving domain "' + domain + '".');
-console.error('Checked /etc/nginx/sites-enabled/*, /etc/nginx/conf.d/*, /etc/nginx/nginx.conf, /etc/caddy/Caddyfile, /etc/caddy/*.caddy.');
+const lucidSiteDirs = [];
+if (isRegularFile('/etc/lucid-site-sync.env')) {
+  const envText = fs.readFileSync('/etc/lucid-site-sync.env', 'utf8');
+  const m = envText.match(/^\s*SITE_DIR=["']?([^"'\r\n]+)["']?/m);
+  if (m && m[1]) lucidSiteDirs.push(m[1].trim());
+}
+lucidSiteDirs.push('/opt/lucid-site');
+
+for (const dir of [...new Set(lucidSiteDirs)]) {
+  const servePath = path.join(dir, 'serve.mjs');
+  if (!isRegularFile(servePath)) continue;
+  const real = fs.realpathSync(servePath);
+  const text = fs.readFileSync(real, 'utf8');
+  if (/Lucid site/i.test(text) || isRegularFile('/etc/systemd/system/lucid-site.service')) {
+    process.stdout.write('lucid-site\t' + real + '\n');
+    process.exit(0);
+  }
+}
+
+console.error('Error: could not find an Nginx, Caddy, or lucid-site.service configuration serving domain "' + domain + '".');
+console.error('Checked /etc/nginx/sites-enabled/*, /etc/nginx/conf.d/*, /etc/nginx/nginx.conf, /etc/caddy/Caddyfile, /etc/caddy/*.caddy, /opt/lucid-site/serve.mjs.');
 console.error('Re-run with PROXY_CONF=/path/to/your-site.conf if the config lives elsewhere.');
 process.exit(1);
 NODE_DETECT
@@ -1724,6 +1750,294 @@ NODE_PATCH_CADDY
 
   systemctl reload caddy </dev/null || caddy reload --config "$REAL_PROXY_CONF" --adapter caddyfile </dev/null
   echo "==> Reloaded Caddy successfully."
+elif [[ "$PROXY_TYPE" == "lucid-site" ]]; then
+  STAGED_SERVE=$(mktemp /tmp/lucid-site-serve.XXXXXX.mjs)
+  trap 'rm -f "$STAGED_SERVE"' EXIT
+
+  "$NODE_BIN" - "$STAGED_SERVE" "$MOUNT_PATH" "$CONNECT_HOST" "$WEB_PORT" <<'NODE_GEN_SITE_SERVE'
+const fs = require('node:fs');
+const [outPath, mountPath, rawHost, rawPort] = process.argv.slice(2);
+const webHost = rawHost.replace(/^\[|\]$/g, '');
+const webPort = Number(rawPort);
+
+const source = `// Static server for the Lucid site + reverse proxy for Lucid Web PWA (${mountPath === '/' ? '/' : mountPath + '/'}).
+// Managed by ops/deploy-lucid-web.sh — no external dependencies.
+//
+// Production: PORT=8080 HOST=0.0.0.0 SITE_CACHE=1 node serve.mjs (behind ArvanCloud)
+import { createServer, request as httpRequest } from 'node:http'
+import { connect as netConnect } from 'node:net'
+import { readFile, stat } from 'node:fs/promises'
+import { extname, join, normalize, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('.', import.meta.url))
+const port = Number(process.env.PORT) || 4321
+const host = process.env.HOST || '127.0.0.1'
+const cache = process.env.SITE_CACHE === '1'
+const webHost = process.env.LUCID_WEB_HOST || ${JSON.stringify(webHost)}
+const webPort = Number(process.env.LUCID_WEB_PORT) || ${webPort}
+const mountPath = ${JSON.stringify(mountPath)}
+
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+}
+const hidden = new Set(['serve.mjs', 'tools', 'README.md'])
+const headers = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+}
+const hopByHop = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+])
+const apiPathRe =
+  /^\\/(?:api\\/[A-Za-z]+|ws|health|routes|rtc(?:\\/v1)?(?:\\/validate)?|media\\/[a-z0-9][a-z0-9.-]{0,252}\\/(?:rtc(?:\\/v1)?(?:\\/validate)?|health)|lucid-web\\/probe)$/
+const wsPathRe = /^\\/(?:ws|rtc(?:\\/v1)?|media\\/[a-z0-9][a-z0-9.-]{0,252}\\/rtc(?:\\/v1)?)$/
+
+function cacheFor(ext) {
+  if (!cache) return 'no-store'
+  return ext === '.html' || ext === '.json' ? 'no-cache' : 'public, max-age=3600'
+}
+
+function resolveProxyTarget(rawUrl) {
+  const url = new URL(rawUrl || '/', 'http://x')
+  const p = url.pathname
+  if (mountPath === '/') return { path: p + url.search }
+  if (p === mountPath) return { redirect: mountPath + '/' + url.search }
+  if (p.startsWith(mountPath + '/')) return { path: (p.slice(mountPath.length) || '/') + url.search }
+  if (apiPathRe.test(p)) return { path: p + url.search }
+  return null
+}
+
+function proxyHttp(req, res, targetPath) {
+  const outHeaders = {}
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i].toLowerCase()
+    if (hopByHop.has(name)) continue
+    outHeaders[name] =
+      outHeaders[name] === undefined ? req.rawHeaders[i + 1] : outHeaders[name] + ', ' + req.rawHeaders[i + 1]
+  }
+  const remoteIp = req.socket?.remoteAddress || ''
+  if (remoteIp) {
+    outHeaders['x-forwarded-for'] = outHeaders['x-forwarded-for']
+      ? outHeaders['x-forwarded-for'] + ', ' + remoteIp
+      : remoteIp
+  }
+  if (!outHeaders['x-forwarded-proto']) outHeaders['x-forwarded-proto'] = 'https'
+
+  const out = httpRequest(
+    {
+      host: webHost,
+      port: webPort,
+      method: req.method,
+      path: targetPath,
+      headers: outHeaders,
+    },
+    (reply) => {
+      const resHeaders = {}
+      for (const [k, v] of Object.entries(reply.headers)) {
+        if (hopByHop.has(k.toLowerCase()) || v === undefined) continue
+        resHeaders[k] = v
+      }
+      resHeaders['X-Lucid-Web'] = '1'
+      res.writeHead(reply.statusCode ?? 502, resHeaders)
+      reply.pipe(res)
+      reply.on('error', () => res.destroy())
+    },
+  )
+  out.setTimeout(2 * 60 * 60 * 1000, () => out.destroy(new Error('Upstream timeout')))
+  out.on('error', () => {
+    if (res.headersSent) return res.destroy()
+    res.writeHead(502, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Lucid-Web': '1',
+    })
+    res.end(JSON.stringify({ error: 'Lucid web gateway is temporarily unavailable.' }))
+  })
+  res.on('close', () => {
+    if (!res.writableFinished) out.destroy()
+  })
+  req.pipe(out)
+}
+
+function proxyUpgrade(req, socket, head) {
+  socket.on('error', () => socket.destroy())
+  let targetPath
+  try {
+    const url = new URL(req.url || '/', 'http://x')
+    if (req.headers.upgrade?.toLowerCase() === 'websocket' && wsPathRe.test(url.pathname)) {
+      targetPath = url.pathname + url.search
+    }
+  } catch {}
+  if (!targetPath) {
+    socket.end('HTTP/1.1 404 Not Found\\r\\nConnection: close\\r\\n\\r\\n')
+    return
+  }
+
+  const upstream = netConnect({ host: webHost, port: webPort })
+  let connected = false
+  upstream.on('error', () => {
+    if (connected || socket.destroyed) socket.destroy()
+    else socket.end('HTTP/1.1 502 Bad Gateway\\r\\nConnection: close\\r\\n\\r\\n')
+    upstream.destroy()
+  })
+  socket.on('close', () => upstream.destroy())
+  upstream.on('close', () => connected && socket.destroy())
+  upstream.once('connect', () => {
+    connected = true
+    const lines = ['GET ' + targetPath + ' HTTP/1.1']
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      lines.push(req.rawHeaders[i] + ': ' + req.rawHeaders[i + 1])
+    }
+    upstream.write(lines.join('\\r\\n') + '\\r\\n\\r\\n')
+    if (head?.length) upstream.write(head)
+    socket.setNoDelay(true)
+    upstream.setNoDelay(true)
+    socket.setKeepAlive(true, 30000)
+    upstream.setKeepAlive(true, 30000)
+    socket.pipe(upstream)
+    upstream.pipe(socket)
+  })
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const target = resolveProxyTarget(req.url)
+    if (target) {
+      if (target.redirect) {
+        res.writeHead(301, { Location: target.redirect, 'Cache-Control': 'no-cache' })
+        return res.end()
+      }
+      return proxyHttp(req, res, target.path)
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { Allow: 'GET, HEAD', ...headers })
+      return res.end()
+    }
+    let path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
+    if (path.endsWith('/')) path += 'index.html'
+    const file = normalize(join(root, path))
+    const first = path.split('/').filter(Boolean)[0]
+    if (!file.startsWith(root) || file.includes(sep + '.') || hidden.has(first))
+      throw Object.assign(new Error(), { code: 'ENOENT' })
+    const info = await stat(file)
+    if (!info.isFile()) throw Object.assign(new Error(), { code: 'ENOENT' })
+    const ext = extname(file).toLowerCase()
+    res.writeHead(200, {
+      'Content-Type': types[ext] || 'application/octet-stream',
+      'Content-Length': info.size,
+      'Cache-Control': cacheFor(ext),
+      'Last-Modified': info.mtime.toUTCString(),
+      ...headers,
+    })
+    res.end(req.method === 'HEAD' ? undefined : await readFile(file))
+  } catch (error) {
+    const missing = error.code === 'ENOENT' || error instanceof URIError
+    res.writeHead(missing ? 404 : 500, { 'Content-Type': 'text/plain; charset=utf-8', ...headers })
+    res.end(missing ? 'Not found' : 'Server error')
+  }
+})
+
+server.on('upgrade', proxyUpgrade)
+server.on('clientError', (_err, socket) => socket.destroy())
+server.listen(port, host, () => {
+  console.log(\`Lucid site on http://\${host}:\${port}\${cache ? ' (cache headers on)' : ''} (web proxy -> \${webHost}:\${webPort})\`)
+})
+`;
+
+fs.writeFileSync(outPath, source, 'utf8');
+NODE_GEN_SITE_SERVE
+
+  if ! "$NODE_BIN" --check "$STAGED_SERVE" </dev/null; then
+    echo "Error: generated serve.mjs failed syntax check!" >&2
+    exit 1
+  fi
+
+  cat "$STAGED_SERVE" > "$REAL_PROXY_CONF"
+  chmod 0644 "$REAL_PROXY_CONF"
+
+  SITE_PORT=$(systemctl show -p Environment lucid-site.service 2>/dev/null | grep -oE '(^|[[:space:]])PORT=[0-9]+' | head -n 1 | cut -d= -f2 || true)
+  SITE_PORT="${SITE_PORT:-8080}"
+
+  rollback_lucid_site() {
+    echo "Error: lucid-site.service verification failed! Restoring previous serve.mjs..." >&2
+    cat "${BACKUP_DIR}/proxy.conf.orig" > "$REAL_PROXY_CONF"
+    chmod 0644 "$REAL_PROXY_CONF"
+    systemctl restart lucid-site.service </dev/null || true
+    exit 1
+  }
+
+  echo "==> Restarting lucid-site.service and verifying port ${SITE_PORT}..."
+  if ! systemctl restart lucid-site.service </dev/null; then
+    rollback_lucid_site
+  fi
+
+  if ! "$NODE_BIN" - "$SITE_PORT" "$MOUNT_PREFIX" "$INSTALLED_VER" <<'NODE_VERIFY_SITE'
+const http = require('node:http');
+const [rawPort, mountPrefix, expectedVer] = process.argv.slice(2);
+const port = Number(rawPort);
+
+function get(reqPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: reqPath, timeout: 4000 }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => (body += c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
+    req.on('error', reject);
+  });
+}
+
+(async () => {
+  let ok = false;
+  for (let i = 0; i < 20; i++) {
+    try {
+      const home = await get('/');
+      const ver = await get(mountPrefix + '/version.json');
+      const man = await get(mountPrefix + '/manifest.webmanifest');
+      if (
+        home.status === 200 &&
+        ver.status === 200 &&
+        JSON.parse(ver.body).version === expectedVer &&
+        man.status === 200 &&
+        JSON.parse(man.body).display === 'standalone' &&
+        !String(man.headers['content-security-policy'] || '').includes('unsafe-inline')
+      ) {
+        ok = true;
+        break;
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!ok) process.exit(1);
+})();
+NODE_VERIFY_SITE
+  then
+    rollback_lucid_site
+  fi
+  echo "==> Restarted lucid-site.service successfully (verified / and ${MOUNT_PREFIX}/version.json on port ${SITE_PORT})."
 else
   echo "Error: unsupported proxy type '${PROXY_TYPE}'." >&2
   exit 1
