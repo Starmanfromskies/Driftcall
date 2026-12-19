@@ -14,6 +14,25 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.39',
+    date: '2026-12-19',
+    title: 'Lucid Web App on lucidapp.ir/app & Subpath PWA Support',
+    changes: [
+      {
+        kind: 'new',
+        text: "Added full subpath PWA support (manifest.id: './', scoped service worker routing, and subpath-safe Soundboard asset URLs) so Lucid Web installs and runs cleanly at https://lucidapp.ir/app/ alongside the main website with zero DNS changes.",
+      },
+      {
+        kind: 'new',
+        text: 'Added ops/deploy-lucid-web.sh to provision the lucid-web gateway service, automatic 10-minute GitHub release sync (lucid-web-sync.timer), SHA-256 verification with rollback, and automatic Nginx/Caddy reverse-proxy integration with isolated security headers.',
+      },
+      {
+        kind: 'improved',
+        text: 'Added Web App & iPhone (PWA) launch buttons, mobile-aware Hero CTAs, and Home Screen installation instructions to lucidapp.ir.',
+      },
+    ],
+  },
+  {
     version: '1.0.38',
     date: '2026-12-19',
     title: 'Installable iPhone & Mobile Web App (PWA)',

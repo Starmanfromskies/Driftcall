@@ -26,7 +26,7 @@ function webManifest() {
   return (
     JSON.stringify(
       {
-        id: '/',
+        id: './',
         name: 'Lucid',
         short_name: 'Lucid',
         description: 'Voice, streams and messages for friends',
@@ -87,7 +87,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return
 
   const scopePath = new URL('./', self.location.href).pathname
-  const p = url.pathname.startsWith(scopePath) ? '/' + url.pathname.slice(scopePath.length) : url.pathname
+  if (!url.pathname.startsWith(scopePath)) return
+  const p = '/' + url.pathname.slice(scopePath.length)
   if (
     p === '/api' ||
     p.startsWith('/api/') ||

@@ -1,9 +1,13 @@
 // Run against the local Vite fixture only. Neither Electron nor the live chat service is needed.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
+
+const { version: pkgVersion } = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+)
 
 const executablePath = [
   process.env.DRIFTCALL_BROWSER,
@@ -339,12 +343,15 @@ try {
       const patchCard = $('.st-patch-card')
       await patchCard.waitFor()
       await shot('about-patch-notes')
-      assert.match(await patchCard.innerText(), /v1\.0\.38/)
-      assert.match(await patchCard.innerText(), /Installable iPhone/)
-      assert.match(await patchCard.innerText(), /v1\.0\.35/)
+      const initialPatchText = await patchCard.innerText()
+      assert.match(initialPatchText, new RegExp('v' + pkgVersion.replace(/\./g, '\\.')))
+      assert.equal(await patchCard.locator('.st-patch-item').count(), 4)
+      assert.match(initialPatchText, /v1\.0\.37/)
+      assert.doesNotMatch(initialPatchText, /v1\.0\.34/)
       await patchCard.getByRole('button', { name: /earlier updates/i }).click()
-      assert.match(await patchCard.innerText(), /v1\.0\.34/)
-      assert.match(await patchCard.innerText(), /v1\.0\.22/)
+      const expandedPatchText = await patchCard.innerText()
+      assert.match(expandedPatchText, /v1\.0\.34/)
+      assert.match(expandedPatchText, /v1\.0\.22/)
       assert.ok(
         await $('.st-main').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
         'About overflows after expanding patch notes',

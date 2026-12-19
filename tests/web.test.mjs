@@ -9,9 +9,11 @@ import { X509Certificate } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
 import { WebSocket, WebSocketServer } from 'ws'
 import { generatePwaIcon } from '../ops/pwa-icons.mjs'
+import { builtinSounds, builtinSoundUrl } from '../src/soundLibrary.ts'
 
 const gitOpenSSL = 'C:/Program Files/Git/usr/bin/openssl.exe'
 function certificate(dir, name) {
@@ -292,6 +294,82 @@ test('generatePwaIcon produces crisp RGBA PNG icons for iOS, Android and desktop
           `unexpected dark pixel outside maskable safe zone at (${x},${y})`,
         )
       }
+    }
+  }
+})
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+
+test('vite web PWA manifest and service worker stay subpath-safe', () => {
+  const src = readFileSync(join(repoRoot, 'vite.config.mjs'), 'utf8')
+  assert.match(src, /\bid:\s*['"]\.\/['"]/)
+  assert.match(src, /\bstart_url:\s*['"]\.\/['"]/)
+  assert.match(src, /\bscope:\s*['"]\.\/['"]/)
+  assert.match(src, /if\s*\(\s*!url\.pathname\.startsWith\(scopePath\)\s*\)\s*\{?\s*return\b/)
+})
+
+test('builtinSoundUrl resolves relative to document.baseURI across /app/, root and file://', () => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const sample = builtinSounds[0]
+  assert.ok(sample && sample.file)
+  try {
+    globalThis.document = { baseURI: 'https://lucidapp.ir/app/' }
+    const subpathUrl = builtinSoundUrl(sample)
+    assert.ok(subpathUrl.startsWith('https://lucidapp.ir/app/sounds/'), subpathUrl)
+    assert.equal(subpathUrl, 'https://lucidapp.ir/app/sounds/' + sample.file)
+
+    globalThis.document = { baseURI: 'https://lucidapp.ir/' }
+    const rootUrl = builtinSoundUrl(sample)
+    assert.ok(rootUrl.startsWith('https://lucidapp.ir/sounds/'), rootUrl)
+    assert.equal(rootUrl, 'https://lucidapp.ir/sounds/' + sample.file)
+
+    globalThis.document = { baseURI: 'file:///C:/Lucid/dist/index.html' }
+    const fileUrl = builtinSoundUrl(sample)
+    assert.ok(fileUrl.startsWith('file:///C:/Lucid/dist/sounds/'), fileUrl)
+    assert.equal(fileUrl, 'file:///C:/Lucid/dist/sounds/' + sample.file)
+  } finally {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc)
+    else delete globalThis.document
+  }
+})
+
+test('lucidapp.ir site and ops/deploy-lucid-web.sh meet deployment contract', () => {
+  const siteHtmlPath = join(repoRoot, 'ops', 'lucidapp-site', 'index.html')
+  const siteHtml = readFileSync(siteHtmlPath, 'utf8')
+  assert.ok(siteHtml.includes('data-i18n='), 'index.html must keep data-i18n attributes')
+  assert.match(siteHtml, /href=["']\/app\/["']/, 'index.html must include /app/ Web App link')
+
+  const siteJsPath = join(repoRoot, 'ops', 'lucidapp-site', 'assets', 'site.js')
+  const siteJs = readFileSync(siteJsPath, 'utf8')
+  assert.ok(siteJs.includes('Starmanfromskies/Lucid'), 'site.js must keep Starmanfromskies/Lucid reference')
+  assert.match(siteJs, /['"]\/app\/['"]/, 'site.js must reference /app/')
+  execFileSync(process.execPath, ['--check', siteJsPath], { stdio: 'pipe' })
+
+  const deployScriptPath = join(repoRoot, 'ops', 'deploy-lucid-web.sh')
+  assert.ok(existsSync(deployScriptPath), 'ops/deploy-lucid-web.sh must exist')
+  const deployScript = readFileSync(deployScriptPath, 'utf8')
+  assert.equal(deployScript.includes('\r\n'), false, 'ops/deploy-lucid-web.sh must use LF line endings')
+  assert.ok(
+    deployScript.startsWith('#!/usr/bin/env bash\n'),
+    'ops/deploy-lucid-web.sh must start with #!/usr/bin/env bash',
+  )
+  assert.ok(deployScript.includes('# BEGIN LUCID-WEB'), 'missing # BEGIN LUCID-WEB marker')
+  assert.ok(deployScript.includes('X-Lucid-Web'), 'missing X-Lucid-Web header')
+  assert.ok(deployScript.includes('lucid-web.service'), 'missing lucid-web.service unit')
+  assert.ok(deployScript.includes('lucid-web-sync.timer'), 'missing lucid-web-sync.timer unit')
+  assert.match(deployScript, /sha256/i, 'missing SHA-256 verification')
+
+  const bashBin =
+    process.platform === 'win32'
+      ? ['C:/Program Files/Git/bin/bash.exe', 'C:/Program Files/Git/usr/bin/bash.exe'].find((p) =>
+          existsSync(p),
+        )
+      : 'bash'
+  if (bashBin) {
+    try {
+      execFileSync(bashBin, ['-n', deployScriptPath], { stdio: 'pipe' })
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err
     }
   }
 })
