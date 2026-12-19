@@ -9,28 +9,23 @@
   // AUTO-FALLBACK-START
   const FALLBACK_RELEASES = [
     {
-      "tag_name": "v1.0.44",
-      "published_at": "2026-12-19T09:23:47Z",
+      "tag_name": "v1.0.45",
+      "published_at": "2026-12-19T09:54:29Z",
       "assets": [
         {
-          "name": "Lucid-1.0.44-linux-SHA256SUMS.txt",
-          "size": 196,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-SHA256SUMS.txt"
-        },
-        {
-          "name": "Lucid-1.0.44-linux-x86_64.AppImage",
-          "size": 159259231,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-x86_64.AppImage"
-        },
-        {
-          "name": "Lucid-1.0.44-linux-update.json",
+          "name": "Lucid-1.0.45-linux-update.json",
           "size": 541,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-update.json"
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.45/Lucid-1.0.45-linux-update.json"
         },
         {
-          "name": "Lucid-1.0.44-linux-amd64.deb",
-          "size": 131676296,
-          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.44/Lucid-1.0.44-linux-amd64.deb"
+          "name": "Lucid-1.0.45-linux-SHA256SUMS.txt",
+          "size": 196,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.45/Lucid-1.0.45-linux-SHA256SUMS.txt"
+        },
+        {
+          "name": "Lucid-1.0.45-linux-amd64.deb",
+          "size": 131727456,
+          "browser_download_url": "https://github.com/Starmanfromskies/Lucid/releases/download/v1.0.45/Lucid-1.0.45-linux-amd64.deb"
         }
       ]
     },
