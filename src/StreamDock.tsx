@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react'
 import { featureMessage } from '../server/features.mjs'
 import './streamDock.css'
@@ -25,6 +26,8 @@ export type StreamDockProps = {
   local: boolean
   /** True when the stream container is currently fullscreen */
   isFullscreen: boolean
+  /** True when the stream is in an expanded view (fullscreen or pop-out window) */
+  isExpanded?: boolean
   /** Live stats string (e.g. "Receiving · 1920 × 1080 · 60 FPS · 4.2 Mbps") */
   stats?: string
   /** Stream audio volume 0..200 (viewer only) */
@@ -35,7 +38,10 @@ export type StreamDockProps = {
   onToggleStreamMute?: () => void
   /** Pop-out stream support */
   popoutState?: 'enabled' | 'locked' | 'disabled' | 'hidden'
+  canPopout?: boolean
   onPopout?: () => void
+  /** Called from the non-expanded Audience Tools prompt to enter fullscreen or pop-out with tools ready */
+  onExpandForAudience?: (mode: 'fullscreen' | 'popout') => void
   /** Pin / Focus toggle (non-fullscreen stage only) */
   focused?: boolean
   onPin?: () => void
@@ -65,13 +71,16 @@ export function StreamDock({
   name,
   local,
   isFullscreen,
+  isExpanded,
   stats,
   streamVolume = 100,
   streamMuted = false,
   onStreamVolume,
   onToggleStreamMute,
   popoutState = 'enabled',
+  canPopout,
   onPopout,
+  onExpandForAudience,
   focused = false,
   onPin,
   onToggleFullscreen,
@@ -89,11 +98,32 @@ export function StreamDock({
   const [revealed, setRevealed] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const [mixOpen, setMixOpen] = useState(false)
+  const [expandPromptOpen, setExpandPromptOpen] = useState(false)
   const hideTimer = useRef<number>(0)
   const hintTimer = useRef<number>(0)
   const hoveringDock = useRef(false)
+  const expanded = isExpanded ?? isFullscreen
+  const canOpenPopout = canPopout ?? (popoutState === 'enabled' && !!onPopout)
   const effectiveMuted = streamMuted || streamVolume === 0
-  const pinnedOpen = keepOpen || mixOpen || !!popover
+  const audienceBlocked = audienceState !== 'enabled'
+  const pinnedOpen = keepOpen || mixOpen || !!popover || expandPromptOpen
+
+  useEffect(() => {
+    if (expanded || audienceBlocked) setExpandPromptOpen(false)
+  }, [expanded, audienceBlocked])
+
+  useEffect(() => {
+    if (!expandPromptOpen) return
+    const doc = targetDocument ?? document
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setExpandPromptOpen(false)
+      }
+    }
+    doc.addEventListener('keydown', onKey)
+    return () => doc.removeEventListener('keydown', onKey)
+  }, [expandPromptOpen, targetDocument])
 
   useEffect(() => {
     const win = targetDocument?.defaultView ?? window
@@ -168,18 +198,19 @@ export function StreamDock({
     }, 900)
   }
 
-  const audienceBlocked = audienceState !== 'enabled'
   const audienceTitle = audienceBlocked
     ? featureMessage(audienceState, 'Audience Tools')
-    : local
-      ? audienceEnabledByHost
-        ? 'Audience Tools (On — click to manage or draw)'
-        : 'Audience Tools (Off — click to turn on)'
-      : audienceEnabledByHost
-        ? audienceOpen
-          ? 'Close Audience Tools'
-          : 'Open Audience Tools (draw, shapes & text)'
-        : 'Audience Tools are turned off by the host'
+    : !expanded
+      ? 'Audience Tools — open in full screen or a new window to use'
+      : local
+        ? audienceEnabledByHost
+          ? 'Audience Tools (On — click to manage or draw)'
+          : 'Audience Tools (Off — click to turn on)'
+        : audienceEnabledByHost
+          ? audienceOpen
+            ? 'Close Audience Tools'
+            : 'Open Audience Tools (draw, shapes & text)'
+          : 'Audience Tools are turned off by the host'
 
   const dockVisible = !isFullscreen || revealed || pinnedOpen
 
@@ -247,31 +278,37 @@ export function StreamDock({
             type="button"
             className={
               'sd-btn sd-audience-btn' +
-              (audienceOpen ? ' sd-active' : '') +
+              (audienceOpen || expandPromptOpen ? ' sd-active' : '') +
               (!audienceEnabledByHost ? ' sd-paused' : '')
             }
             disabled={audienceBlocked}
             title={audienceTitle}
             aria-label="Audience Tools"
-            aria-pressed={audienceOpen}
+            aria-pressed={expanded ? audienceOpen : undefined}
+            aria-expanded={!expanded ? expandPromptOpen : undefined}
             data-audience-btn="true"
             onClick={(e) => {
               e.stopPropagation()
               setMixOpen(false)
+              if (!expanded) {
+                setExpandPromptOpen((v) => !v)
+                return
+              }
               onToggleAudience()
             }}
           >
-            <span className="sd-red-halo" aria-hidden="true" />
-            <span className="sd-audience-icon">
-              {audienceState === 'locked' ? (
-                <LockKeyhole size={15} />
-              ) : audienceState === 'disabled' ? (
-                <Ban size={15} />
-              ) : (
-                <PenTool size={15} />
-              )}
+            <span className="sd-audience-icon-wrap" aria-hidden="true">
+              <span className="sd-red-halo" />
+              <span className="sd-audience-icon">
+                {audienceState === 'locked' ? (
+                  <LockKeyhole size={14} />
+                ) : audienceState === 'disabled' ? (
+                  <Ban size={14} />
+                ) : (
+                  <PenTool size={14} />
+                )}
+              </span>
             </span>
-            <span className="sd-btn-label">Audience Tools</span>
             {local && (
               <span
                 className={'sd-status-dot' + (audienceEnabledByHost ? ' on' : ' off')}
@@ -310,6 +347,7 @@ export function StreamDock({
               aria-expanded={mixOpen}
               onClick={(e) => {
                 e.stopPropagation()
+                setExpandPromptOpen(false)
                 setMixOpen((v) => !v)
               }}
             >
@@ -436,6 +474,61 @@ export function StreamDock({
             aria-label="Stream volume"
           />
           <output className="sd-vol-value">{streamMuted ? 0 : streamVolume}%</output>
+        </div>
+      )}
+
+      {!expanded && expandPromptOpen && !audienceBlocked && (
+        <div
+          className="sd-expand-prompt"
+          role="dialog"
+          aria-label="Audience Tools requires expanded view"
+          data-audience-prompt="true"
+          onMouseEnter={handleDockEnter}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="sd-expand-head">
+            <span className="sd-expand-badge" aria-hidden="true">
+              <PenTool size={13} />
+            </span>
+            <p className="sd-expand-msg">Open in full screen or a new window to use Audience Tools.</p>
+            <button
+              type="button"
+              className="sd-expand-close"
+              title="Close"
+              aria-label="Close"
+              onClick={() => setExpandPromptOpen(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="sd-expand-actions">
+            <button
+              type="button"
+              className="sd-expand-cta sd-expand-primary"
+              onClick={() => {
+                setExpandPromptOpen(false)
+                if (onExpandForAudience) onExpandForAudience('fullscreen')
+                else onToggleFullscreen()
+              }}
+            >
+              <Maximize size={13} />
+              Full screen
+            </button>
+            {canOpenPopout && (
+              <button
+                type="button"
+                className="sd-expand-cta"
+                onClick={() => {
+                  setExpandPromptOpen(false)
+                  if (onExpandForAudience) onExpandForAudience('popout')
+                  else onPopout?.()
+                }}
+              >
+                <PictureInPicture2 size={13} />
+                Open window
+              </button>
+            )}
+          </div>
         </div>
       )}
 

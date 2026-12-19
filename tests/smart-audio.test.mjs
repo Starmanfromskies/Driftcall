@@ -394,3 +394,125 @@ test('applyMicEncoding sets bitrate, priority and adaptivePtime and falls back i
   await applyMicEncoding(legacySender, { kbps: 16, adaptivePtime: true, priority: 'high' })
   assert.equal(legacyCalls, 2)
 })
+
+test('regression: steady 600 ms high-RTT 0% loss route (89.208.103.151) stays at full 128 kbps with zero false High latency drops', () => {
+  const ctrl = new SmartAudioController(128, true)
+  let t = 1000
+  ctrl.setConnectionQuality('excellent', t, true)
+
+  // 25 ticks of steady 580-660 ms physical RTT with 0% loss and low jitter while streaming video
+  let snap
+  for (let i = 0; i < 25; i++) {
+    snap = ctrl.ingest(
+      makeSample({
+        timestamp: (t += 1500),
+        rttMs: 590 + (i % 4) * 18,
+        packetLossPct: 0,
+        jitterMs: 12 + (i % 3),
+        availableKbps: 3000,
+      }),
+      { videoActive: true },
+    )
+    assert.equal(snap.targetKbps, 128, `Unexpected step-down on tick ${i}: ${snap.reason}`)
+    assert.equal(snap.videoYield, 'none')
+    assert.equal(snap.reason, null)
+  }
+  assert.equal(ctrl.getTelemetry().stepDownCount, 0)
+
+  // Video BWE glitch down to 40 kbps with 0% audio loss & excellent LiveKit quality must NOT cliff-drop voice to 12 kbps
+  for (let i = 0; i < 4; i++) {
+    snap = ctrl.ingest(
+      makeSample({
+        timestamp: (t += 1500),
+        rttMs: 605,
+        packetLossPct: 0,
+        jitterMs: 14,
+        availableKbps: 40,
+      }),
+      { videoActive: true },
+    )
+  }
+  assert.equal(snap.targetKbps, 128)
+  assert.equal(snap.videoYield, 'none')
+
+  // Sudden route improvement from 600 ms -> 116 ms must NOT invent phantom bufferbloat
+  for (let i = 0; i < 6; i++) {
+    snap = ctrl.ingest(
+      makeSample({
+        timestamp: (t += 1500),
+        rttMs: 116,
+        packetLossPct: 0,
+        jitterMs: 10,
+        availableKbps: 8000,
+      }),
+      { videoActive: true },
+    )
+    assert.equal(snap.targetKbps, 128)
+    assert.ok(snap.queuingDelayMs <= 30, `Phantom bufferbloat on RTT drop: ${snap.queuingDelayMs} ms`)
+  }
+})
+
+test('regression: zero-loss video queue spikes degrade gently (never 12 kbps), release videoYield in 2 clean ticks, and clear stale reason', () => {
+  const ctrl = new SmartAudioController(128, true)
+  let t = 1000
+  ctrl.setConnectionQuality('excellent', t, true)
+
+  // Clean 120 ms baseline
+  for (let i = 0; i < 6; i++) {
+    ctrl.ingest(
+      makeSample({ timestamp: (t += 1500), rttMs: 120, packetLossPct: 0, jitterMs: 10, availableKbps: 6000 }),
+      { videoActive: true },
+    )
+  }
+
+  // Heavy video-induced UDP queue spike (+500 ms) + BWE crash to 40 kbps while voice has 0% loss
+  let snap
+  for (let i = 0; i < 5; i++) {
+    snap = ctrl.ingest(
+      makeSample({ timestamp: (t += 1500), rttMs: 650, packetLossPct: 0, jitterMs: 18, availableKbps: 40 }),
+      { videoActive: true },
+    )
+  }
+  assert.ok(snap.targetKbps >= 32, `Zero-loss voice must never slam to 12 kbps (got ${snap.targetKbps})`)
+  assert.ok(snap.targetKbps < 128, 'Voice should still step down gently on sustained +500 ms queue')
+  assert.equal(snap.videoYield, 'moderate')
+  assert.equal(snap.reason, 'Bufferbloat')
+
+  // Once queue clears (2 clean ticks at 120 ms), videoYield releases to 'none' and stale reason clears immediately
+  snap = ctrl.ingest(
+    makeSample({ timestamp: (t += 1500), rttMs: 120, packetLossPct: 0, jitterMs: 12, availableKbps: 5000 }),
+    { videoActive: true },
+  )
+  snap = ctrl.ingest(
+    makeSample({ timestamp: (t += 1500), rttMs: 120, packetLossPct: 0, jitterMs: 12, availableKbps: 5000 }),
+    { videoActive: true },
+  )
+  assert.equal(snap.videoYield, 'none', 'videoYield must release to none within 2 clean ticks')
+  assert.equal(snap.reason, null, 'Stale trigger reason must clear once link is healthy')
+
+  // Verify severe yield also releases to none in 2 clean ticks & stale Jitter reason clears during recovery
+  const ctrl2 = new SmartAudioController(128, true)
+  let t2 = 1000
+  ctrl2.ingest(makeSample({ timestamp: (t2 += 1500), rttMs: 120, packetLossPct: 0, jitterMs: 10 }))
+  for (let i = 0; i < 6; i++) {
+    snap = ctrl2.ingest(makeSample({ timestamp: (t2 += 1500), rttMs: 120, packetLossPct: 0, jitterMs: 220 }))
+  }
+  assert.equal(snap.videoYield, 'severe')
+  assert.equal(snap.reason, 'Jitter')
+
+  // Wait for jitter EWMA to decay below 35 ms, then verify release within 2 clean ticks
+  let cleanTicks = 0
+  for (let i = 0; i < 12; i++) {
+    snap = ctrl2.ingest(makeSample({ timestamp: (t2 += 1500), rttMs: 120, packetLossPct: 0, jitterMs: 12 }))
+    if (snap.health === 'excellent' || (snap.health === 'good' && snap.jitterMs < 35)) {
+      cleanTicks++
+      if (cleanTicks === 1) assert.equal(snap.videoYield, 'moderate')
+      if (cleanTicks === 2) {
+        assert.equal(snap.videoYield, 'none')
+        assert.equal(snap.reason, null)
+        break
+      }
+    }
+  }
+  assert.ok(cleanTicks >= 2, 'Expected link to reach clean state and release yield within 2 clean ticks')
+})

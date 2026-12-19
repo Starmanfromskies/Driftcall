@@ -2,7 +2,7 @@
 // Reports contain only technical call, voice-upload, screen-share and transport metrics
 // (never message text, credentials or window titles).
 
-const MAX_PAYLOAD_BYTES = 56 * 1024
+const MAX_PAYLOAD_BYTES = 96 * 1024
 const MAX_STORED_REPORTS = 500
 const RETENTION_MS = 14 * 86400 * 1000
 const RATE_WINDOW_MS = 60 * 60 * 1000
@@ -134,7 +134,17 @@ export function createDiagnostics({ db, all, get, run, requireValue: check, id }
         typeof body.capturedAt === 'number' && Number.isFinite(body.capturedAt) ? body.capturedAt : now,
     }
 
-    const serialized = JSON.stringify(reportObj)
+    let serialized = JSON.stringify(reportObj)
+    while (
+      Buffer.byteLength(serialized, 'utf8') > MAX_PAYLOAD_BYTES &&
+      (reportObj.samples.length > 10 || reportObj.events.length > 16)
+    ) {
+      if (reportObj.samples.length > 10)
+        reportObj.samples = reportObj.samples.slice(Math.ceil(reportObj.samples.length / 3))
+      if (reportObj.events.length > 16)
+        reportObj.events = reportObj.events.slice(Math.ceil(reportObj.events.length / 3))
+      serialized = JSON.stringify(reportObj)
+    }
     check(
       Buffer.byteLength(serialized, 'utf8') <= MAX_PAYLOAD_BYTES,
       'Diagnostic report exceeds size limit.',

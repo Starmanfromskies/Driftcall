@@ -39,13 +39,24 @@ export function personalQuality(saved: Partial<StreamQuality> & { streamVersion?
  * `motionController` ramps smoothly up to the user's chosen ceiling whenever real uplink
  * headroom (`availableOutgoingBitrate`) allows.
  */
-export function initialScreenBitrate({ height, mbps }: Pick<StreamQuality, 'height' | 'mbps'>): number {
+export function initialScreenBitrate(
+  { height, mbps }: Pick<StreamQuality, 'height' | 'mbps'>,
+  rttMs?: number | null,
+): number {
   const target = mbps * 1_000_000
-  const safeStart = height >= 1440 ? 4_500_000 : height >= 1080 ? 3_500_000 : 2_500_000
+  let safeStart = height >= 1440 ? 4_500_000 : height >= 1080 ? 3_500_000 : 2_500_000
+  if (typeof rttMs === 'number' && Number.isFinite(rttMs) && rttMs > 0) {
+    if (rttMs >= 350) safeStart = Math.min(safeStart, 2_000_000)
+    else if (rttMs >= 220) safeStart = Math.min(safeStart, 2_800_000)
+  }
   return Math.min(target, safeStart)
 }
 
-export function screenEncoding(quality: StreamQuality, h264: boolean): TrackPublishOptions {
+export function screenEncoding(
+  quality: StreamQuality,
+  h264: boolean,
+  rttMs?: number | null,
+): TrackPublishOptions {
   const { fps, priority } = quality
   return {
     // Keep single-layer hardware H.264 active on Windows (simulcast causes Chromium to fall back to software OpenH264).
@@ -54,7 +65,11 @@ export function screenEncoding(quality: StreamQuality, h264: boolean): TrackPubl
     backupCodec: false,
     videoCodec: h264 ? 'h264' : 'vp8',
     // Start at a congestion-safe bitrate; motionController ramps smoothly up to quality.mbps when BWE confirms headroom.
-    screenShareEncoding: { maxBitrate: initialScreenBitrate(quality), maxFramerate: fps, priority: 'high' },
+    screenShareEncoding: {
+      maxBitrate: initialScreenBitrate(quality, rttMs),
+      maxFramerate: fps,
+      priority: 'high',
+    },
     // Motion uses balanced so WebRTC never collapses to 1 FPS. Detail starts at maintain-resolution
     // for crisp text, while motionController dynamically switches it to balanced if FPS collapses.
     degradationPreference: priority === 'motion' ? 'balanced' : 'maintain-resolution',
@@ -213,6 +228,8 @@ export function motionController(options?: MotionControllerOptions) {
   let slow = 0
   let stable = 0
   let rampTicks = 0
+  let stepDownCooldown = 0
+  let prevHeight: number | undefined
   let pending = false
   let ceilingBitrate: number | undefined = options?.targetMaxBitrate
   let bitrateStep = 0
@@ -239,6 +256,9 @@ export function motionController(options?: MotionControllerOptions) {
     const limit = encoding?.maxFramerate
     if (!height || !limit || params.encodings.length !== 1) return
 
+    const heightShrank = prevHeight !== undefined && height < prevHeight
+    prevHeight = height
+
     const yieldLevel: 'none' | 'moderate' | 'severe' =
       extras?.voiceYield ?? (extras?.voiceYielded ? 'moderate' : 'none')
     const voiceYielded = yieldLevel !== 'none'
@@ -254,11 +274,15 @@ export function motionController(options?: MotionControllerOptions) {
           preYieldBitrate = encoding.maxBitrate
           preYieldDeg = params.degradationPreference
         }
-        const base = preYieldBitrate ?? ceilingBitrate ?? encoding.maxBitrate ?? 3_500_000
+        const base = preYieldBitrate ?? encoding.maxBitrate ?? ceilingBitrate ?? 3_500_000
+        const yieldFloor = yieldLevel === 'severe' ? 1_000_000 : 1_500_000
+        const scaled = Math.round(base * (yieldLevel === 'severe' ? 0.45 : 0.65))
+        // Never raise maxBitrate above the current/pre-yield cap when entering or tightening voice yield.
+        const targetBitrate = Math.min(base, Math.max(Math.min(base, yieldFloor), scaled))
         encoding.maxBitrate =
-          yieldLevel === 'severe'
-            ? Math.max(1_000_000, Math.min(base, Math.round(base * 0.45)))
-            : Math.max(1_500_000, Math.min(base, Math.round(base * 0.65)))
+          yieldLevel === 'severe' && encoding.maxBitrate !== undefined
+            ? Math.min(encoding.maxBitrate, targetBitrate)
+            : targetBitrate
         encoding.priority = yieldLevel === 'severe' ? 'very-low' : 'low'
         params.degradationPreference = 'balanced'
       } else {
@@ -269,6 +293,10 @@ export function motionController(options?: MotionControllerOptions) {
         preYieldDeg = undefined
       }
       lastYield = yieldLevel
+      slow = 0
+      stable = 0
+      rampTicks = 0
+      stepDownCooldown = Math.max(stepDownCooldown, 3)
       pending = true
       try {
         await sender.setParameters(params)
@@ -289,39 +317,50 @@ export function motionController(options?: MotionControllerOptions) {
       return
     }
 
+    if (stepDownCooldown > 0) stepDownCooldown -= 1
+
     const actual = stats.framesPerSecond ?? 0
     const pliStorm = (extras?.pliDelta ?? 0) >= 4
     const highLoss = (extras?.packetLossPct ?? 0) >= 5
-    // A static desktop legitimately produces 1-7 FPS from the OS capturer; never mistake that for encoder lag.
-    const staticOk = sourceFps > 0 && sourceFps < 8 && actual >= sourceFps * 0.8 && !pliStorm && !highLoss
-    const encoderBehindSource =
-      sourceFps > 0 ? sourceFps >= 8 && actual < sourceFps * 0.75 : actual < limit * 0.75
+    // When OS capture produces fewer frames than the stream cap (static desktop at 2-12 FPS or a
+    // 30 FPS game) and the encoder delivers >= 85% of captured frames without PLI storms or heavy
+    // loss, the encoder is keeping up 100% with the source — never treat it as lag or collapse.
+    const sourcePaced = sourceFps > 0 && actual >= Math.max(1, sourceFps * 0.85) && !pliStorm && !highLoss
+    const encoderBehindSource = sourceFps > 0 ? actual < sourceFps * 0.75 : actual < limit * 0.75
+    const reasonLimited =
+      stats.qualityLimitationReason === 'cpu' || stats.qualityLimitationReason === 'bandwidth'
     const bweConstrained =
+      !sourcePaced &&
       extras?.availableKbps !== undefined &&
       extras.availableKbps > 0 &&
       encoding.maxBitrate !== undefined &&
-      encoding.maxBitrate > extras.availableKbps * 1350 &&
-      encoderBehindSource
-    const reasonLimited =
-      stats.qualityLimitationReason === 'cpu' || stats.qualityLimitationReason === 'bandwidth'
+      encoderBehindSource &&
+      (encoding.maxBitrate > extras.availableKbps * 1350 ||
+        (stats.qualityLimitationReason === 'bandwidth' && encoding.maxBitrate > extras.availableKbps * 1000))
     // OpenH264 and hardware encoders can also drop frames while reporting no limitation,
     // including when capturing 24-30 FPS games/videos inside a 60 FPS stream.
     const fpsLag =
-      (sourceFps >= limit * 0.75 && actual < sourceFps * 0.6) ||
-      (sourceFps >= 12 && actual < sourceFps * 0.55)
-    const limited = !staticOk && (reasonLimited || fpsLag || pliStorm || highLoss || bweConstrained)
+      !sourcePaced &&
+      ((sourceFps >= limit * 0.75 && actual < sourceFps * 0.6) ||
+        (sourceFps >= 12 && actual < sourceFps * 0.55))
+    const limited = !sourcePaced && (reasonLimited || fpsLag || pliStorm || highLoss || bweConstrained)
 
     const severeCollapse =
-      !staticOk &&
+      !sourcePaced &&
       ((actual <= 10 && (sourceFps >= 5 || reasonLimited || pliStorm || highLoss)) ||
         (actual === 0 && (sourceFps >= 5 || reasonLimited || pliStorm)))
 
+    const emergency = pliStorm || (!sourcePaced && actual <= 2 && sourceFps >= 8)
+
     const scale = encoding.scaleResolutionDownBy ?? 1
+    const encodedHeight =
+      typeof stats.frameHeight === 'number' && stats.frameHeight > 0 ? stats.frameHeight : undefined
 
     // Smoothly ramp maxBitrate upward from safe start rate toward user ceiling when link proves real headroom.
     const currentMax = encoding.maxBitrate
     const canRampBitrate =
       !limited &&
+      (!reasonLimited || (extras?.availableKbps !== undefined && extras.availableKbps >= 1500)) &&
       !voiceYielded &&
       scale <= 1.001 &&
       bitrateStep === 0 &&
@@ -380,60 +419,112 @@ export function motionController(options?: MotionControllerOptions) {
             ? 'cpu'
             : 'fps-lag'
 
+    const computeNextBitrate = (direction: 'down' | 'up', nextBitrateStep: number): number | undefined => {
+      if (ceilingBitrate === undefined || voiceYielded) return undefined
+      const currentCap = encoding.maxBitrate ?? ceilingBitrate
+      if (direction === 'down') {
+        const minFloor = Math.min(currentCap, MIN_VIDEO_BITRATE)
+        const stepped = Math.min(
+          Math.round(ceilingBitrate * BITRATE_FACTORS[nextBitrateStep]),
+          Math.round(currentCap * 0.65),
+        )
+        const bweCap =
+          (bweConstrained || stats.qualityLimitationReason === 'bandwidth') &&
+          extras?.availableKbps &&
+          extras.availableKbps > 0
+            ? Math.round(extras.availableKbps * 850)
+            : stepped
+        // Never increase maxBitrate during stepDown / protect.
+        return Math.max(minFloor, Math.min(currentCap, ceilingBitrate, stepped, bweCap))
+      }
+      const stepped = Math.round(ceilingBitrate * BITRATE_FACTORS[nextBitrateStep])
+      const bweHeadroom =
+        extras?.availableKbps && extras.availableKbps > 0
+          ? Math.max(MIN_VIDEO_BITRATE, Math.round(extras.availableKbps * 850))
+          : ceilingBitrate
+      return Math.max(currentCap, Math.min(ceilingBitrate, stepped, bweHeadroom))
+    }
+
     if (isMotion) {
       // Motion prioritizes smoothness: step down on sustained drops (including 0 FPS freezes).
       // Normal pressure stops at 720p; severe collapse or heavy loss can step down to 540p so it never hits 1 FPS.
       const lagging = limited && ((actual > 0 && actual < limit * 0.75) || severeCollapse)
+      const staticDesktopRecoverable =
+        sourcePaced &&
+        actual >= sourceFps * 0.9 &&
+        (stats.qualityLimitationReason !== 'bandwidth' ||
+          (extras?.availableKbps !== undefined && extras.availableKbps >= 1500))
       const motionHealthy =
         !limited &&
-        (actual >= limit * 0.9 || (sourceFps > 0 && sourceFps < limit && actual >= sourceFps * 0.9))
+        (actual >= limit * 0.9 ||
+          (sourceFps > 0 && sourceFps < limit && actual >= sourceFps * 0.9 && staticDesktopRecoverable))
       slow = lagging ? slow + 1 : 0
       stable = motionHealthy ? stable + 1 : 0
 
       const normalMaxScale = Math.max(1, height / 720)
       const severeMaxScale = Math.max(normalMaxScale, height / 540)
-      const maxScale = severeCollapse || pliStorm || highLoss ? severeMaxScale : normalMaxScale
+      const isSevere = severeCollapse || pliStorm || highLoss
+      const maxScale = isSevere ? severeMaxScale : normalMaxScale
+      const targetFloorHeight = isSevere ? 540 : 720
+      const webrtcAlreadyScaled =
+        encodedHeight !== undefined &&
+        (encodedHeight <= targetFloorHeight ||
+          (encodedHeight <= 720 && encodedHeight < (height / scale) * 0.9))
       const triggerTicks = pliStorm || (severeCollapse && actual <= 3) ? 2 : 3
 
-      const needStepDown = slow >= triggerTicks
+      const needStepDown = slow >= triggerTicks && (stepDownCooldown === 0 || emergency)
       const needStepUp = stable >= 8 && (scale > 1 || bitrateStep > 0)
-      const needClampScale = scale > maxScale
+      // Only clamp scale immediately when the capture source height itself shrank (e.g. resized window),
+      // never when maxScale toggles between severeMaxScale and normalMaxScale (which causes 1.5 <-> 2.0 oscillation).
+      const needClampScale = heightShrank && scale > normalMaxScale
 
       if (!needStepDown && !needStepUp && !needClampScale) return
 
       let nextScale = scale
       let nextBitrateStep = bitrateStep
+      let nextMaxBitrate: number | undefined
       if (needStepDown) {
-        nextScale = Math.min(maxScale, scale * 1.5)
+        if (!webrtcAlreadyScaled) {
+          nextScale = Math.min(maxScale, scale * 1.5)
+        }
         if (
           (pliStorm || highLoss || bweConstrained || stats.qualityLimitationReason === 'bandwidth') &&
           !voiceYielded
         ) {
           nextBitrateStep = Math.min(BITRATE_FACTORS.length - 1, bitrateStep + 1)
+          if (nextBitrateStep !== bitrateStep) {
+            nextMaxBitrate = computeNextBitrate('down', nextBitrateStep)
+          }
         }
       } else if (needStepUp) {
-        nextScale = Math.max(1, scale / 1.5)
+        nextScale =
+          scale > normalMaxScale + 0.001 ? Math.max(normalMaxScale, scale / 1.5) : Math.max(1, scale / 1.5)
+        if (nextScale <= 1.05) nextScale = 1
         if (!voiceYielded && bitrateStep > 0) {
           nextBitrateStep = bitrateStep - 1
+          nextMaxBitrate = computeNextBitrate('up', nextBitrateStep)
         }
       } else if (needClampScale) {
-        nextScale = maxScale
+        nextScale = normalMaxScale
       }
 
       const scaleChanged = Math.abs(nextScale - scale) >= 0.001
-      const bitrateChanged = nextBitrateStep !== bitrateStep && ceilingBitrate !== undefined && !voiceYielded
-      if (!scaleChanged && !bitrateChanged) return
+      const bitrateChanged =
+        nextMaxBitrate !== undefined &&
+        (encoding.maxBitrate === undefined || Math.abs(nextMaxBitrate - encoding.maxBitrate) >= 50_000)
+      if (!scaleChanged && !bitrateChanged) {
+        if (needStepUp && nextBitrateStep !== bitrateStep) bitrateStep = nextBitrateStep
+        return
+      }
 
       slow = stable = 0
+      if (needStepDown) stepDownCooldown = 4
       encoding.scaleResolutionDownBy = nextScale
-      if (bitrateChanged && ceilingBitrate !== undefined) {
+      if (bitrateChanged && nextMaxBitrate !== undefined) {
         bitrateStep = nextBitrateStep
-        const stepped = Math.round(ceilingBitrate * BITRATE_FACTORS[bitrateStep])
-        const bweCap =
-          needStepDown && bweConstrained && extras?.availableKbps
-            ? Math.round(extras.availableKbps * 850)
-            : stepped
-        encoding.maxBitrate = Math.max(MIN_VIDEO_BITRATE, Math.min(ceilingBitrate, stepped, bweCap))
+        encoding.maxBitrate = nextMaxBitrate
+      } else if (needStepUp && nextBitrateStep !== bitrateStep) {
+        bitrateStep = nextBitrateStep
       }
       pending = true
       try {
@@ -462,32 +553,53 @@ export function motionController(options?: MotionControllerOptions) {
       (actual < 15 || pliStorm || highLoss) &&
       (actual > 0 || sourceFps >= 5 || reasonLimited || pliStorm)
     const detailHealthy =
-      !limited && (actual >= Math.min(limit, 30) * 0.85 || (sourceFps > 0 && actual >= sourceFps * 0.85))
+      !limited &&
+      (!reasonLimited ||
+        (sourcePaced && extras?.availableKbps !== undefined && extras.availableKbps >= 1500)) &&
+      (actual >= Math.min(limit, 30) * 0.85 || (sourceFps > 0 && actual >= sourceFps * 0.85))
     slow = detailCollapsed ? slow + 1 : 0
     stable = detailHealthy ? stable + 1 : 0
 
-    const detailMaxScale = Math.max(1, height / (actual <= 6 || pliStorm ? 540 : 720))
-    const needProtect = slow >= (actual <= 4 || pliStorm ? 2 : 3)
+    const detailNormalMaxScale = Math.max(1, height / 720)
+    const detailSevere = actual <= 6 || pliStorm
+    const detailMaxScale = Math.max(1, height / (detailSevere ? 540 : 720))
+    const detailTargetFloorHeight = detailSevere ? 540 : 720
+    const webrtcAlreadyScaled =
+      encodedHeight !== undefined &&
+      (encodedHeight <= detailTargetFloorHeight ||
+        (encodedHeight <= 720 && encodedHeight < (height / scale) * 0.9))
+    const needProtect = slow >= (actual <= 4 || pliStorm ? 2 : 3) && (stepDownCooldown === 0 || emergency)
     const needRecover = stable >= 8 && (scale > 1 || bitrateStep > 0 || detailFallback)
-    const needClampScale = scale > detailMaxScale
+    const needClampScale = heightShrank && scale > detailNormalMaxScale
 
     if (!needProtect && !needRecover && !needClampScale) return
 
     let nextScale = scale
     let nextBitrateStep = bitrateStep
+    let nextMaxBitrate: number | undefined
     let nextDeg = params.degradationPreference
 
     if (needProtect) {
-      nextScale = Math.min(detailMaxScale, scale * 1.5)
+      if (!webrtcAlreadyScaled) {
+        nextScale = Math.min(detailMaxScale, scale * 1.5)
+      }
       detailFallback = true
       nextDeg = 'balanced'
       if (!voiceYielded && ceilingBitrate !== undefined) {
         nextBitrateStep = Math.min(BITRATE_FACTORS.length - 1, bitrateStep + 1)
+        if (nextBitrateStep !== bitrateStep) {
+          nextMaxBitrate = computeNextBitrate('down', nextBitrateStep)
+        }
       }
     } else if (needRecover) {
-      nextScale = Math.max(1, scale / 1.5)
+      nextScale =
+        scale > detailNormalMaxScale + 0.001
+          ? Math.max(detailNormalMaxScale, scale / 1.5)
+          : Math.max(1, scale / 1.5)
+      if (nextScale <= 1.05) nextScale = 1
       if (!voiceYielded && bitrateStep > 0) {
         nextBitrateStep = bitrateStep - 1
+        nextMaxBitrate = computeNextBitrate('up', nextBitrateStep)
       }
       if (nextScale <= 1.001 && nextBitrateStep === 0 && !voiceYielded) {
         nextScale = 1
@@ -495,25 +607,28 @@ export function motionController(options?: MotionControllerOptions) {
         nextDeg = 'maintain-resolution'
       }
     } else if (needClampScale) {
-      nextScale = detailMaxScale
+      nextScale = detailNormalMaxScale
     }
 
     const scaleChanged = Math.abs(nextScale - scale) >= 0.001
-    const bitrateChanged = nextBitrateStep !== bitrateStep && ceilingBitrate !== undefined && !voiceYielded
+    const bitrateChanged =
+      nextMaxBitrate !== undefined &&
+      (encoding.maxBitrate === undefined || Math.abs(nextMaxBitrate - encoding.maxBitrate) >= 50_000)
     const degChanged = nextDeg !== params.degradationPreference
-    if (!scaleChanged && !bitrateChanged && !degChanged) return
+    if (!scaleChanged && !bitrateChanged && !degChanged) {
+      if (needRecover && nextBitrateStep !== bitrateStep) bitrateStep = nextBitrateStep
+      return
+    }
 
     slow = stable = 0
+    if (needProtect) stepDownCooldown = 4
     encoding.scaleResolutionDownBy = nextScale
     if (nextDeg) params.degradationPreference = nextDeg
-    if (bitrateChanged && ceilingBitrate !== undefined) {
+    if (bitrateChanged && nextMaxBitrate !== undefined) {
       bitrateStep = nextBitrateStep
-      const stepped = Math.round(ceilingBitrate * BITRATE_FACTORS[bitrateStep])
-      const bweCap =
-        needProtect && bweConstrained && extras?.availableKbps
-          ? Math.round(extras.availableKbps * 850)
-          : stepped
-      encoding.maxBitrate = Math.max(MIN_VIDEO_BITRATE, Math.min(ceilingBitrate, stepped, bweCap))
+      encoding.maxBitrate = nextMaxBitrate
+    } else if (needRecover && nextBitrateStep !== bitrateStep) {
+      bitrateStep = nextBitrateStep
     }
     pending = true
     try {

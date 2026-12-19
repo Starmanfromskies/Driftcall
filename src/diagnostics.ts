@@ -222,12 +222,30 @@ export function analyzeDiagnostics(input: {
   const totalPliDelta = outScreens.reduce((sum, s) => sum + (s.pliDelta ?? 0), 0)
   const bwLimitedCount = activeOutScreens.filter((s) => s.qLim === 'bandwidth').length
   const cpuLimitedCount = activeOutScreens.filter((s) => s.qLim === 'cpu').length
+  const isTinyBwCollapse = (s: DiagOutboundScreenSample) =>
+    s.qLim === 'bandwidth' && typeof s.encH === 'number' && s.encH > 0 && s.encH < 480
+  const isSourcePacedSample = (s: DiagOutboundScreenSample) =>
+    typeof s.srcFps === 'number' &&
+    s.srcFps > 0 &&
+    typeof s.fps === 'number' &&
+    s.fps >= Math.max(1, s.srcFps * 0.8) &&
+    !isTinyBwCollapse(s)
   const lowFpsCount = activeOutScreens.filter(
-    (s) => (s.fps ?? 0) < 15 && ((s.srcFps ?? 0) >= 10 || s.qLim === 'bandwidth' || s.qLim === 'cpu'),
+    (s) =>
+      !isSourcePacedSample(s) &&
+      (s.fps ?? 0) < 15 &&
+      ((s.srcFps ?? 0) >= 10 || s.qLim === 'bandwidth' || s.qLim === 'cpu'),
   ).length
   const freezeOutCount = activeOutScreens.filter(
-    (s) => (s.fps ?? 0) <= 2 && ((s.srcFps ?? 0) >= 8 || s.qLim === 'bandwidth' || s.qLim === 'cpu'),
+    (s) =>
+      !isSourcePacedSample(s) &&
+      (s.fps ?? 0) <= 2 &&
+      ((s.srcFps ?? 0) >= 8 || s.qLim === 'bandwidth' || s.qLim === 'cpu'),
   ).length
+  const tinyBwCount = activeOutScreens.filter(isTinyBwCollapse).length
+  const encHeights = outScreens.map((s) => s.encH).filter((n): n is number => typeof n === 'number' && n > 0)
+  const capHeights = outScreens.map((s) => s.capH).filter((n): n is number => typeof n === 'number' && n > 0)
+  const tinyResSamples = outScreens.filter((s) => typeof s.encH === 'number' && s.encH > 0 && s.encH <= 360)
 
   const inScreens = samples.flatMap((s) => s.inScreens ?? [])
   const inFps = inScreens.map((s) => s.fps).filter((n): n is number => typeof n === 'number')
@@ -245,7 +263,18 @@ export function analyzeDiagnostics(input: {
   const errors = events.filter((e) => e.type.endsWith('.error'))
 
   // 1. Outbound screen share FPS collapse / 1-FPS detection
-  if (freezeOutCount >= 2 || (activeOutScreens.length >= 3 && lowFpsCount / activeOutScreens.length >= 0.4)) {
+  const avgOutFps = avg(outFps)
+  const avgSrcFps = avg(srcFps)
+  const staticDesktopPaced =
+    avgSrcFps !== null &&
+    avgSrcFps < 15 &&
+    avgOutFps !== null &&
+    avgOutFps >= avgSrcFps * 0.8 &&
+    tinyBwCount === 0
+  if (
+    !staticDesktopPaced &&
+    (freezeOutCount >= 2 || (activeOutScreens.length >= 3 && lowFpsCount / activeOutScreens.length >= 0.4))
+  ) {
     const causeParts = [
       bwLimitedCount > 0 && `bandwidth-limited (${bwLimitedCount} samples)`,
       cpuLimitedCount > 0 && `CPU-limited (${cpuLimitedCount} samples)`,
@@ -258,8 +287,28 @@ export function analyzeDiagnostics(input: {
       severity: freezeOutCount >= 2 ? 'critical' : 'warning',
       title: freezeOutCount >= 2 ? 'Screen share stalled near 0–2 FPS' : 'Screen share dropped below 15 FPS',
       detail:
-        `Avg ${avg(outFps) ?? 0} FPS (min ${minVal(outFps) ?? 0}, capture avg ${avg(srcFps) ?? 0} FPS, avg ${avg(outKbps) ?? 0} kbps)` +
+        `Avg ${avgOutFps ?? 0} FPS (min ${minVal(outFps) ?? 0}, capture avg ${avgSrcFps ?? 0} FPS, avg ${avg(outKbps) ?? 0} kbps)` +
         (causeParts.length ? ` — likely cause: ${causeParts.join(', ')}.` : '.'),
+    })
+  }
+
+  // 1b. Severe outbound resolution collapse (e.g. 1080p/720p stream crushed to <= 360p)
+  const presetHeight = call?.streamPreset?.height ?? maxVal(capHeights) ?? 0
+  if (
+    presetHeight >= 720 &&
+    (tinyResSamples.length >= 2 ||
+      (outScreens.length > 0 && tinyResSamples.length / outScreens.length >= 0.3))
+  ) {
+    const minEncH = minVal(tinyResSamples.map((s) => s.encH!))
+    findings.push({
+      code: 'stream.tiny_resolution',
+      severity:
+        (minEncH !== null && minEncH <= 240) ||
+        (outScreens.length >= 2 && tinyResSamples.length / outScreens.length >= 0.5)
+          ? 'critical'
+          : 'warning',
+      title: `Screen share resolution collapsed to ${minEncH ?? 360}p`,
+      detail: `Encoded height dropped to ${minEncH ?? 360}p (${tinyResSamples.length}/${outScreens.length} samples <= 360p) while streaming a ${presetHeight}p preset.`,
     })
   }
 
@@ -393,9 +442,10 @@ export function analyzeDiagnostics(input: {
     candidateTypes,
     outScreenSamples: outScreens.length,
     outEncoders: encoders,
-    outAvgFps: avg(outFps),
+    outAvgFps: avgOutFps,
     outMinFps: minVal(outFps),
-    outAvgSrcFps: avg(srcFps),
+    outAvgSrcFps: avgSrcFps,
+    outMinEncH: minVal(encHeights),
     outAvgKbps: avg(outKbps),
     outPliTotal: totalPliDelta,
     inScreenSamples: inScreens.length,

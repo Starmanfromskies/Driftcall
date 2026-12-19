@@ -886,7 +886,7 @@ function App() {
                 onOpenNewRole={() => add('New role')}
                 onUpgradeCore={() => {
                   go(2)
-                  add('Upgrade')
+                  add('Upgrade core')
                 }}
               />
             )}

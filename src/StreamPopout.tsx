@@ -258,6 +258,8 @@ export function StreamPopout({
   onSendAudiencePacket,
   onUpdateHostPermissions,
   showDesktopOverlayToggle,
+  autoOpenAudience = false,
+  openPaletteToken = 0,
 }: {
   hostId: string
   selfId: string
@@ -292,13 +294,19 @@ export function StreamPopout({
   onSendAudiencePacket: (packet: AudiencePacket) => void
   onUpdateHostPermissions?: (next: AudiencePermissions) => void
   showDesktopOverlayToggle?: boolean
+  autoOpenAudience?: boolean
+  openPaletteToken?: number
 }) {
   const [mount, setMount] = useState<HTMLElement | null>(null)
   const [idle, setIdle] = useState(false)
   const [isFull, setIsFull] = useState(false)
   const [stats, setStats] = useState('')
-  const [paletteOpen, setPaletteOpen] = useState(false)
-  const [hostMenuOpen, setHostMenuOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(
+    () => autoOpenAudience && !local && audienceState === 'enabled',
+  )
+  const [hostMenuOpen, setHostMenuOpen] = useState(
+    () => autoOpenAudience && local && audienceState === 'enabled',
+  )
   const winRef = useRef<Window | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const idleTimer = useRef<number>(0)
@@ -368,6 +376,25 @@ export function StreamPopout({
       winRef.current.document.title = name + ' · Stream — Lucid'
     }
   }, [name])
+
+  useEffect(() => {
+    if (audienceState !== 'enabled') {
+      setPaletteOpen(false)
+      setHostMenuOpen(false)
+      return
+    }
+    if (autoOpenAudience) {
+      if (local) setHostMenuOpen(true)
+      else setPaletteOpen(true)
+    }
+  }, [autoOpenAudience, local, audienceState])
+
+  useEffect(() => {
+    if (openPaletteToken > 0 && audienceState === 'enabled') {
+      setHostMenuOpen(false)
+      setPaletteOpen(true)
+    }
+  }, [openPaletteToken, audienceState])
 
   function bumpActivity() {
     setIdle(false)
@@ -455,6 +482,7 @@ export function StreamPopout({
         name={name}
         local={local}
         isFullscreen={isFull}
+        isExpanded={true}
         stats={stats}
         streamVolume={streamVolume}
         streamMuted={streamMuted}

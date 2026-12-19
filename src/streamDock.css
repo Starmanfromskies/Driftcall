@@ -26,6 +26,7 @@
 .vc-tile:only-child .sd-shell.sd-inline,
 .sd-shell.sd-inline:has(.sd-popover),
 .sd-shell.sd-inline:has(.sd-popover-host),
+.sd-shell.sd-inline:has(.sd-expand-prompt),
 .sd-shell.sd-inline:has(.sd-audience-btn.sd-active) {
   opacity: 1;
   transform: translateY(0);
@@ -158,13 +159,6 @@
   .sd-btn-label,
   .sd-stats-chip {
     display: none;
-  }
-  .vc-call .sd-btn.sd-audience-btn,
-  .sd-btn.sd-audience-btn {
-    padding: 0 6px;
-  }
-  .sd-red-halo {
-    left: 5px;
   }
 }
 
@@ -302,14 +296,23 @@
   box-shadow: 0 4px 16px rgba(217, 56, 78, 0.42);
 }
 
-/* Signature Audience Tools button with eye-catching red circular highlight behind it */
+/* Signature icon-only Audience Tools button with eye-catching red circular highlight behind it */
 .vc-call .sd-btn.sd-audience-btn,
 .sd-btn.sd-audience-btn {
-  padding: 0 12px 0 8px;
+  min-width: 34px;
+  padding: 0 4px;
+  gap: 5px;
   background: rgba(255, 59, 92, 0.14);
   border-color: rgba(255, 77, 109, 0.42);
   color: #fff3f5;
   overflow: visible;
+}
+
+.vc-call .sd-btn.sd-audience-btn:has(.sd-status-dot),
+.sd-btn.sd-audience-btn:has(.sd-status-dot),
+.vc-call .sd-btn.sd-audience-btn:has(.sd-count-badge),
+.sd-btn.sd-audience-btn:has(.sd-count-badge) {
+  padding: 0 7px 0 5px;
 }
 
 .vc-call .sd-btn.sd-audience-btn:hover:not(:disabled),
@@ -335,6 +338,16 @@
   opacity: 0.78;
 }
 
+.sd-audience-icon-wrap {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .sd-audience-icon {
   position: relative;
   z-index: 2;
@@ -354,12 +367,12 @@
 
 .sd-red-halo {
   position: absolute;
-  left: 7px;
+  left: 50%;
   top: 50%;
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  transform: translateY(-50%);
+  transform: translate(-50%, -50%);
   background: radial-gradient(circle, rgba(255, 59, 92, 0.62) 0%, rgba(255, 59, 92, 0) 72%);
   pointer-events: none;
   z-index: 1;
@@ -430,6 +443,163 @@
 .sd-popover-host {
   margin-top: 8px;
   pointer-events: auto;
+  max-width: calc(100vw - 24px);
+}
+
+.sd-shell.sd-fullscreen .sd-popover-host {
+  align-self: center;
+}
+
+.sd-shell.sd-inline .sd-popover-host {
+  align-self: flex-end;
+  right: 0;
+  max-width: 100%;
+}
+
+/* Inline Audience Tools expanded-mode prompt card */
+.sd-expand-prompt {
+  margin-top: 8px;
+  pointer-events: auto;
+  align-self: flex-end;
+  width: min(304px, 100%);
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(23, 25, 32, 0.97), rgba(14, 15, 20, 0.98));
+  border: 1px solid rgba(255, 77, 109, 0.32);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.6),
+    0 1px 0 rgba(255, 255, 255, 0.07) inset;
+  backdrop-filter: blur(20px);
+  color: #f2f4f8;
+  text-align: left;
+  animation: sd-hint-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sd-expand-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.sd-expand-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+  background: radial-gradient(circle at 35% 30%, #ff5c79, #e12648 75%);
+  color: #ffffff;
+  box-shadow:
+    0 0 0 2px rgba(255, 77, 109, 0.28),
+    0 0 12px rgba(255, 59, 92, 0.45);
+}
+
+.sd-expand-msg {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.42;
+  font-weight: 540;
+  color: #e6e8f0;
+}
+
+.vc-call .sd-expand-close,
+.sd-expand-close {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: #9ea3b2;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.vc-call .sd-expand-close > svg,
+.sd-expand-close > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.vc-call .sd-expand-close:hover,
+.sd-expand-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.sd-expand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.vc-call .sd-expand-cta,
+.sd-expand-cta {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 31px;
+  padding: 0 11px;
+  gap: 6px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: #eceef5;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.vc-call .sd-expand-cta > svg,
+.sd-expand-cta > svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.vc-call .sd-expand-cta:hover,
+.sd-expand-cta:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.vc-call .sd-expand-cta.sd-expand-primary,
+.sd-expand-cta.sd-expand-primary {
+  background: #b5f369;
+  border-color: #b5f369;
+  color: #161a10;
+  font-weight: 660;
+}
+
+.vc-call .sd-expand-cta.sd-expand-primary:hover,
+.sd-expand-cta.sd-expand-primary:hover {
+  background: #c8ff85;
+  border-color: #c8ff85;
+  color: #161a10;
 }
 
 .sd-vol-label {
@@ -459,10 +629,6 @@
   display: none;
 }
 
-.vc-stage.focus > .vc-tile:not(:first-child) .sd-btn.sd-audience-btn {
-  padding: 0 6px;
-}
-
 /* In fullscreen, hide the redundant corner badges because LIVE + name + stats live in the top dock */
 .vc-tile:fullscreen .vc-tag,
 .vc-tile:fullscreen .vc-stats {
@@ -472,15 +638,15 @@
 
 @keyframes sd-red-pulse {
   0% {
-    transform: translateY(-50%) scale(0.92);
+    transform: translate(-50%, -50%) scale(0.92);
     opacity: 0.95;
   }
   70% {
-    transform: translateY(-50%) scale(1.65);
+    transform: translate(-50%, -50%) scale(1.65);
     opacity: 0;
   }
   100% {
-    transform: translateY(-50%) scale(1.65);
+    transform: translate(-50%, -50%) scale(1.65);
     opacity: 0;
   }
 }
@@ -509,7 +675,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sd-red-halo,
   .sd-fs-hint-icon,
-  .sd-fs-hint {
+  .sd-fs-hint,
+  .sd-expand-prompt {
     animation: none !important;
   }
   .sd-dock,

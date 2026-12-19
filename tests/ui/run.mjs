@@ -749,6 +749,35 @@ try {
   await page.waitForFunction(() => window.__harness.ended === 2)
   await page.evaluate(() => window.__harness.stream(true))
   await button('Watch stream').waitFor()
+  // Unjoined stream tile omits the redundant bottom-left LIVE tag and keeps Watch stream fully visible inside the tile.
+  assert.equal(await $('.vc-tile.vc-stream-unjoined .vc-tag').count(), 0)
+  const unjoinedTileBox = await $('.vc-tile.vc-stream-unjoined').boundingBox()
+  const watchBtnBox = await button('Watch stream').boundingBox()
+  assert.ok(
+    unjoinedTileBox &&
+      watchBtnBox &&
+      watchBtnBox.y >= unjoinedTileBox.y &&
+      watchBtnBox.y + watchBtnBox.height <= unjoinedTileBox.y + unjoinedTileBox.height + 1,
+    'Watch stream button must stay completely visible inside unjoined stream tile',
+  )
+  // Bottom .vc-actions buttons must never overlap each other even in narrow call layouts.
+  const actionsOverlap = await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll('.vc-actions > *')).map((el) =>
+      el.getBoundingClientRect(),
+    )
+    for (let i = 0; i < els.length; i++) {
+      for (let j = i + 1; j < els.length; j++) {
+        const a = els[i]
+        const b = els[j]
+        const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+        const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+        if (overlapX > 1 && overlapY > 1) return true
+      }
+    }
+    return false
+  })
+  assert.equal(actionsOverlap, false, '.vc-actions buttons must not overlap')
+  await shot('stream-unjoined')
   // Room keeps dynacast off for single-layer hardware screen sharing and unsubscribes once on publish.
   assert.deepEqual(await page.evaluate(() => window.__harness.roomOptions), {
     dynacast: false,
@@ -768,12 +797,32 @@ try {
   await page.locator('[aria-label="Adjust stream volume"]').click()
   await page.locator('[aria-label="Stream volume"]').waitFor()
   await page.locator('[aria-label="Open in another window"]').waitFor()
-  // Redesigned StreamDock Audience Tools button (with red circular highlight) opens studio palette.
+  // StreamDock Audience Tools button is icon-only (red circular highlight, no label text) and prompts
+  // for full screen or a new window when clicked in inline non-expanded mode.
   await page.locator('[data-audience-btn="true"] .sd-red-halo').waitFor({ state: 'attached' })
+  assert.equal(
+    (await page.locator('[data-audience-btn="true"]').innerText()).includes('Audience Tools'),
+    false,
+  )
   await page.locator('[aria-label="Audience Tools"]').click()
-  await page.locator('.aud-palette[role="toolbar"]').waitFor()
-  await shot('stream-audience-tools')
-  await page.locator('[aria-label="Exit drawing mode"]').click()
+  const audPrompt = page.locator('[data-audience-prompt="true"]')
+  await audPrompt.waitFor()
+  assert.match(await audPrompt.innerText(), /Open in full screen or a new window to use Audience Tools/)
+  await button('Full screen', audPrompt).waitFor()
+  await button('Open window', audPrompt).waitFor()
+  assert.equal(await page.locator('.aud-palette[role="toolbar"]').count(), 0)
+  const promptBounds = await audPrompt.boundingBox()
+  const tileBounds = await page.locator('.vc-tile[data-stream-id]').boundingBox()
+  assert.ok(
+    promptBounds &&
+      tileBounds &&
+      promptBounds.x >= tileBounds.x &&
+      promptBounds.x + promptBounds.width <= tileBounds.x + tileBounds.width + 1,
+    'Audience Tools inline prompt must stay within its stream tile',
+  )
+  await shot('stream-audience-prompt')
+  await button('Close', audPrompt).click()
+  await audPrompt.waitFor({ state: 'detached' })
   await page.locator('[aria-label="Leave stream"]').click()
   await button('Watch stream').waitFor()
   assert.deepEqual(await page.evaluate(() => window.__harness.subCalls), [false, true, false])

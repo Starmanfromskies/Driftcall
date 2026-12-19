@@ -228,3 +228,85 @@ test('server diagnostics module stores, rate-limits, lists, inspects and clears 
   assert.equal(diag.list(10).length, 0)
   db.close()
 })
+
+test('analyzeDiagnostics does not false-flag static 10 FPS desktop as stream.low_fps and detects stream.tiny_resolution', () => {
+  // Static 10 FPS Windows desktop at full 1080p: OS only produced 10 FPS and encoder matched 10 FPS -> healthy!
+  const staticSamples = Array.from({ length: 5 }, (_, i) => ({
+    t: 1000 + i * 3000,
+    transport: { protocol: 'udp', localType: 'relay', rttMs: 590, availOutKbps: 10000 },
+    audio: {
+      targetKbps: 128,
+      ceilingKbps: 128,
+      health: 'excellent',
+      reason: null,
+      adapted: false,
+      adaptivePtime: false,
+      videoYield: 'none',
+      lossPct: 0,
+      jitterMs: 12,
+      rttMs: 590,
+      minRttMs: 580,
+      queueMs: 10,
+      sendKbps: 42,
+    },
+    outScreen: {
+      encoder: 'MediaFoundationVideoEncodeAccelerator (AMDh264Encoder)',
+      hw: true,
+      capW: 1920,
+      capH: 1080,
+      srcFps: 10,
+      encW: 1920,
+      encH: 1080,
+      fps: 10,
+      sendKbps: 1200,
+      maxKbps: 3500,
+      qLim: 'bandwidth',
+      pliDelta: 0,
+    },
+  }))
+  const staticResult = analyzeDiagnostics({
+    samples: staticSamples,
+    events: [],
+    call: { active: true, streamPreset: { height: 1080, fps: 60, mbps: 12, priority: 'motion' } },
+  })
+  const staticCodes = new Set(staticResult.findings.map((f) => f.code))
+  assert.equal(
+    staticCodes.has('stream.low_fps'),
+    false,
+    'Static 10/10 FPS 1080p desktop must not flag low_fps',
+  )
+  assert.equal(staticCodes.has('stream.tiny_resolution'), false)
+
+  // Resolution collapse to 240x135 / 640x360 on a 1080p preset MUST flag stream.tiny_resolution and stream.low_fps
+  const collapsedSamples = [360, 180, 135, 135].map((encH, i) => ({
+    t: 1000 + i * 3000,
+    transport: { protocol: 'udp', localType: 'relay', rttMs: 590, availOutKbps: 90 },
+    outScreen: {
+      encoder: 'OpenH264',
+      hw: false,
+      capW: 1920,
+      capH: 1080,
+      srcFps: 10,
+      encW: Math.round((encH * 16) / 9),
+      encH,
+      fps: 10,
+      sendKbps: 39,
+      maxKbps: 800,
+      qLim: 'bandwidth',
+      pliDelta: 0,
+    },
+  }))
+  const collapsedResult = analyzeDiagnostics({
+    samples: collapsedSamples,
+    events: [],
+    call: { active: true, streamPreset: { height: 1080, fps: 60, mbps: 12, priority: 'motion' } },
+  })
+  const collapsedCodes = new Set(collapsedResult.findings.map((f) => f.code))
+  assert.equal(collapsedResult.severity, 'critical')
+  assert.ok(collapsedCodes.has('stream.tiny_resolution'), 'Must detect resolution collapse <= 360p')
+  assert.ok(
+    collapsedCodes.has('stream.low_fps'),
+    'Bandwidth-limited tiny-resolution collapse must still flag',
+  )
+  assert.equal(collapsedResult.metrics.outMinEncH, 135)
+})

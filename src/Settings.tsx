@@ -412,7 +412,7 @@ function Toggle({
   )
 }
 
-function Note({ tone, children }: { tone?: 'error' | 'ok'; children: ReactNode }) {
+function Note({ tone, children }: { tone?: 'error' | 'ok' | 'warn'; children: ReactNode }) {
   return (
     <p className={tone ? 'st-note ' + tone : 'st-note'} role={tone === 'error' ? 'alert' : 'status'}>
       {children}
@@ -1153,10 +1153,37 @@ const patchKindLabels: Record<PatchChangeKind, string> = {
   fixed: 'Fixed',
 }
 
+const diagTriggerLabels: Record<string, string> = {
+  manual: 'Manual',
+  'auto-call-end': 'Call ended',
+  'auto-stream-issue': 'Stream issue',
+  'auto-audio-issue': 'Audio issue',
+  'auto-error': 'Runtime error',
+}
+
+type DiagFeedback = { tone: 'ok' | 'warn' | 'error'; text: string }
+
+function formatDiagUploadError(raw: string): DiagFeedback {
+  const clean = raw.trim()
+  if (/unknown (action|route)|upgrade the lucid server core/i.test(clean)) {
+    return {
+      tone: 'warn',
+      text: 'Saved locally — upgrade the Lucid core via Lucid Admin 1.0.6 to send reports to the server, or use Copy JSON now.',
+    }
+  }
+  if (/^saved locally/i.test(clean)) {
+    return { tone: 'warn', text: clean }
+  }
+  return {
+    tone: 'error',
+    text: `Saved locally — could not upload to the server (${clean || 'network error'}). You can still use Copy JSON now.`,
+  }
+}
+
 function DiagnosticsCard() {
   const diagState = useFeature('app.diagnostics')
   const [, rerender] = useReducer((n: number) => n + 1, 0)
-  const [status, setStatus] = useState('')
+  const [feedback, setFeedback] = useState<DiagFeedback | null>(null)
   const [copied, setCopied] = useState(false)
   useEffect(() => subscribeDiagnostics(rerender), [])
   if (diagState === 'hidden') return null
@@ -1166,17 +1193,28 @@ function DiagnosticsCard() {
   const displayFindings = live.findings.length ? live.findings : (latest?.findings ?? [])
   const displaySeverity = live.samples.length ? live.severity : (latest?.severity ?? live.severity)
   const displaySummary = live.samples.length ? live.summary : (latest?.summary ?? live.summary)
+  const activeNotice: DiagFeedback | null =
+    feedback ??
+    (latest && !latest.uploaded && latest.uploadError ? formatDiagUploadError(latest.uploadError) : null)
 
   async function sendNow() {
     if (blocked || uploading) return
-    setStatus('')
-    const res = await diagnostics.submit('manual', { allowServer: true })
-    if (res.uploaded && res.id) {
-      setStatus(`Diagnostic report #${res.id} sent to the server (${res.severity}).`)
-    } else if (res.uploadError) {
-      setStatus(res.uploadError)
-    } else {
-      setStatus('Diagnostic snapshot saved locally.')
+    setFeedback(null)
+    try {
+      const res = await diagnostics.submit('manual', { allowServer: true })
+      if (res.uploaded && res.id) {
+        setFeedback({
+          tone: 'ok',
+          text: `Diagnostic report #${res.id} sent to the server (${res.severity}).`,
+        })
+      } else if (res.uploadError) {
+        setFeedback(formatDiagUploadError(res.uploadError))
+      } else {
+        setFeedback({ tone: 'warn', text: 'Saved locally — use Copy JSON to share this diagnostic report.' })
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e || 'Request failed.')
+      setFeedback(formatDiagUploadError(msg))
     }
   }
 
@@ -1188,7 +1226,7 @@ function DiagnosticsCard() {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
-      setStatus('Could not copy diagnostic JSON.')
+      setFeedback({ tone: 'error', text: 'Could not copy diagnostic JSON.' })
     }
   }
 
@@ -1247,11 +1285,25 @@ function DiagnosticsCard() {
           ))}
         </ul>
       )}
-      {status && <Note tone={status.includes('#') ? undefined : 'error'}>{status}</Note>}
+      {activeNotice && <Note tone={activeNotice.tone}>{activeNotice.text}</Note>}
       {latest && (
         <div className="st-diag-meta">
-          Last report: {new Date(latest.capturedAt).toLocaleTimeString()} ·{' '}
-          {latest.uploaded && latest.id ? `Uploaded (#${latest.id})` : 'Saved locally'} · {latest.trigger}
+          <div className="st-diag-meta-head">
+            <span>
+              Last report ·{' '}
+              {new Date(latest.capturedAt).toLocaleString(undefined, {
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+            <span>
+              {latest.uploaded && latest.id ? `Uploaded (#${latest.id})` : 'Saved locally'} ·{' '}
+              {diagTriggerLabels[latest.trigger] ?? latest.trigger}
+            </span>
+          </div>
+          {latest.summary && <div className="st-diag-meta-summary">{latest.summary}</div>}
         </div>
       )}
     </Card>

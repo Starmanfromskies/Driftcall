@@ -14,6 +14,29 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.37',
+    date: '2026-12-19',
+    title: 'Screen-Share BWE & Encoder Stability, Refined Audience Tools & Diagnostics Polish',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Fixed screen shares collapsing to 320×180 / 10 FPS and falling back to OpenH264 on high-RTT links: eliminated scale 1.5↔2.0 keyframe oscillation, prevented stepDown and voice-yield from raising video bitrate, stopped stacking scaleResolutionDownBy on top of WebRTC internal scaling, added RTT-aware start bitrates, and stopped mistaking 9–11 FPS static desktop capture for encoder lag.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Recalibrated Smart Voice Upload for steady high-RTT links (500–700 ms with 0% loss), prevented zero-loss video BWE dips from dropping voice to 12 kbps, released video yield quickly once congestion clears, and cleared stale trigger labels on recovery.',
+      },
+      {
+        kind: 'improved',
+        text: 'Made the Audience Tools button cleanly icon-only (with its red circular highlight) and scoped Audience Tools to expanded views (Full screen or separate window), showing a one-click Full screen / Open window prompt on compact inline tiles.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Fixed bottom call-bar button overlap while sharing, fixed Host Audience Tools popover clipping via a viewport-clamped portal with scroll safety, fixed Watch stream overlapping the LIVE tile tag, and raised server diagnostic payload limits (paired with Lucid Admin 1.0.6).',
+      },
+    ],
+  },
+  {
     version: '1.0.36',
     date: '2026-12-19',
     title: 'Audience Tools, Fullscreen Stream Dock & Seamless Launch Updater',

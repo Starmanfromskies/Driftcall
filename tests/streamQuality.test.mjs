@@ -272,3 +272,239 @@ test('extractStreamMetrics reads outbound FPS, capture FPS, PLI delta, packet lo
   assert.equal(second.extras.pliDelta, 6)
   assert.equal(Math.round(second.extras.packetLossPct), 10)
 })
+
+test('initialScreenBitrate and screenEncoding adapt startup bitrate gently on high-RTT links', () => {
+  // Omitted / low RTT preserves baseline safe start bitrates
+  assert.equal(initialScreenBitrate(streamPresets.Smooth), 3_500_000)
+  assert.equal(initialScreenBitrate(streamPresets.Smooth, null), 3_500_000)
+  assert.equal(initialScreenBitrate(streamPresets.Smooth, 116), 3_500_000)
+  // Moderate high RTT (>= 220 ms) caps safe start at 2.8 Mbps for 1080p/1440p
+  assert.equal(initialScreenBitrate(streamPresets.Smooth, 240), 2_800_000)
+  assert.equal(initialScreenBitrate(streamPresets['High detail'], 250), 2_800_000)
+  assert.equal(initialScreenBitrate(streamPresets['Data saver'], 250), 2_500_000)
+  // High RTT (>= 350 ms, e.g. 590 ms relay) caps safe start at 2.0 Mbps (1.8 Mbps x-google-start-bitrate)
+  assert.equal(initialScreenBitrate(streamPresets.Smooth, 590), 2_000_000)
+  assert.equal(initialScreenBitrate(streamPresets['High detail'], 590), 2_000_000)
+  assert.equal(initialScreenBitrate({ height: 1080, mbps: 1.5 }, 590), 1_500_000)
+
+  const highRttEnc = screenEncoding(streamPresets.Smooth, true, 590)
+  assert.equal(highRttEnc.screenShareEncoding.maxBitrate, 2_000_000)
+})
+
+test('regression: static 10 FPS desktop capture never oscillates or triggers spurious stepDowns', async () => {
+  const events = []
+  const adapt = motionController({
+    targetMaxBitrate: 12_000_000,
+    onAdapt: (e) => events.push(e),
+  })
+  let setCalls = 0
+  let params = {
+    degradationPreference: 'balanced',
+    encodings: [{ maxFramerate: 60, maxBitrate: 3_500_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'motion', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      setCalls++
+      params = structuredClone(next)
+    },
+  }
+
+  // Replay 20 ticks of Windows static desktop capture (9-11 FPS capture, encoder keeping up 100%,
+  // sticky qLim='bandwidth' and low BWE from an earlier dip)
+  for (let i = 0; i < 20; i++) {
+    const fps = i % 2 === 0 ? 10 : 11
+    await adapt(
+      sender,
+      { framesPerSecond: fps, frameHeight: 1080, qualityLimitationReason: 'bandwidth' },
+      fps,
+      { availableKbps: 600, voiceYield: 'none' },
+    )
+  }
+  assert.equal(setCalls, 0, 'Static 10-11 FPS desktop must trigger ZERO setParameters calls')
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1)
+  assert.equal(params.encodings[0].maxBitrate, 3_500_000)
+  assert.deepEqual(events, [])
+})
+
+test('regression: scale never oscillates 1.5 <-> 2.0 on 10 <-> 11 FPS flutter and enforces stepDown cooldown', async () => {
+  const events = []
+  const adapt = motionController({
+    targetMaxBitrate: 12_000_000,
+    onAdapt: (e) => events.push(e),
+  })
+  let setCalls = 0
+  let params = {
+    degradationPreference: 'balanced',
+    encodings: [{ maxFramerate: 60, maxBitrate: 3_500_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'motion', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      setCalls++
+      params = structuredClone(next)
+    },
+  }
+
+  // Real active 60 FPS scene lagging to 10 FPS steps down once to 720p (scale 1.5) and NEVER increases maxBitrate
+  for (let i = 0; i < 3; i++) {
+    await adapt(
+      sender,
+      { framesPerSecond: 10, frameHeight: 1080, qualityLimitationReason: 'bandwidth' },
+      60,
+      { availableKbps: 2000, voiceYield: 'none' },
+    )
+  }
+  assert.equal(setCalls, 1)
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
+  assert.ok(
+    params.encodings[0].maxBitrate <= 3_500_000,
+    `stepDown must NEVER raise maxBitrate above 3.5 Mbps (got ${params.encodings[0].maxBitrate})`,
+  )
+  assert.equal(params.encodings[0].maxBitrate, 1_700_000)
+
+  // Non-emergency cooldown blocks another stepDown for the next 3 ticks even while still at 10 FPS
+  for (let i = 0; i < 3; i++) {
+    await adapt(sender, { framesPerSecond: 10, frameHeight: 720, qualityLimitationReason: 'bandwidth' }, 60, {
+      availableKbps: 1200,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(setCalls, 1, 'Cooldown must prevent spamming setParameters within 4 ticks')
+
+  // Tick 4 after previous stepDown: cooldown expired, can step down to 540p (scale 2.0)
+  await adapt(sender, { framesPerSecond: 10, frameHeight: 720, qualityLimitationReason: 'bandwidth' }, 60, {
+    availableKbps: 1000,
+    voiceYield: 'none',
+  })
+  assert.equal(setCalls, 2)
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 2)
+  assert.equal(params.encodings[0].maxBitrate, 850_000)
+
+  // Now flutter between 10 and 11 FPS for 15 ticks: scale MUST stay at 2.0 (NEVER clamp back to 1.5!)
+  const callsBeforeFlutter = setCalls
+  for (let i = 0; i < 15; i++) {
+    const fps = i % 2 === 0 ? 11 : 10
+    await adapt(
+      sender,
+      { framesPerSecond: fps, frameHeight: 540, qualityLimitationReason: 'bandwidth' },
+      60,
+      { availableKbps: 900, voiceYield: 'none' },
+    )
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 2, 'Scale must not bounce 2.0 -> 1.5 on 11 FPS')
+  assert.ok(
+    !events.some((e) => e.kind === 'clamp'),
+    'No spurious clamp events should fire during 10 <-> 11 FPS flutter',
+  )
+  assert.ok(setCalls - callsBeforeFlutter <= 1, 'No keyframe-storm setParameters spam during flutter')
+})
+
+test('regression: stepDown from safe start 3.5 Mbps with 12 Mbps ceiling never raises maxBitrate', async () => {
+  const adapt = motionController({ targetMaxBitrate: 12_000_000 })
+  let params = {
+    degradationPreference: 'balanced',
+    encodings: [{ maxFramerate: 60, maxBitrate: 3_500_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'motion', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // Bandwidth pressure without availableKbps reported: old code computed 12M * 0.65 = 7.8M (raising bitrate!)
+  for (let i = 0; i < 3; i++) {
+    await adapt(sender, { framesPerSecond: 18, frameHeight: 1080, qualityLimitationReason: 'bandwidth' }, 60)
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1.5)
+  assert.ok(
+    params.encodings[0].maxBitrate < 3_500_000,
+    `Expected maxBitrate < 3_500_000 after stepDown, got ${params.encodings[0].maxBitrate}`,
+  )
+  assert.equal(params.encodings[0].maxBitrate, 2_275_000)
+})
+
+test('regression: already-downscaled 360p stream does not stack scaleResolutionDownBy and avoids 240x135 OpenH264 collapse', async () => {
+  const adapt = motionController({ targetMaxBitrate: 12_000_000 })
+  let params = {
+    degradationPreference: 'balanced',
+    encodings: [{ maxFramerate: 60, maxBitrate: 2_000_000, scaleResolutionDownBy: 1, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'motion', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // WebRTC internal balanced adaptation already shrank encoded height to 360p
+  for (let i = 0; i < 6; i++) {
+    await adapt(sender, { framesPerSecond: 10, frameHeight: 360, qualityLimitationReason: 'bandwidth' }, 60, {
+      availableKbps: 300,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(
+    params.encodings[0].scaleResolutionDownBy,
+    1,
+    'Must NOT stack scaleResolutionDownBy on top of WebRTC-downscaled 360p frames',
+  )
+  assert.equal(params.encodings[0].maxBitrate, 800_000)
+})
+
+test('regression: voiceYield never increases maxBitrate above current stepped-down cap and static desktop recovers when BWE returns', async () => {
+  const adapt = motionController({ targetMaxBitrate: 12_000_000 })
+  let params = {
+    degradationPreference: 'balanced',
+    encodings: [{ maxFramerate: 60, maxBitrate: 800_000, scaleResolutionDownBy: 1.5, priority: 'high' }],
+  }
+  const sender = {
+    track: { readyState: 'live', contentHint: 'motion', getSettings: () => ({ height: 1080 }) },
+    getParameters: () => structuredClone(params),
+    setParameters: async (next) => {
+      params = structuredClone(next)
+    },
+  }
+
+  // Entering moderate and severe voiceYield from 800 kbps must NEVER jump maxBitrate up to 1.5M / 1.0M
+  await adapt(sender, { framesPerSecond: 10, frameHeight: 720, qualityLimitationReason: 'bandwidth' }, 10, {
+    availableKbps: 500,
+    voiceYield: 'moderate',
+  })
+  assert.equal(params.encodings[0].maxBitrate, 800_000)
+  assert.equal(params.encodings[0].priority, 'low')
+
+  await adapt(sender, { framesPerSecond: 10, frameHeight: 720, qualityLimitationReason: 'bandwidth' }, 10, {
+    availableKbps: 400,
+    voiceYield: 'severe',
+  })
+  assert.equal(params.encodings[0].maxBitrate, 800_000)
+  assert.equal(params.encodings[0].priority, 'very-low')
+
+  await adapt(sender, { framesPerSecond: 10, frameHeight: 720, qualityLimitationReason: 'bandwidth' }, 10, {
+    availableKbps: 1200,
+    voiceYield: 'moderate',
+  })
+  assert.equal(params.encodings[0].maxBitrate, 800_000)
+
+  await adapt(sender, { framesPerSecond: 10, frameHeight: 720, qualityLimitationReason: 'bandwidth' }, 10, {
+    availableKbps: 2500,
+    voiceYield: 'none',
+  })
+  assert.equal(params.encodings[0].priority, 'high')
+  assert.equal(params.encodings[0].maxBitrate, 800_000)
+
+  // Static 10 FPS desktop with proven BWE headroom (>= 1500 kbps) recovers cleanly back to scale 1 even with sticky qLim='bandwidth'
+  for (let i = 0; i < 8; i++) {
+    await adapt(sender, { framesPerSecond: 10, frameHeight: 720, qualityLimitationReason: 'bandwidth' }, 10, {
+      availableKbps: 4000,
+      voiceYield: 'none',
+    })
+  }
+  assert.equal(params.encodings[0].scaleResolutionDownBy, 1)
+})

@@ -1,5 +1,6 @@
 import { Clearwave } from './Clearwave'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ConnectionQuality,
   ConnectionState,
@@ -402,6 +403,7 @@ const Tile = memo(function Tile({
   onSendAudiencePacket,
   onUpdateHostPermissions,
   showDesktopOverlayToggle = false,
+  hostAnnotateToken = 0,
 }: {
   id: string
   person: Participant
@@ -426,7 +428,7 @@ const Tile = memo(function Tile({
   onStopSharing?: () => void
   onStreamVolume?: (identity: string, value: number) => void
   onToggleStreamMute?: (identity: string) => void
-  onPopout?: (identity: string) => void
+  onPopout?: (identity: string, autoAudience?: boolean) => void
   onFocusPopout?: () => void
   onReturnFromPopout?: () => void
   popoutState?: 'enabled' | 'locked' | 'disabled' | 'hidden'
@@ -449,6 +451,7 @@ const Tile = memo(function Tile({
   onSendAudiencePacket?: (packet: AudiencePacket) => void
   onUpdateHostPermissions?: (next: AudiencePermissions) => void
   showDesktopOverlayToggle?: boolean
+  hostAnnotateToken?: number
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -457,24 +460,74 @@ const Tile = memo(function Tile({
   const [statsText, setStatsText] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
+  const pendingAudienceModeRef = useRef<'auto' | 'palette' | null>(null)
+  const localRef = useRef(local)
+  localRef.current = local
+  const audienceStateRef = useRef(audienceState)
+  audienceStateRef.current = audienceState
   const video = videoTrack
   const name = user?.displayName || person.name || person.identity
   const watchingStream = !screen || local || joined
   const perms = audiencePermissions ?? DEFAULT_AUDIENCE_PERMISSIONS
-  const canAnnotate = screen && watchingStream && !poppedOut && audienceState === 'enabled' && paletteOpen
+  const canAnnotate =
+    screen && watchingStream && !poppedOut && isFullscreen && audienceState === 'enabled' && paletteOpen
 
   useEffect(() => {
-    const syncFull = () => setIsFullscreen(document.fullscreenElement === ref.current)
+    const syncFull = () => {
+      const nowFull = document.fullscreenElement === ref.current
+      setIsFullscreen(nowFull)
+      if (nowFull && pendingAudienceModeRef.current) {
+        const mode = pendingAudienceModeRef.current
+        pendingAudienceModeRef.current = null
+        if (audienceStateRef.current === 'enabled') {
+          if (mode === 'palette') {
+            setHostMenuOpen(false)
+            setPaletteOpen(true)
+          } else if (localRef.current) {
+            setHostMenuOpen(true)
+          } else {
+            setPaletteOpen(true)
+          }
+        }
+      }
+    }
     document.addEventListener('fullscreenchange', syncFull)
     return () => document.removeEventListener('fullscreenchange', syncFull)
   }, [])
 
   useEffect(() => {
-    if (!watchingStream || poppedOut || audienceState !== 'enabled') {
+    if (!watchingStream || poppedOut || audienceState !== 'enabled' || !isFullscreen) {
       setPaletteOpen(false)
       setHostMenuOpen(false)
     }
-  }, [watchingStream, poppedOut, audienceState])
+  }, [watchingStream, poppedOut, audienceState, isFullscreen])
+
+  const lastAnnotateToken = useRef(hostAnnotateToken)
+  useEffect(() => {
+    if (hostAnnotateToken === lastAnnotateToken.current) return
+    lastAnnotateToken.current = hostAnnotateToken
+    if (!screen || !local || !watchingStream || poppedOut || audienceState !== 'enabled') return
+    if (document.fullscreenElement === ref.current) {
+      setHostMenuOpen(false)
+      setPaletteOpen(true)
+      return
+    }
+    pendingAudienceModeRef.current = 'palette'
+    void Promise.resolve(ref.current?.requestFullscreen?.()).catch(() => {
+      pendingAudienceModeRef.current = null
+      if (popoutState === 'enabled') onPopout?.(person.identity, true)
+    })
+  }, [
+    hostAnnotateToken,
+    screen,
+    local,
+    watchingStream,
+    poppedOut,
+    audienceState,
+    popoutState,
+    onPopout,
+    person.identity,
+  ])
 
   const profile = () => {
     if (user) {
@@ -489,9 +542,28 @@ const Tile = memo(function Tile({
     else void ref.current?.requestFullscreen()
   }
   const handleToggleAudience = () => {
-    if (audienceState !== 'enabled') return
+    if (audienceState !== 'enabled' || !isFullscreen) return
     if (local) setHostMenuOpen((v) => !v)
     else setPaletteOpen((v) => !v)
+  }
+  const handleExpandForAudience = (mode: 'fullscreen' | 'popout') => {
+    if (mode === 'popout') {
+      onPopout?.(person.identity, true)
+      return
+    }
+    if (!watchingStream || poppedOut) return
+    pendingAudienceModeRef.current = 'auto'
+    if (document.fullscreenElement === ref.current) {
+      pendingAudienceModeRef.current = null
+      if (audienceState === 'enabled') {
+        if (local) setHostMenuOpen(true)
+        else setPaletteOpen(true)
+      }
+      return
+    }
+    void Promise.resolve(ref.current?.requestFullscreen?.()).catch(() => {
+      pendingAudienceModeRef.current = null
+    })
   }
   return (
     <div
@@ -499,7 +571,8 @@ const Tile = memo(function Tile({
       className={
         'vc-tile' +
         (speaking && !screen ? ' speaking' : '') +
-        (screen && !watchingStream ? ' vc-stream-unjoined' : '')
+        (screen && !watchingStream ? ' vc-stream-unjoined' : '') +
+        (screen && poppedOut ? ' vc-stream-popped' : '')
       }
       data-member-id={user?.id}
       data-stream-id={screen ? person.identity : undefined}
@@ -510,21 +583,23 @@ const Tile = memo(function Tile({
     >
       {screen && !watchingStream ? (
         <div className="vc-stream-card">
-          {user ? (
-            <Avatar user={user} size={compact ? 38 : 64} />
-          ) : (
-            <div
-              className="vc-avatar"
-              style={{
-                width: compact ? 38 : 64,
-                fontSize: compact ? 16 : 24,
-                background: 'hsl(' + hue + ' 38% 30%)',
-                color: 'hsl(' + hue + ' 96% 87%)',
-              }}
-            >
-              {Array.from(name)[0]?.toUpperCase()}
-            </div>
-          )}
+          <div className="vc-stream-card-avatar">
+            {user ? (
+              <Avatar user={user} size={compact ? 30 : 64} />
+            ) : (
+              <div
+                className="vc-avatar"
+                style={{
+                  width: compact ? 30 : 64,
+                  fontSize: compact ? 14 : 24,
+                  background: 'hsl(' + hue + ' 38% 30%)',
+                  color: 'hsl(' + hue + ' 96% 87%)',
+                }}
+              >
+                {Array.from(name)[0]?.toUpperCase()}
+              </div>
+            )}
+          </div>
           <div className="vc-stream-card-text">
             <span className="vc-live">LIVE</span>
             <strong>{name} is streaming</strong>
@@ -616,44 +691,49 @@ const Tile = memo(function Tile({
           onSendPacket={onSendAudiencePacket}
         />
       )}
-      <div className="vc-tag">
-        {screen ? (
-          <span className="vc-live">LIVE</span>
-        ) : !micOn ? (
-          <MicOff size={13} />
-        ) : (
-          speaking && <Clearwave speaking size={17} />
-        )}
-        <span>
-          {user ? (
-            <button
-              className="vc-profile-name"
-              title={'View profile · ' + name}
-              onClick={profile}
-              onDoubleClick={(e) => e.stopPropagation()}
-            >
-              <DisplayName user={user} />
-            </button>
+      {(!screen || watchingStream) && (
+        <div className="vc-tag">
+          {screen ? (
+            <span className="vc-live">LIVE</span>
+          ) : !micOn ? (
+            <MicOff size={13} />
           ) : (
-            name
+            speaking && <Clearwave speaking size={17} />
           )}
-          {local ? ' (you)' : ''}
-          {screen ? ' · Screen' : ''}
-        </span>
-      </div>
+          <span>
+            {user ? (
+              <button
+                className="vc-profile-name"
+                title={'View profile · ' + name}
+                onClick={profile}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                <DisplayName user={user} />
+              </button>
+            ) : (
+              name
+            )}
+            {local ? ' (you)' : ''}
+            {screen ? ' · Screen' : ''}
+          </span>
+        </div>
+      )}
       {screen && watchingStream && !poppedOut ? (
         <>
           <StreamDock
             name={name}
             local={local}
             isFullscreen={isFullscreen}
+            isExpanded={isFullscreen}
             stats={statsText}
             streamVolume={streamVolume}
             streamMuted={streamMuted}
             onStreamVolume={onStreamVolume ? (v) => onStreamVolume(person.identity, v) : undefined}
             onToggleStreamMute={onToggleStreamMute ? () => onToggleStreamMute(person.identity) : undefined}
             popoutState={popoutState}
+            canPopout={popoutState === 'enabled' && !!onPopout}
             onPopout={onPopout ? () => onPopout(person.identity) : undefined}
+            onExpandForAudience={handleExpandForAudience}
             focused={focused}
             onPin={onPin ? () => onPin(id) : undefined}
             onToggleFullscreen={full}
@@ -661,12 +741,17 @@ const Tile = memo(function Tile({
             onStopSharing={local ? onStopSharing : undefined}
             audienceState={audienceState}
             audienceEnabledByHost={perms.enabled}
-            audienceOpen={local ? hostMenuOpen || paletteOpen : paletteOpen}
+            audienceOpen={isFullscreen && (local ? hostMenuOpen || paletteOpen : paletteOpen)}
             activeAnnotationCount={audienceCount}
             onToggleAudience={handleToggleAudience}
-            keepOpen={hostMenuOpen}
+            keepOpen={isFullscreen && hostMenuOpen}
             popover={
-              local && hostMenuOpen && onUpdateHostPermissions && audienceStore && onSendAudiencePacket ? (
+              isFullscreen &&
+              local &&
+              hostMenuOpen &&
+              onUpdateHostPermissions &&
+              audienceStore &&
+              onSendAudiencePacket ? (
                 <HostAudiencePopover
                   permissions={perms}
                   onChange={onUpdateHostPermissions}
@@ -1022,6 +1107,12 @@ export default memo(function Voice({
   const [audienceTextStyle, setAudienceTextStyle] = useState<TextStyle>('pill')
   const [audienceTextSize, setAudienceTextSize] = useState<TextSize>('md')
   const [hostBarAudOpen, setHostBarAudOpen] = useState(false)
+  const hostBarBtnRef = useRef<HTMLButtonElement>(null)
+  const hostPopRef = useRef<HTMLDivElement>(null)
+  const [hostPopPos, setHostPopPos] = useState<{ left: number; bottom: number; maxHeight: number } | null>(
+    null,
+  )
+  const [hostAnnotateToken, setHostAnnotateToken] = useState(0)
   const [audienceRev, setAudienceRev] = useState(0)
   const shareOptionsRef = useRef<StreamQuality | null>(null)
   const lastSmartTierRef = useRef<number>(audioBitrate)
@@ -1030,6 +1121,8 @@ export default memo(function Voice({
   const [mutedStreams, setMutedStreams] = useState<string[]>([])
   const [pausedStreams, setPausedStreams] = useState<string[]>([])
   const [popoutId, setPopoutId] = useState<string | null>(null)
+  const [popoutAutoAudience, setPopoutAutoAudience] = useState(false)
+  const [popoutPaletteToken, setPopoutPaletteToken] = useState(0)
   const watchedRef = useRef<string[]>(watchedStreams)
   watchedRef.current = watchedStreams
   const popoutFocusRef = useRef<(() => void) | null>(null)
@@ -1495,6 +1588,7 @@ export default memo(function Voice({
     setMutedStreams([])
     setPausedStreams([])
     setPopoutId(null)
+    setPopoutAutoAudience(false)
     const update = () => {
       if (!disposed) refresh((count) => count + 1)
     }
@@ -1525,6 +1619,7 @@ export default memo(function Voice({
         if (state === ConnectionState.Disconnected) {
           setPanel(null)
           setPopoutId(null)
+          setPopoutAutoAudience(false)
         }
       })
       .on(RoomEvent.ParticipantConnected, update)
@@ -1942,6 +2037,7 @@ export default memo(function Voice({
       const h264 = RTCRtpSender.getCapabilities('video')?.codecs.some(
         (c) => c.mimeType.toLowerCase() === 'video/h264',
       )
+      const currentRttMs = smartControllerRef.current?.snapshot().rttMs ?? null
       const pub = await local.setScreenShareEnabled(
         true,
         {
@@ -1950,7 +2046,7 @@ export default memo(function Voice({
           systemAudio: systemAudio ? 'include' : 'exclude',
           contentHint: options.priority === 'motion' ? 'motion' : 'detail',
         },
-        screenEncoding(options, !!h264),
+        screenEncoding(options, !!h264, currentRttMs),
       )
       if (!pub?.videoTrack) throw new Error('No video received. Refresh the picker and try again.')
       const screen = pub.videoTrack.mediaStreamTrack
@@ -2154,17 +2250,21 @@ export default memo(function Voice({
     setFocus(focusRef.current === tileId ? '' : tileId)
   }, [])
   const openPopout = useCallback(
-    (identity: string) => {
+    (identity: string, autoAudience = false) => {
       if (popoutState !== 'enabled') {
         setProblem(featureMessage(popoutState, 'Pop-out stream window'))
         return
       }
+      setPopoutAutoAudience(autoAudience)
       setPopoutId(identity)
     },
     [popoutState],
   )
   const focusPopout = useCallback(() => popoutFocusRef.current?.(), [])
-  const closePopout = useCallback(() => setPopoutId(null), [])
+  const closePopout = useCallback(() => {
+    setPopoutId(null)
+    setPopoutAutoAudience(false)
+  }, [])
   const sendAudiencePacket = useCallback(
     (packet: AudiencePacket) => {
       if (!room || !connected || !audienceAllowedRef.current) return
@@ -2248,8 +2348,60 @@ export default memo(function Voice({
   }, [overlayEnabled, local?.identity])
 
   useEffect(() => {
-    if (!sharing) setHostBarAudOpen(false)
-  }, [sharing])
+    if (!sharing || hidden || audienceState !== 'enabled') setHostBarAudOpen(false)
+  }, [sharing, hidden, audienceState])
+
+  useLayoutEffect(() => {
+    if (!hostBarAudOpen || hidden) {
+      setHostPopPos(null)
+      return
+    }
+    const updatePos = () => {
+      const btn = hostBarBtnRef.current
+      if (!btn) return
+      const rect = btn.getBoundingClientRect()
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const popWidth = Math.min(304, vw - 24)
+      const margin = 12
+      const left = Math.max(
+        margin,
+        Math.min(rect.left + rect.width / 2 - popWidth / 2, vw - margin - popWidth),
+      )
+      const bottom = Math.max(margin, vh - rect.top + 12)
+      const maxHeight = Math.max(180, Math.min(520, rect.top - 24))
+      setHostPopPos({ left, bottom, maxHeight })
+    }
+    updatePos()
+    window.addEventListener('resize', updatePos)
+    window.addEventListener('scroll', updatePos, true)
+    return () => {
+      window.removeEventListener('resize', updatePos)
+      window.removeEventListener('scroll', updatePos, true)
+    }
+  }, [hostBarAudOpen, hidden])
+
+  useEffect(() => {
+    if (!hostBarAudOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null
+      if (!target) return
+      if (hostPopRef.current?.contains(target) || hostBarBtnRef.current?.contains(target)) return
+      setHostBarAudOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setHostBarAudOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [hostBarAudOpen])
   const soundboardOutput = useMemo(
     () => ({
       deafened,
@@ -2459,6 +2611,7 @@ export default memo(function Voice({
                 onSendAudiencePacket={sendAudiencePacket}
                 onUpdateHostPermissions={isLocal ? updateHostPermissions : undefined}
                 showDesktopOverlayToggle={showDesktopOverlayToggle}
+                hostAnnotateToken={t.screen && isLocal ? hostAnnotateToken : 0}
               />
             )
           })}
@@ -2522,7 +2675,7 @@ export default memo(function Voice({
         )}
         {screenShareState !== 'hidden' && (
           <button
-            className={sharing ? 'off' : 'share'}
+            className={sharing ? 'off vc-share-stop' : 'share'}
             title={
               !sharing && screenShareState !== 'enabled'
                 ? featureMessage(screenShareState, 'Screen sharing')
@@ -2546,6 +2699,7 @@ export default memo(function Voice({
         {sharing && audienceState !== 'hidden' && (
           <div className="vc-host-aud-wrap">
             <button
+              ref={hostBarBtnRef}
               type="button"
               className={
                 'vc-host-aud-btn' + (hostBarAudOpen ? ' active' : '') + (!hostPerms.enabled ? ' paused' : '')
@@ -2558,6 +2712,7 @@ export default memo(function Voice({
                     ? 'Audience Tools (On) — click to manage mid-stream'
                     : 'Audience Tools (Off) — click to turn on'
               }
+              aria-label="Audience Tools"
               aria-expanded={hostBarAudOpen}
               onClick={() => setHostBarAudOpen((v) => !v)}
             >
@@ -2570,28 +2725,8 @@ export default memo(function Voice({
                   <PenTool size={14} />
                 )}
               </span>
-              Audience Tools
               <span className={'vc-host-aud-dot' + (hostPerms.enabled ? ' on' : '')} aria-hidden="true" />
             </button>
-            {hostBarAudOpen && audienceState === 'enabled' && local?.identity && (
-              <div className="vc-host-aud-pop">
-                <HostAudiencePopover
-                  permissions={hostPerms}
-                  onChange={updateHostPermissions}
-                  onOpenPalette={() => {
-                    setHostBarAudOpen(false)
-                    setFocus(local.sid + '-screen')
-                  }}
-                  onClearAll={() => {
-                    audienceStoreRef.current!.applyPacket({ t: 'c', h: local.identity }, selfId)
-                    sendAudiencePacket({ t: 'c', h: local.identity })
-                  }}
-                  activeCount={audienceStoreRef.current!.getActiveItems(local.identity).length}
-                  showOverlayOption={showDesktopOverlayToggle}
-                  onClose={() => setHostBarAudOpen(false)}
-                />
-              </div>
-            )}
           </div>
         )}
         <button className="end" title="Leave voice" onClick={onLeave}>
@@ -2623,6 +2758,49 @@ export default memo(function Voice({
           onError={setProblem}
         />
       )}
+      {!hidden &&
+        hostBarAudOpen &&
+        audienceState === 'enabled' &&
+        local?.identity &&
+        hostPopPos &&
+        createPortal(
+          <div
+            ref={hostPopRef}
+            className="vc-host-aud-portal"
+            style={
+              {
+                position: 'fixed',
+                left: hostPopPos.left,
+                bottom: hostPopPos.bottom,
+                zIndex: 9999,
+                '--aud-pop-max-h': `${hostPopPos.maxHeight}px`,
+              } as React.CSSProperties
+            }
+          >
+            <HostAudiencePopover
+              permissions={hostPerms}
+              onChange={updateHostPermissions}
+              onOpenPalette={() => {
+                setHostBarAudOpen(false)
+                if (popoutPerson === local) {
+                  setPopoutPaletteToken((n) => n + 1)
+                  focusPopout()
+                } else {
+                  setFocus(local.sid + '-screen')
+                  setHostAnnotateToken((n) => n + 1)
+                }
+              }}
+              onClearAll={() => {
+                audienceStoreRef.current!.applyPacket({ t: 'c', h: local.identity }, selfId)
+                sendAudiencePacket({ t: 'c', h: local.identity })
+              }}
+              activeCount={audienceStoreRef.current!.getActiveItems(local.identity).length}
+              showOverlayOption={showDesktopOverlayToggle}
+              onClose={() => setHostBarAudOpen(false)}
+            />
+          </div>,
+          document.body,
+        )}
       {popoutPerson && (
         <StreamPopout
           hostId={popoutPerson.identity}
@@ -2658,6 +2836,8 @@ export default memo(function Voice({
           onSendAudiencePacket={sendAudiencePacket}
           onUpdateHostPermissions={popoutPerson === local ? updateHostPermissions : undefined}
           showDesktopOverlayToggle={showDesktopOverlayToggle}
+          autoOpenAudience={popoutAutoAudience}
+          openPaletteToken={popoutPaletteToken}
         />
       )}
     </section>

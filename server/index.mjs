@@ -419,7 +419,14 @@ export function start(config) {
           }
           return json(res, result)
         }
-        const body = await readJson(req, action === 'send' || action === 'uploadPicture' ? MAX_BODY : 65536)
+        const body = await readJson(
+          req,
+          action === 'send' || action === 'uploadPicture'
+            ? MAX_BODY
+            : action === 'diagReport'
+              ? 131072
+              : 65536,
+        )
         // A slow upload can finish after the sender has signed out.
         if (!store.authenticate(bearer)) throw new RequestError('Please sign in again.', 401)
         if (action === 'download') {
