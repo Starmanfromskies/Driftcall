@@ -14,6 +14,25 @@ export type PatchNote = {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.0.41',
+    date: '2026-12-19',
+    title: 'Hardware GPU Screen-Share Encoding & High-Bitrate Stability',
+    changes: [
+      {
+        kind: 'fixed',
+        text: 'Enabled Windows MediaFoundation H.264 CBP hardware encoding (PlatformH264CbpEncoding) and automatic codec capability probing (VP9 fallback on >=1080p when H.264 falls back to software OpenH264) so GPUs such as AMD RX 6700 XT stream smoothly without CPU throttling.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Fixed high-bitrate screen shares (1080p60 / 1440p60 up to 24+ Mbps) crashing to 0–1 FPS / 800 kbps / 540p by adding startup warmup, post-scale encoder-reset cascade protection, a 1.5 Mbps first-step soft floor, cap-aware recovery thresholds, and proactive upward bitrate probing.',
+      },
+      {
+        kind: 'improved',
+        text: 'Reduced false-positive low-bandwidth diagnostic warnings on idle desktops and raised zero-loss video queue yield threshold in Smart Voice Upload.',
+      },
+    ],
+  },
+  {
     version: '1.0.40',
     date: '2026-12-19',
     title: 'Redesigned Mobile Web Experience & Background Stream Continuity',
